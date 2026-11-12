@@ -35,6 +35,12 @@ apps/desktop/.desktop-build/
 python/sdk-runtime/src/deepseek_harness_runtime/runtime/
 python/**/__pycache__/
 python/**/.pytest_cache/
+# Local virtualenvs are per-machine build artifacts: their dist-info records
+# absolute paths from this checkout, which the bundle's secret guard correctly
+# refuses to ship.
+python/**/.venv/
+**/venv/
+
 packages/**/__pycache__/
 apps/web/dist/
 .artifacts/

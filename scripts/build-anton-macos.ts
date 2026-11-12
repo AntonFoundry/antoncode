@@ -202,6 +202,10 @@ syncDirectory(harnessRoot, join(resources, 'deepseek-harness'), ['/.git', '/.git
   // Package-manager bin shims and metadata embed the build machine's absolute
   // paths and are never read by the packaged runtime.
   'node_modules/.bin', 'node_modules/.cache', 'node_modules/.modules.yaml', 'node_modules/.pnpm-workspace-state-v1.json',
+  // Local Python virtualenvs are per-machine build artifacts whose dist-info
+  // records this checkout's absolute path; the secret guard rightly refuses to
+  // ship them, and the packaged runtime never loads an SDK venv.
+  'python/**/.venv', '**/venv', '**/.venv', '__pycache__', '.pytest_cache',
   '/command-code-session*.html', '/graphify-out', '/.rgignore', '/.jscpd.json',
   '/dist', '/dist *', '/.turbo', 'packages/*/*/src', 'apps/*/src', '*.ts', '*.tsx', '*.map', '*.bun-build', 'apps/anton-bridge/dist', 'apps/*/dist *',
   // Repository-only surfaces never needed at runtime: internal notes and
