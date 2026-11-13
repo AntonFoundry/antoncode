@@ -339,9 +339,11 @@ export function apply(ctx: ClientContext): void {
   const boardActions = createBoardSessionActions(ctx.sessions, boardLifetime.signal)
   const disposeTerminalSession = createTerminalSessionDisposer({
     dispose: (request) => {
-      const remote = ctx.get('remote')
-      if (remote === undefined) throw new Error('ui-layout: terminal Remote is not mounted')
-      return remote.guiTerminal.dispose(request)
+      // `remote.guiTerminal` is its own Cordis service; reading it through the
+      // `remote` proxy without injecting it throws, so read it from the store.
+      const guiTerminal = ctx.get('remote.guiTerminal')
+      if (guiTerminal === undefined) throw new Error('ui-layout: terminal Remote is not mounted')
+      return guiTerminal.dispose(request)
     },
   })
   /**
