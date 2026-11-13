@@ -179,4 +179,10 @@ describe('with a listing', () => {
       'modelOverrides names "retired", which neither the model listing nor the built-in catalog describes',
     ])
   })
+
+  it('keeps this build\'s image input when the listing declares no input_modalities', () => {
+    const { input_modalities: _, ...undeclared } = FLASH
+    const [flash] = resolve([undeclared]).offered
+    expect(flash).toMatchObject({ inputModalities: ['text', 'image'] })
+  })
 })

@@ -69,7 +69,7 @@ function listed(base: DeepSeekCatalogModel, entry: ListingEntry, facts: ListedFa
     ...facts.maxOutputTokens === undefined ? {} : { maxTokens: Math.min(routeMaxTokens, facts.maxOutputTokens) },
     ...facts.systemPromptUpdate === 'in-history' ? { systemPromptUpdate: 'in-history' as const } : {},
     ...facts.toolUpdate === undefined || facts.toolUpdate === 'leading-only' ? {} : { toolUpdate: facts.toolUpdate },
-    inputModalities: [...facts.inputModalities],
+    ...facts.inputModalities === undefined ? {} : { inputModalities: [...facts.inputModalities] },
   })
 }
 

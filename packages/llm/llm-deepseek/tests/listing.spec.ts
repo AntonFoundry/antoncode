@@ -90,7 +90,7 @@ describe('parseModelListing', () => {
       input_modalities: ['text', 'audio', 'text'],
       api_capabilities: { anthropic_messages: { system_prompt_update: 'future-mode' } },
     })?.capabilities).toEqual({ usable: true, facts: { inputModalities: ['text'], systemPromptUpdate: 'leading-only' } })
-    expect(only(MESSAGES)?.capabilities).toEqual({ usable: true, facts: { inputModalities: ['text'] } })
+    expect(only(MESSAGES)?.capabilities).toEqual({ usable: true, facts: {} })
   })
 
   it.each([
@@ -102,12 +102,12 @@ describe('parseModelListing', () => {
     [1, 'leading-only'],
   ])('reads tool_update %j as %s', (declared, toolUpdate) => {
     expect(only({ api_capabilities: { anthropic_messages: { tool_update: declared } } })?.capabilities)
-      .toEqual({ usable: true, facts: { inputModalities: ['text'], toolUpdate } })
+      .toEqual({ usable: true, facts: { toolUpdate } })
   })
 
   it('reads a null protocol mode as undeclared', () => {
     expect(only({ api_capabilities: { anthropic_messages: { system_prompt_update: null, tool_update: null } } })?.capabilities)
-      .toEqual({ usable: true, facts: { inputModalities: ['text'] } })
+      .toEqual({ usable: true, facts: {} })
   })
 
   const OWN = `client_metadata["${APP_IDENTITY.product}"]`
