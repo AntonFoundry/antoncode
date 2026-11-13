@@ -1,17 +1,18 @@
 /**
- * The model list of one pi-ai provider profile, plus the action that asks the
- * provider what it serves.
+ * The model list of one pi-ai provider profile, showing the models its
+ * provider currently reports.
  *
  * The list is the profile's `models` array as the card holds it: an empty list
  * means "serve this route's built-in catalog", and any entry replaces that
- * catalog, so a row is only ever added deliberately. Fetching asks the endpoint
- * **the form currently shows** — including a key typed but not yet saved — so
- * adding a provider is one pass instead of save-then-return; the reply is
- * candidates the user picks from, never configuration written behind them. The
- * picker opens with the configured models checked, so confirming it adds the
- * newly checked candidates and removes the unchecked configured ones in the
- * draft; configured rows the reply does not list are kept, and a confirmation
- * that would empty the list is refused.
+ * catalog, so a row is only ever added deliberately.
+ *
+ * There is no fetch action here. A registered route's catalog is kept current
+ * by the Host on its own cadence, so this card reads a list that already
+ * reflects the provider. A route being *created* has no registered catalog yet,
+ * so this card asks once for the endpoint the form currently shows — including
+ * a key typed but not yet saved — and offers the reply as candidates to adopt.
+ * Nothing is written behind the user: the reply becomes their draft only when
+ * they confirm it.
  *
  * A provider that cannot be interrogated (an unreachable endpoint, a protocol
  * with no readable listing) is not a dead end: the failure is shown next to the
@@ -206,34 +207,48 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     }))
   }
 
-  const fetchModels = async (): Promise<void> => {
+  // A route being created has no Host-registered catalog yet, so its models can
+  // only come from the endpoint the form shows. Asking automatically is the
+  // whole reason this card has no fetch action: the user filling in a new
+  // provider should not have to find a button to learn what it serves. It runs
+  // once per distinct draft identity, and never overwrites drafted rows.
+  const draftBaseURL = probe.baseURL
+  const draftAPI = probe.api
+  const draftKey = probe.apiKey
+  useEffect(() => {
+    if (catalogProvider !== undefined) return
+    if (draftBaseURL === undefined || draftBaseURL.length === 0) return
+    if (models.length > 0) return
+    let current = true
     setBusy(true)
-    setFailure(undefined)
-    try {
-      const answer = await operations.discoverModels(probe.settingsNs, {
-        ...probe.provider === undefined ? {} : { provider: probe.provider },
-        ...probe.baseURL === undefined || probe.baseURL.length === 0 ? {} : { baseURL: probe.baseURL },
-        ...probe.api === undefined ? {} : { api: probe.api },
-        ...probe.apiKey === undefined ? {} : { apiKey: probe.apiKey },
-      })
+    void operations.discoverModels(probe.settingsNs, {
+      baseURL: draftBaseURL,
+      ...draftAPI === undefined ? {} : { api: draftAPI },
+      ...draftKey === undefined || draftKey.length === 0 ? {} : { apiKey: draftKey },
+    }).then((answer) => {
+      if (!current) return
+      setBusy(false)
       if (answer.kind === 'refused') {
         setFailure(answer.message)
         return
       }
-      const found = answer.models
-      if (catalogProvider !== undefined) setInheritedCatalog({ provider: catalogProvider, models: found })
-      if (found.length === 0) {
+      setFailure(undefined)
+      if (answer.models.length === 0) {
         setFailure(t('fetchEmpty'))
         return
       }
       setCandidateQuery('')
       setFlipped(new Set())
       // A listing may repeat an id; the picker and the list hold each model once.
-      setCandidates([...new Map(found.map(model => [model.id, model])).values()])
-    } finally {
-      setBusy(false)
-    }
-  }
+      setCandidates([...new Map(answer.models.map(model => [model.id, model])).values()])
+    }, () => {
+      if (current) setBusy(false)
+    })
+    return () => { current = false }
+    // `models` and `t` are read for the empty-list guard and copy only; a
+    // drafted row must never re-trigger the probe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogProvider, draftBaseURL, draftAPI, draftKey, probe.settingsNs, operations])
 
   const closePicker = (): void => {
     setCandidates(undefined)
@@ -303,9 +318,6 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  // A route the adapter already describes answers without an endpoint; only a
-  // draft with neither has nothing to ask about.
-  const askable = probe.provider !== undefined || (probe.baseURL !== undefined && probe.baseURL.length > 0)
   return (
     <section className={styles['modelCatalog']} aria-label={t('models')}>
       <div className={styles['modelListHead']}>
@@ -331,17 +343,6 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             </button>
           )
           : null}
-        <button
-          type="button"
-          className={styles['linkButton']}
-          disabled={disabled || busy || !askable || props.probeBlocked !== undefined}
-          title={props.probeBlocked !== undefined
-            ? t(props.probeBlocked)
-            : askable ? undefined : t('fetchNeedsBaseUrl')}
-          onClick={() => { void fetchModels() }}
-        >
-          {busy ? t('fetching') : t('fetchModels')}
-        </button>
       </div>
       {models.length === 0 ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p> : null}
       <AnimatedRows className={styles['modelList'] as string} rowKeys={rowState.rows.map(row => String(row.key))} ready resetKey="">
