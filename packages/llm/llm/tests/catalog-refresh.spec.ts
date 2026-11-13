@@ -1,0 +1,196 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import LlmRuntime, {
+  CatalogRefresher,
+  DEFAULT_CATALOG_REFRESH_MS,
+  LlmAdapter,
+  LlmError,
+  resolveCatalogRefreshMs,
+} from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCatalogModel, LlmModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+
+/** Adapter whose catalog is fixed, so a merge is the only thing that can add ids. */
+class CatalogAdapter extends LlmAdapter {
+  constructor(private readonly declared: readonly LlmModelInfo[]) {
+    super()
+  }
+
+  override listModels(): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve(this.declared)
+  }
+
+  override resolveModel(_provider: string, model: string): Promise<never> {
+    // Mirrors a real adapter: an id outside its own catalog cannot be described.
+    return Promise.reject(new LlmError(`unknown model "${model}"`, 'UNKNOWN_MODEL'))
+  }
+
+  async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+    throw new Error('not exercised')
+  }
+}
+
+const model = (id: string, name = id): LlmCatalogModel => ({ id, name })
+
+afterEach(() => { vi.useRealTimers() })
+
+describe('catalog refresh interval validation', () => {
+  it('defaults to one hour and rejects values a timer cannot hold', () => {
+    expect(resolveCatalogRefreshMs(undefined)).toBe(DEFAULT_CATALOG_REFRESH_MS)
+    expect(DEFAULT_CATALOG_REFRESH_MS).toBe(3_600_000)
+    expect(resolveCatalogRefreshMs(3_600_000)).toBe(3_600_000)
+    expect(() => resolveCatalogRefreshMs(0)).toThrow(/positive integer/)
+    expect(() => resolveCatalogRefreshMs(1.5)).toThrow(/positive integer/)
+    expect(() => resolveCatalogRefreshMs(Number.MAX_SAFE_INTEGER)).toThrow(/positive integer/)
+  })
+})
+
+describe('CatalogRefresher', () => {
+  const setup = (config = {}): { refresher: CatalogRefresher; ctx: Context } => {
+    const ctx = new Context()
+    return { refresher: new CatalogRefresher(ctx, config), ctx }
+  }
+
+  it('shares one fetch between two routes on the same upstream', async () => {
+    const { refresher } = setup()
+    const fetchModels = vi.fn(async () => [model('a')])
+    refresher.register('api-key-route', 'vendor', fetchModels)
+    refresher.register('subscription-route', 'vendor', fetchModels)
+    await refresher.refresh('vendor')
+    // One fetch for both routes: the mount fetch, which this refresh joined.
+    expect(fetchModels).toHaveBeenCalledTimes(1)
+    // Both routes answer from the one listing: the user's common list.
+    expect(refresher.routeState('api-key-route').catalog?.models.map(m => m.id)).toEqual(['a'])
+    expect(refresher.routeState('subscription-route').catalog?.models.map(m => m.id)).toEqual(['a'])
+  })
+
+  it('joins an in-flight refresh instead of issuing a second request', async () => {
+    const { refresher } = setup()
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetchModels = vi.fn(async () => {
+      await gate
+      return [model('a')]
+    })
+    refresher.register('route', 'vendor', fetchModels)
+    const first = refresher.refresh('vendor')
+    // A concurrent reader joins the same request rather than paying a second.
+    const second = refresher.refresh('vendor')
+    release?.()
+    await Promise.all([first, second])
+    expect(fetchModels).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the last known listing when a refresh fails, warning once per streak', async () => {
+    const { refresher, ctx } = setup()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    let fail = false
+    refresher.register('route', 'vendor', async () => {
+      if (fail) throw new Error('network down')
+      return [model('a')]
+    })
+    await refresher.refresh('vendor')
+    fail = true
+    await refresher.refresh('vendor')
+    // A failure must never empty the picker.
+    expect(refresher.routeState('route').catalog?.models.map(m => m.id)).toEqual(['a'])
+    expect(refresher.routeState('route').failure).toBe('network down')
+    await refresher.refresh('vendor')
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an empty listing as a failure rather than emptying the catalog', async () => {
+    const { refresher, ctx } = setup()
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    let empty = false
+    refresher.register('route', 'vendor', async () => (empty ? [] : [model('a')]))
+    await refresher.refresh('vendor')
+    empty = true
+    const outcome = await refresher.refresh('vendor')
+    expect(outcome.models).toBeUndefined()
+    expect(refresher.routeState('route').catalog?.models.map(m => m.id)).toEqual(['a'])
+  })
+
+  it('reports a changed upstream and stays silent when nothing moved', async () => {
+    const { refresher } = setup()
+    let ids = ['a']
+    refresher.register('route', 'vendor', async () => ids.map(id => model(id)))
+    await refresher.refresh('vendor')
+    expect(await refresher.refreshAll()).toEqual([])
+    ids = ['a', 'b']
+    expect(await refresher.refreshAll()).toEqual(['vendor'])
+  })
+
+  it('refuses one route following two different upstreams', () => {
+    const { refresher } = setup()
+    refresher.register('route', 'vendor-a', async () => [])
+    expect(() => refresher.register('route', 'vendor-b', async () => []))
+      .toThrow(/already follows upstream "vendor-a"/)
+  })
+
+  it('forgets an upstream once nothing observable remains', async () => {
+    const { refresher } = setup()
+    const release = refresher.register('route', 'vendor', async () => [model('a')])
+    await refresher.refresh('vendor')
+    expect(refresher.routeState('route').catalog).toBeDefined()
+    release()
+    expect(refresher.routeState('route').catalog).toBeUndefined()
+  })
+})
+
+describe('live catalog merge in listModels', () => {
+  const route = async (declared: readonly LlmModelInfo[]) => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['vendor'], new CatalogAdapter(declared))
+    return ctx
+  }
+
+  it('adds live-only ids after the adapter entries and keeps undisclosed capacities unknown', async () => {
+    const ctx = await route([{ provider: 'vendor', id: 'known', name: 'Known', inputModalities: ['text', 'image'] }])
+    ctx.llm.registerModelCatalog('vendor', 'vendor', async () => [
+      model('known', 'Known (live)'),
+      { id: 'live-only', name: 'Live Only', contextWindow: 200_000 },
+    ])
+    await ctx.llm.refreshModelCatalogs()
+    const models = await ctx.llm.listModels('vendor')
+    expect(models.map(item => item.id)).toEqual(['known', 'live-only'])
+    // The adapter entry survives: a listing must not downgrade known facts.
+    expect(models[0]?.inputModalities).toEqual(['text', 'image'])
+    expect(await ctx.llm.resolveModelInfo('vendor', 'live-only')).toMatchObject({
+      id: 'live-only',
+      name: 'Live Only',
+      context: { contextWindow: 200_000 },
+    })
+  })
+
+  it('leaves the adapter catalog untouched when the refresh never succeeded', async () => {
+    const ctx = await route([{ provider: 'vendor', id: 'known', name: 'Known' }])
+    ctx.llm.registerModelCatalog('vendor', 'vendor', async () => { throw new Error('offline') })
+    const models = await ctx.llm.listModels('vendor')
+    expect(models.map(item => item.id)).toEqual(['known'])
+  })
+
+  it('emits llm/models-updated only for the routes whose upstream actually changed', async () => {
+    const ctx = await route([{ provider: 'vendor', id: 'known', name: 'Known' }])
+    const changed: string[] = []
+    ctx.on('llm/models-updated', (provider) => { changed.push(provider) })
+    let ids = ['known']
+    ctx.llm.registerModelCatalog('vendor', 'vendor', async () => ids.map(id => model(id)))
+    await ctx.llm.refreshModelCatalogs()
+    changed.length = 0
+    expect(await ctx.llm.refreshModelCatalogs()).toEqual([])
+    expect(changed).toEqual([])
+    ids = ['known', 'added']
+    expect(await ctx.llm.refreshModelCatalogs()).toEqual(['vendor'])
+    expect(changed).toEqual(['vendor'])
+  })
+
+  it('withdraws a disposed source so the route stops advertising its ids', async () => {
+    const ctx = await route([{ provider: 'vendor', id: 'known', name: 'Known' }])
+    const release = ctx.llm.registerModelCatalog('vendor', 'vendor', async () => [model('live-only')])
+    await ctx.llm.refreshModelCatalogs()
+    expect((await ctx.llm.listModels('vendor')).map(item => item.id)).toContain('live-only')
+    release()
+    expect((await ctx.llm.listModels('vendor')).map(item => item.id)).toEqual(['known'])
+  })
+})

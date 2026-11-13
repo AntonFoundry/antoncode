@@ -7,6 +7,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -40,12 +41,21 @@ import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
 import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import {
+  CatalogRefresher,
+  catalogRefreshConfig,
+  type CatalogRefreshConfig,
+  type LlmCatalogModel,
+  type LlmCatalogSourceHandle,
+  type LlmCatalogState,
+} from './catalog-refresh.ts'
 
 export * from './attribution.ts'
 export * from './brand.ts'
 export * from './error.ts'
 export * from './api-key.ts'
 export * from './types.ts'
+export * from './catalog-refresh.ts'
 export * from './content.ts'
 export * from './assistant-stream.ts'
 export * from './message.ts'
@@ -351,15 +361,29 @@ export interface DirectoryRegistrationHandle {
  * API, interceptable via the `llm/stream` waterfall.
  */
 export class LlmRuntime extends TypertRemoteService {
+  static Config: z<CatalogRefreshConfig> = catalogRefreshConfig
+
   private adapters = new Map<string, AdapterRegistration>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
     string,
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
+  private readonly catalogs: CatalogRefresher
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: CatalogRefreshConfig = {}) {
     super(ctx, 'llm')
+    this.catalogs = new CatalogRefresher(ctx, config)
+    ctx.effect(() => this.catalogs.start(), 'llm.catalogRefresh')
+  }
+
+  /**
+   * Read the live catalog state one route follows.
+   * @param route - registered provider route.
+   * @returns the last successful listing and the latest failure, if any.
+   */
+  catalog(route: string): LlmCatalogState {
+    return this.catalogs.routeState(route)
   }
 
   /** Notify topology observers without letting one broken listener veto the commit. */
@@ -595,6 +619,51 @@ export class LlmRuntime extends TypertRemoteService {
   }
 
   /**
+   * Offer a live model source for one provider route, refreshed on the
+   * service's own cadence. Unlike {@link registerModelDiscovery}, which answers
+   * a one-shot draft interrogation, this makes the listing authoritative for
+   * what the route advertises: every reader of {@link catalog} sees the
+   * refreshed answer, and a changed listing emits `llm/models-updated`.
+   *
+   * Sources are keyed by **upstream**: two routes speaking the same vendor
+   * (an API-key route and a subscription route) register the same upstream key
+   * and therefore share one fetched list, so one refresh answers both and a
+   * picker shows one identical set. Disposed with the fiber.
+   * @param route - provider route whose advertised models this source answers.
+   * @param upstream - stable upstream identity shared by every route on it.
+   * @param fetchModels - interrogates the upstream; must honor `signal`.
+   * @returns the disposer that withdraws this source.
+   */
+  registerModelCatalog(
+    route: string,
+    upstream: string,
+    fetchModels: (signal: AbortSignal) => Promise<readonly LlmCatalogModel[]>,
+  ): LlmCatalogSourceHandle {
+    const dispose = this.ctx.effect(function* (this: LlmRuntime) {
+      const handle = this.catalogs.register(route, upstream, fetchModels)
+      yield handle
+    }.bind(this), 'llm.registerModelCatalog()')
+    return () => void dispose()
+  }
+
+  /**
+   * Refresh every registered live catalog now, emitting a change notification
+   * for each upstream whose advertised set actually moved.
+   * @returns the upstreams whose listing changed.
+   */
+  async refreshModelCatalogs(): Promise<string[]> {
+    const changed = await this.catalogs.refreshAll()
+    if (changed.length > 0) {
+      for (const route of this.catalogs.registeredRoutes()) {
+        if (changed.includes(this.catalogs.upstreamOf(route) ?? '')) {
+          this.ctx.emit('llm/models-updated', route)
+        }
+      }
+    }
+    return changed
+  }
+
+  /**
    * Interrogate one provider endpoint for the models it advertises. The
    * request describes a draft, not a stored route, so nothing here reads or
    * writes settings or credentials — the caller owns both, and the reply is
@@ -715,6 +784,47 @@ export class LlmRuntime extends TypertRemoteService {
   }
 
   /**
+   * Fold a route's live listing into the adapter's own answer.
+   *
+   * Augment, never replace: the refreshed listing contributes **membership**
+   * (ids the adapter's bundled catalog has never heard of), while the adapter
+   * keeps contributing every entry it already knows, because that entry
+   * carries capacities and protocol facts a listing endpoint does not report —
+   * reasoning protocols, compat flags, context windows. Trusting the listing
+   * alone would silently downgrade those, so a live-only id is added with the
+   * capacities the listing disclosed and nothing invented for the rest.
+   *
+   * A route with no live catalog, or whose last refresh failed, passes through
+   * unchanged: a transient network error must never shrink a picker.
+   * @param provider - route whose advertised models are being read.
+   * @param declared - the adapter's own catalog for this route.
+   * @returns the adapter's entries, followed by live-only ids in listing order.
+   */
+  private mergeLiveCatalog(
+    provider: string,
+    declared: readonly LlmModelInfo[],
+  ): readonly LlmModelInfo[] {
+    const live = this.catalogs.routeState(provider).catalog
+    if (live === undefined || live.models.length === 0) return declared
+    const known = new Set(declared.map(model => model.id))
+    const added: LlmModelInfo[] = []
+    for (const model of live.models) {
+      if (known.has(model.id)) continue
+      known.add(model.id)
+      // The listing reports an id and often a display name; capacities it did
+      // not disclose stay absent rather than being filled from a default that
+      // would make a selector promise a context window this route never has.
+      added.push({
+        provider,
+        id: model.id,
+        name: model.name ?? model.id,
+        ...model.inputModalities === undefined ? {} : { inputModalities: [...model.inputModalities] },
+      })
+    }
+    return added.length === 0 ? declared : [...declared, ...added]
+  }
+
+  /**
    * Discover models advertised by one registered provider. Catalog membership
    * does not constrain core routing. Catalog-driven entry points may restrict
    * selection and submission to the advertised models.
@@ -723,7 +833,7 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async listModels(provider: string): Promise<LlmModelInfo[]> {
     const adapter = this.registration(provider).adapter
-    const models = await adapter.listModels(provider)
+    const models = this.mergeLiveCatalog(provider, await adapter.listModels(provider))
     const seen = new Set<string>()
     return models.map((model) => {
       if (
@@ -776,8 +886,31 @@ export class LlmRuntime extends TypertRemoteService {
     model: string,
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
-    const resolved = await registration.adapter.resolveModel(registration.provider.id, model, signal)
-    return this.normalizeModelInfo(registration, model, resolved)
+    try {
+      const resolved = await registration.adapter.resolveModel(registration.provider.id, model, signal)
+      return this.normalizeModelInfo(registration, model, resolved)
+    } catch (error: unknown) {
+      // A model the live listing introduced has no adapter-side entry, so the
+      // adapter cannot describe it. Answering with the listing's own facts keeps
+      // a model the picker offers from failing the moment it is selected; the
+      // capacities the listing never disclosed stay unknown rather than being
+      // invented. Any other failure keeps its original identity and cause.
+      const live = this.liveModel(registration.provider.id, model)
+      if (live === undefined) throw error
+      return {
+        provider: registration.provider.id,
+        id: model,
+        name: live.name ?? model,
+        ...live.inputModalities === undefined ? {} : { inputModalities: [...live.inputModalities] },
+        ...live.contextWindow === undefined ? {} : { context: { contextWindow: live.contextWindow } },
+        ...live.maxTokens === undefined ? {} : { defaultMaxTokens: live.maxTokens },
+      }
+    }
+  }
+
+  /** Look one model up in a route's refreshed listing, or `undefined` when absent. */
+  private liveModel(provider: string, model: string): LlmCatalogModel | undefined {
+    return this.catalogs.routeState(provider).catalog?.models.find(entry => entry.id === model)
   }
 
   /** Validate and detach one adapter-returned exact model result. */

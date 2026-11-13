@@ -27,7 +27,17 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models. An entry's optional `badge` holds selector text (one literal, or translations keyed by lowercase language id that include `en`) and a `neutral`, `info`, `success`, or `warning` tone; `resolveModelInfo` omits it, and no model request carries it. Providers publish `llm/models-updated(provider)` when their advertised catalog changes; clients reload the complete catalog, including omitted badges.
 
-Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter; the service itself has no configuration and no provider wire code.
+Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter; the service has no provider wire code. Its only configuration is the live-catalog cadence described below.
+
+### Live model catalogs and the refresh cadence
+
+An adapter's own catalog is a build artifact: it is accurate on the packaging date and drifts as the vendor publishes and retires models. A provider route therefore registers a **catalog source** with `ctx.llm.registerModelCatalog(route, upstream, fetchModels)`, and the service refreshes every registered upstream on `catalogRefreshMs` (default one hour), plus one deferred refresh shortly after the first source registers.
+
+Sources are keyed by **upstream**, not by route. Two routes that speak the same vendor — an API-key route and a subscription route — register the same upstream key and share a single fetched list, so one request answers both and a selector shows one identical set. `registerModelCatalog` returns a disposer and is fiber-owned like every other registration.
+
+`listModels` folds the current listing into the adapter's answer by **augmenting, never replacing**: ids the adapter's catalog does not know are appended with only the facts the listing disclosed, while every known entry keeps the capacities and protocol facts a listing endpoint cannot report. A failed refresh, and a refresh that returns an empty list, keep the previous catalog and warn once per failing streak; they never shrink a route's models. `ctx.llm.catalog(route)` exposes the last successful listing and the latest failure so a surface can report staleness instead of implying freshness.
+
+A provider with no readable listing endpoint registers no source and keeps its bundled catalog. That is a real state, not an error: a route that was never successfully interrogated must not be presented as refreshed.
 
 ### When to choose it
 
@@ -110,7 +120,8 @@ The service is built on one separation: **the logical contract is provider-neutr
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | The `LlmRuntime` service: adapter registry, configurable-provider directory, model discovery, call preparation, and the streaming boundary |
+| [`src/index.ts`](src/index.ts) | The `LlmRuntime` service: adapter registry, configurable-provider directory, model discovery, live catalogs, call preparation, and the streaming boundary |
+| [`src/catalog-refresh.ts`](src/catalog-refresh.ts) | Per-upstream live model catalog refresher: registration, single-flight cadence, last-known-good retention |
 | [`src/types.ts`](src/types.ts) | The `StreamChunk` protocol, content-block map, finish reasons, and shared vocabulary |
 | [`src/message.ts`](src/message.ts) | Immutable message constructors shared by delivery, history, and requests |
 | [`src/assembler.ts`](src/assembler.ts) | `BlockAssembler`: incremental chunk-to-block assembly |
