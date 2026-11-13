@@ -93,6 +93,19 @@ async function mockGateway(script: GatewayScript = {}): Promise<{
   }
 }
 
+/**
+ * Inference requests only. The route also reads the upstream model listing on
+ * its refresh cadence, so a bare `requests` index would depend on whether a
+ * refresh happened to land first; these cases are about turn identity.
+ * @param requests - every request the mock gateway recorded.
+ * @returns the record for each `/v1/messages` call, in arrival order.
+ */
+function turnRequests(
+  requests: readonly { method: string; path: string; headers: Record<string, string | string[] | undefined>; body: unknown }[],
+): { method: string; path: string; headers: Record<string, string | string[] | undefined>; body: unknown }[] {
+  return requests.filter(request => request.path.startsWith('/v1/messages'))
+}
+
 function userText(text: string): {
   id: MessageId
   role: 'user'
@@ -290,17 +303,21 @@ describe('separate Claude authentication routes', () => {
       const model = keyed[0]!.id
       const keyedFinish = (await collect(ctx.llm.stream({ provider: 'anthropic', model, messages: [userText('key route')] }))).at(-1)
       expect(keyedFinish).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      expect(gateway.requests[0]?.headers['x-api-key']).toBe('fixture-api-key')
-      expect(gateway.requests[0]?.headers.authorization).toBeUndefined()
+      const firstTurns = turnRequests(gateway.requests)
+      expect(firstTurns[0]?.headers['x-api-key']).toBe('fixture-api-key')
+      expect(firstTurns[0]?.headers.authorization).toBeUndefined()
       const subscriptionFinish = (await collect(ctx.llm.stream({ provider: 'claude-code', model, messages: [userText('subscription route')] }))).at(-1)
       expect(subscriptionFinish).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      expect(gateway.requests[1]?.headers.authorization).toBe(`Bearer ${VALID_STATE.access}`)
-      expect(gateway.requests[1]?.headers['x-api-key']).toBeUndefined()
+      const bothTurns = turnRequests(gateway.requests)
+      expect(bothTurns[0]?.headers['x-api-key']).toBe('fixture-api-key')
+      expect(bothTurns[1]?.headers['x-api-key']).toBeUndefined()
+      expect(bothTurns[1]?.headers.authorization).toBe(`Bearer ${VALID_STATE.access}`)
       await ctx.credentials.set(credentialRef('ANTHROPIC_API_KEY'), 'fixture-api-key-rotated')
       await collect(ctx.llm.stream({ provider: 'anthropic', model, messages: [userText('rotated key route')] }))
-      expect(gateway.requests).toHaveLength(3)
-      expect(gateway.requests[2]?.headers['x-api-key']).toBe('fixture-api-key-rotated')
-      expect(gateway.requests[2]?.headers.authorization).toBeUndefined()
+      const rotatedTurns = turnRequests(gateway.requests)
+      expect(rotatedTurns).toHaveLength(3)
+      expect(rotatedTurns[2]?.headers['x-api-key']).toBe('fixture-api-key-rotated')
+      expect(rotatedTurns[2]?.headers.authorization).toBeUndefined()
       expect(await store.read('anthropic')).toEqual(unrelatedGrant)
       expect((await ctx.credentials.resolve(credentialRef('CLAUDE_CODE_OAUTH')))?.value).toBe(subscription)
     } finally { await ctx.fiber.dispose() }
@@ -325,12 +342,13 @@ describe('separate Claude authentication routes', () => {
       const failure = await collectError(ctx.llm.stream({ provider: 'anthropic', model, messages: [userText('missing key')] }))
       expect(failure.code).toBe('MISSING_CREDENTIAL')
       expect(failure.message).toContain('ANTHROPIC_API_KEY')
-      expect(gateway.requests).toHaveLength(0)
+      expect(turnRequests(gateway.requests)).toHaveLength(0)
       expect((await ctx.llm.listModels('claude-code')).length).toBeGreaterThan(0)
       const finish = (await collect(ctx.llm.stream({ provider: 'claude-code', model, messages: [userText('subscription still works')] }))).at(-1)
       expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      expect(gateway.requests).toHaveLength(1)
-      expect(gateway.requests[0]?.headers.authorization).toBe(`Bearer ${VALID_STATE.access}`)
+      const subscriptionTurns = turnRequests(gateway.requests)
+      expect(subscriptionTurns).toHaveLength(1)
+      expect(subscriptionTurns[0]?.headers.authorization).toBe(`Bearer ${VALID_STATE.access}`)
       expect(await store.read('anthropic')).toEqual(unrelatedGrant)
       expect((await ctx.credentials.resolve(credentialRef('CLAUDE_CODE_OAUTH')))?.value).toBe(subscription)
     } finally { await ctx.fiber.dispose() }
@@ -350,8 +368,9 @@ describe('subscription turns', () => {
     const last = chunks.at(-1)!
     expect(last.type).toBe('finish')
     if (last.type === 'finish') expect(last.reason.kind).toBe('stop')
-    expect(gateway.requests).toHaveLength(1)
-    const entry = gateway.requests[0]!
+    const turns = turnRequests(gateway.requests)
+    expect(turns).toHaveLength(1)
+    const entry = turns[0]!
     expect(entry.path).toBe('/v1/messages?beta=true')
     expect(entry.headers.authorization).toBe(`Bearer ${VALID_STATE.access}`)
     expect(String(entry.headers['anthropic-beta'])).toContain('oauth-2025-04-20')
@@ -404,8 +423,9 @@ describe('subscription turns', () => {
       if (last.type !== 'finish' || last.reason.kind !== 'stop') {
         throw new Error(`expected a text finish, got ${JSON.stringify(last).slice(0, 200)}`)
       }
-      expect(gateway.requests).toHaveLength(1)
-      expect(gateway.requests[0]!.headers.authorization).toBe('Bearer sk-ant-oat01-access-2')
+      const turns = turnRequests(gateway.requests)
+      expect(turns).toHaveLength(1)
+      expect(turns[0]!.headers.authorization).toBe('Bearer sk-ant-oat01-access-2')
       const stored = await readFile(join(dir, '.credentials.yaml'), 'utf8')
       expect(stored).toContain('sk-ant-oat01-access-2')
     } finally {
@@ -465,11 +485,12 @@ describe('image input', () => {
           source: { kind: 'user' },
         }] as never,
       }))
-      if (gateway.requests.length !== 1) {
+      const imgTurns = turnRequests(gateway.requests)
+      if (imgTurns.length !== 1) {
         // Surface the stream failure rather than a bare length mismatch.
         throw new Error(`no gateway request; chunks=${JSON.stringify(imgChunks).slice(0, 600)}`)
       }
-      const wire = JSON.stringify(gateway.requests[0]!.body)
+      const wire = JSON.stringify(imgTurns[0]!.body)
       // The exact symptom this guards: placeholder text reaching the wire.
       expect(wire).not.toContain('image omitted')
       // Positive side: real image content was serialized for the gateway.

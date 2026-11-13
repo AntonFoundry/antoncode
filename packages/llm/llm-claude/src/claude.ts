@@ -24,6 +24,14 @@ export const CLAUDE_BASE_URL = 'https://api.anthropic.com'
 export const CLAUDE_OAUTH_ENV = DEFAULT_OAUTH_REF
 /** Installed-catalog provider id backing the `claude-code` route's models. */
 export const CLAUDE_CATALOG_PROVIDER = 'anthropic'
+/**
+ * Upstream identity shared by every route that speaks the Anthropic Messages
+ * API. It is the installed catalog's provider id, which is also the key the
+ * pi-ai API-key route derives, so registering both routes against it makes them
+ * show a single refreshed model list and costs one listing request rather than
+ * one per route.
+ */
+export const ANTHROPIC_CATALOG_UPSTREAM = 'anthropic'
 
 /** Smallest credential-source surface session resolution needs. */
 export interface ClaudeCredentialSource {

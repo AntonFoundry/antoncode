@@ -47,7 +47,8 @@ import {
 } from '@deepseek-ai/dsh-llm-pi-ai'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { CLAUDE_CATALOG_PROVIDER, resolveClaudeAccess } from './claude.ts'
+import { ANTHROPIC_CATALOG_UPSTREAM, CLAUDE_BASE_URL, CLAUDE_CATALOG_PROVIDER, resolveClaudeAccess } from './claude.ts'
+import { fetchAnthropicModels } from './listing.ts'
 import { ClaudeLoginFlow, CLAUDE_OAUTH_SERVICE } from './claude-login-flow.ts'
 import { DEFAULT_OAUTH_REF } from './claude-oauth.ts'
 
@@ -419,4 +420,25 @@ export function apply(ctx: Context, config: Config): void {
     { provider: PROVIDER, displayName: 'Claude Code', settingsNs, settingsPath: [] },
   ])
   ctx.llm.registerAdapter([PROVIDER], adapter)
+  // The bundled catalog is a build artifact: it is accurate on the packaging
+  // date and drifts as the vendor publishes and retires models. This route
+  // therefore also follows the upstream's own listing on the registry cadence.
+  // Both Anthropic routes name one upstream key, so the subscription route and
+  // the API-key route show a single identical refreshed list instead of two
+  // that disagree the moment either drifts from the packaged catalog.
+  //
+  // The session is resolved per fetch, not captured here: a login completed
+  // after mount must refresh without re-registering the route, and an absent
+  // session must leave the bundled catalog serving rather than failing startup.
+  ctx.llm.registerModelCatalog(
+    PROVIDER,
+    ANTHROPIC_CATALOG_UPSTREAM,
+    async (signal) => {
+      const access = await resolveAccess()
+      return fetchAnthropicModels(
+        { baseURL: resolved.baseURL ?? CLAUDE_BASE_URL, credential: access, kind: 'subscription' },
+        signal,
+      )
+    },
+  )
 }
