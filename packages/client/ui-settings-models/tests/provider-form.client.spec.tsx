@@ -206,6 +206,13 @@ function firstMutate(mutate: ReturnType<typeof vi.fn>): MutateCall {
   return { ns, ops, ...expectedRevision === undefined ? {} : { expectedRevision } }
 }
 
+/** The `models` array a create card's profile write carried. */
+function createdModels(mutate: ReturnType<typeof vi.fn>): unknown {
+  const profile = firstMutate(mutate).ops[0]?.value as { models?: unknown } | undefined
+  if (profile?.models === undefined) throw new Error('the profile carried no models')
+  return profile.models
+}
+
 async function mountSection(options: Parameters<typeof scriptedFace>[0] = {}) {
   const scripted = scriptedFace(options)
   const controller = new ModelsSettingsStore(
@@ -256,6 +263,33 @@ function within_(scope: HTMLElement, label: string): HTMLElement {
   const found = [...scope.querySelectorAll('button')].find(button => button.textContent === label)
   if (found === undefined) throw new Error(`no "${label}" button`)
   return found
+}
+
+/**
+ * Mount the card that declares a provider pi-ai does not ship. A route being
+ * created has no registered catalog, so its model list is the only place the
+ * endpoint interrogation is reachable at all.
+ */
+function mountCreateCard(
+  overrides: Partial<Parameters<typeof CustomProviderCard>[0]> = {},
+  wire: Parameters<typeof scriptedFace>[0] = {},
+) {
+  const scripted = scriptedFace(wire)
+  const onClose = vi.fn()
+  render(
+    <CustomProviderCard
+      taken={['openai']}
+      protocols={PROTOCOLS}
+      reasoningLevels={LEVELS}
+      revision={7}
+      operations={operationsWith(scripted.face)}
+      t={t}
+      readOnly={false}
+      onClose={onClose}
+      {...overrides}
+    />,
+  )
+  return { ...scripted, onClose }
 }
 
 describe('protocolChoices', () => {
@@ -538,6 +572,25 @@ describe('capacity spellings', () => {
 })
 
 describe('endpoint interrogation', () => {
+  /**
+   * Type an endpoint into the mounted create card and wait for the automatic
+   * interrogation to start. A route being declared is the only card that
+   * interrogates at all, and it holds the rows empty until the listing
+   * arrives — so drafting first is the one way a configured list and a picker
+   * coexist.
+   */
+  async function startProbe(discover: ReturnType<typeof vi.fn>): Promise<void> {
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    await waitFor(() => { expect(discover).toHaveBeenCalled() })
+  }
+
+  /** Draft one more model row holding `id`. */
+  function draftRow(id: string): void {
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    const ids = screen.getAllByLabelText<HTMLInputElement>(new RegExp(`^${en.modelId} `, 'u'))
+    fireEvent.change(ids[ids.length - 1] as HTMLInputElement, { target: { value: id } })
+  }
+
   it.each([[undefined], [[]], [['text']]])('renders catalog input inheritance for a stored declaration of %j', async (input) => {
     const discover = vi.fn(() => Promise.resolve(ok([
       { id: 'vision', inputModalities: ['text', 'image'] },
@@ -584,64 +637,107 @@ describe('endpoint interrogation', () => {
     }])
   })
 
-  it('asks the endpoint the form shows, with a key that is not yet stored', async () => {
+  it('asks the endpoint the create card shows, with a key that is not yet stored', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'acme-large', contextWindow: 65_536 }])))
-    await mountSection({ discover })
-    openEditor('openai')
+    mountCreateCard({}, { discover })
 
-    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'typed-not-saved' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://edited.example/v1' } })
-    fireEvent.click(screen.getByText(en.fetchModels))
+    await waitFor(() => { expect(discover).toHaveBeenCalledTimes(1) })
 
-    await waitFor(() => { expect(discover).toHaveBeenCalled() })
-    expect(lastProbe(discover)).toEqual({
+    // A key typed into the form but not yet stored is what an interrogation
+    // must present: the endpoint answers for the key the user is looking at.
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'typed-not-saved' } })
+
+    await waitFor(() => { expect(lastProbe(discover)).toEqual({
       settingsNs: 'llm-pi-ai',
-      // The route is named, so an adapter that already describes it answers
-      // from its own registry rather than the endpoint.
-      provider: 'openai',
+      // A route being declared names no provider, so the endpoint the form
+      // shows is all the interrogation has to go on.
       baseURL: 'https://edited.example/v1',
+      api: 'openai-completions',
       apiKey: 'typed-not-saved',
-    })
+    }) })
   })
 
-  it('carries the protocol the profile already names', async () => {
-    const discover = vi.fn(() => Promise.resolve(ok([])))
+  it('carries the protocol the form names', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'acme-large' }])))
+    mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://proxy.example/v1' } })
+    await waitFor(() => { expect(discover).toHaveBeenCalled() })
+
+    fireEvent.change(screen.getByLabelText(en.customApi), { target: { value: 'anthropic-messages' } })
+
+    await waitFor(() => { expect(lastProbe(discover)).toEqual({
+      settingsNs: 'llm-pi-ai',
+      baseURL: 'https://proxy.example/v1',
+      api: 'anthropic-messages',
+    }) })
+  })
+
+  it('discovers a registered route without a user action and opens no picker', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'extra' }])))
     await mountSection({
       discover,
-      providers: { openai: { baseURL: 'https://proxy.example/v1', api: 'openai-responses' } },
+      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'kept' }] } },
     })
     openEditor('openai')
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-
-    await waitFor(() => { expect(discover).toHaveBeenCalled() })
-    expect(lastProbe(discover)).toEqual({
-      settingsNs: 'llm-pi-ai',
-      provider: 'openai',
-      baseURL: 'https://proxy.example/v1',
-      api: 'openai-responses',
-    })
+    // A registered route's catalog belongs to the Host, which keeps it current
+    // on its own; this card only reads it, so it asks on mount and offers the
+    // user no action of its own.
+    await waitFor(() => { expect(discover).toHaveBeenCalledExactlyOnceWith('llm-pi-ai', { provider: 'openai' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('kept')
   })
 
-  it('opens on the configured models and appends a newly checked one, keeping a row the user already tuned', async () => {
+  it('asks nothing until the create card has an endpoint, then opens the picker on its own', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'acme-large' }])))
+    mountCreateCard({}, { discover })
+
+    // No endpoint and no registered catalog: there is nothing to interrogate,
+    // and the card says nothing rather than reporting an empty listing.
+    expect(discover).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+
+    await waitFor(() => { expect(discover).toHaveBeenCalledExactlyOnceWith('llm-pi-ai', {
+      baseURL: 'https://acme.test/v1',
+      api: 'openai-completions',
+    }) })
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    expect(within(dialog).getByRole<HTMLInputElement>('checkbox', { name: 'acme-large' }).checked).toBe(true)
+  })
+
+  it('can be asked for a configured route even with no endpoint', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'from-registry' }])))
+    await mountSection({ discover, providers: { openai: {} } })
+    openEditor('openai')
+
+    // A route the adapter already describes needs no endpoint at all.
+    await waitFor(() => { expect(discover).toHaveBeenCalled() })
+    expect(lastProbe(discover)).toEqual({ settingsNs: 'llm-pi-ai', provider: 'openai' })
+  })
+
+  it('opens on the drafted list and appends a newly checked one, keeping a row the user already tuned', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([
       { id: 'kept', contextWindow: 999, inputModalities: ['text', 'image'] },
       { id: 'fresh', contextWindow: 4096, maxTokens: 2048, name: 'Fresh', inputModalities: ['text', 'image'] },
     ])))
-    const { mutate } = await mountSection({
-      discover,
-      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'kept', contextWindow: 111 }] } },
-    })
-    openEditor('openai')
+    const { mutate } = mountCreateCard({}, { discover })
+    await startProbe(discover)
+    draftRow('kept')
+    expandModel(1)
+    fireEvent.change(screen.getByLabelText(`${en.contextWindow} 1`), { target: { value: '111' } })
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    await screen.findByText(en.fetchTitle)
-    expect(screen.queryByRole('checkbox', { name: 'Fresh' })).toBeNull()
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    // The drafted row arrives checked; the candidate nobody drafted does not.
+    expect(boxes.map(box => box.parentElement?.textContent)).toEqual(['kept', 'fresh'])
     expect(boxes.map(box => box.checked)).toEqual([true, false])
-    fireEvent.click(screen.getByRole<HTMLInputElement>('checkbox', { name: 'fresh' }))
-    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(within(dialog).getByRole<HTMLInputElement>('checkbox', { name: 'fresh' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.fetchAdopt }))
 
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('kept')
     expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 2`).value).toBe('fresh')
     expect(screen.getByLabelText<HTMLInputElement>(`${en.modelName} 2`).value).toBe('Fresh')
     expandModel(2)
@@ -649,79 +745,78 @@ describe('endpoint interrogation', () => {
     expect(screen.getByLabelText<HTMLInputElement>(`${en.maxTokens} 2`).value).toBe('2048')
 
     expect(within(screen.getByRole('group', { name: `${en.modelInputTypes} 2` })).getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(true)
-    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.click(screen.getByText(en.create))
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
-    expect(firstMutate(mutate).ops[0]?.value).toEqual([
+    // The row the user already tuned wins over the provider's own numbers.
+    expect(createdModels(mutate)).toEqual([
       { id: 'kept', contextWindow: 111 },
       { id: 'fresh', contextWindow: 4096, maxTokens: 2048, name: 'Fresh', input: ['text', 'image'] },
     ])
   })
 
-  it('removes an unchecked configured model and keeps one the provider does not list', async () => {
+  it('removes an unchecked drafted model and keeps one the provider does not list', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'gone' }, { id: 'stays' }, { id: 'new' }])))
-    const { mutate } = await mountSection({
-      discover,
-      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [
-        { id: 'gone' }, { id: 'unlisted', maxTokens: 512 }, { id: 'stays', contextWindow: 111 },
-      ] } },
-    })
-    openEditor('openai')
+    const { mutate } = mountCreateCard({}, { discover })
+    await startProbe(discover)
+    draftRow('gone')
+    draftRow('unlisted')
+    expandModel(2)
+    fireEvent.change(screen.getByLabelText(`${en.maxTokens} 2`), { target: { value: '512' } })
+    draftRow('stays')
     expandModel(3)
+    fireEvent.change(screen.getByLabelText(`${en.contextWindow} 3`), { target: { value: '111' } })
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    await screen.findByText(en.fetchTitle)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'gone' }))
-    fireEvent.click(screen.getByText(en.fetchAdopt))
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'gone' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.fetchAdopt }))
 
     // The disclosure follows its row up the list.
     expect(screen.getByLabelText<HTMLInputElement>(`${en.contextWindow} 2`).value).toBe('111')
-    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.click(screen.getByText(en.create))
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
-    expect(firstMutate(mutate).ops[0]?.value).toEqual([
+    expect(createdModels(mutate)).toEqual([
       { id: 'unlisted', maxTokens: 512 }, { id: 'stays', contextWindow: 111 },
     ])
   })
 
-  it('checks a row drafted while the fetch is in flight', async () => {
+  it('checks a row drafted while the interrogation is in flight', async () => {
     const reply = Promise.withResolvers<ReturnType<typeof ok>>()
     const discover = vi.fn(() => reply.promise)
-    const { mutate } = await mountSection({
-      discover,
-      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'a' }] } },
-    })
-    openEditor('openai')
+    const { mutate } = mountCreateCard({}, { discover })
+    await startProbe(discover)
+    draftRow('a')
+    draftRow('b')
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
-    fireEvent.change(screen.getByLabelText(`${en.modelId} 2`), { target: { value: 'b' } })
     await act(async () => { reply.resolve(ok([{ id: 'a' }, { id: 'b' }, { id: 'c' }])) })
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes.map(box => box.checked)).toEqual([true, true, false])
-    fireEvent.click(screen.getByText(en.fetchAdopt))
-    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.fetchAdopt }))
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.click(screen.getByText(en.create))
 
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
-    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'a' }, { id: 'b' }])
+    expect(createdModels(mutate)).toEqual([{ id: 'a' }, { id: 'b' }])
   })
 
   it('refuses to empty the list, since an empty list serves the whole catalog', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'a' }, { id: 'b' }, { id: 'c' }])))
-    await mountSection({
-      discover,
-      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'a' }, { id: 'b' }] } },
-    })
-    openEditor('openai')
+    mountCreateCard({}, { discover })
+    await startProbe(discover)
+    draftRow('a')
+    draftRow('b')
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
     fireEvent.click(within_(dialog, en.fetchSelectAll))
     fireEvent.click(within_(dialog, en.fetchDeselectAll))
     const adopt = within_(dialog, en.fetchAdopt) as HTMLButtonElement
     expect(adopt.disabled).toBe(true)
     expect(adopt.title).toBe(en.fetchKeepOne)
 
-    // Removing several configured models at once still leaves one.
-    fireEvent.click(screen.getByRole('checkbox', { name: 'c' }))
+    // Removing several drafted models at once still leaves one.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'c' }))
     expect(adopt.disabled).toBe(false)
     fireEvent.click(adopt)
     expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('c')
@@ -730,14 +825,15 @@ describe('endpoint interrogation', () => {
 
   it('lists a repeated candidate id once and starts it checked beside a blank row', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'x' }, { id: 'x', maxTokens: 64 }])))
-    await mountSection({ discover, providers: { openai: { baseURL: 'https://proxy.example/v1' } } })
-    openEditor('openai')
+    mountCreateCard({}, { discover })
+    await startProbe(discover)
+    // A row with no id yet belongs to no candidate, so it stays outside the
+    // picker and every candidate starts checked.
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    await screen.findByText(en.fetchTitle)
-    expect(screen.getAllByRole<HTMLInputElement>('checkbox', { name: 'x' }).map(box => box.checked)).toEqual([true])
-    fireEvent.click(screen.getByText(en.fetchAdopt))
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    expect(within(dialog).getAllByRole<HTMLInputElement>('checkbox', { name: 'x' }).map(box => box.checked)).toEqual([true])
+    fireEvent.click(within(dialog).getByRole('button', { name: en.fetchAdopt }))
     expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('')
     expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 2`).value).toBe('x')
     expect(screen.queryByLabelText(`${en.modelId} 3`)).toBeNull()
@@ -750,8 +846,6 @@ describe('endpoint interrogation', () => {
     await mountSection({ discover })
     openEditor('openai')
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-
     await screen.findByText(/answered 401; check the API key/)
     // The failure is a detour, not a dead end: hand-entry is still offered.
     expect(screen.getByRole('button', { name: en.addModel })).toBeTruthy()
@@ -759,48 +853,9 @@ describe('endpoint interrogation', () => {
 
   it('reports an empty listing', async () => {
     const empty = vi.fn(() => Promise.resolve(ok([])))
-    await mountSection({ discover: empty })
-    openEditor('openai')
-    fireEvent.click(screen.getByText(en.fetchModels))
-    await screen.findByText(en.fetchEmpty)
-  })
-
-  it('can be asked for a configured route even with no endpoint', async () => {
-    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'from-registry' }])))
-    await mountSection({ discover, providers: { openai: {} } })
-    openEditor('openai')
-
-    // A route the adapter already describes needs no endpoint at all.
-    expect(buttonNamed(en.fetchModels).disabled).toBe(false)
-    fireEvent.click(screen.getByText(en.fetchModels))
-
-    await waitFor(() => { expect(discover).toHaveBeenCalled() })
-    expect(lastProbe(discover)).toEqual({ settingsNs: 'llm-pi-ai', provider: 'openai' })
-  })
-
-  it('keeps the create card asking only once it has an endpoint', () => {
-    // A provider being declared has no route yet, so the endpoint is the only
-    // thing an interrogation could go on.
-    const scripted = scriptedFace()
-    render(
-      <CustomProviderCard
-        taken={[]} protocols={PROTOCOLS} reasoningLevels={LEVELS} revision={7} operations={operationsWith(scripted.face)}
-        t={t} readOnly={false} onClose={vi.fn()}
-      />,
-    )
-    expect(buttonNamed(en.fetchModels).disabled).toBe(true)
-    expect(buttonNamed(en.fetchModels).title).toBe(en.fetchNeedsBaseUrl)
-
+    mountCreateCard({}, { discover: empty })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
-    expect(buttonNamed(en.fetchModels).disabled).toBe(false)
-    fireEvent.click(screen.getByText(en.fetchModels))
-
-    // A provider being declared names no route, so only the endpoint travels.
-    expect(lastProbe(scripted.discover)).toEqual({
-      settingsNs: 'llm-pi-ai',
-      baseURL: 'https://acme.test/v1',
-      api: 'openai-completions',
-    })
+    await screen.findByText(en.fetchEmpty)
   })
 
   it('folds a row\u2019s capacities away until they are asked for', async () => {
@@ -819,15 +874,15 @@ describe('endpoint interrogation', () => {
 
   it('closes the picker without adopting anything on cancel', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'fresh' }])))
-    const { mutate } = await mountSection({ discover })
-    openEditor('openai')
+    const { mutate } = mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    const dialog = await screen.findByRole('dialog')
-    // The editor card carries a Cancel of its own; this one is the dialog's.
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    // The create card carries a Cancel of its own; this one is the dialog's.
     fireEvent.click(within_(dialog, en.cancel))
 
-    await waitFor(() => { expect(screen.queryByText(en.fetchTitle)).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(screen.queryByLabelText(`${en.modelId} 1`)).toBeNull()
     expect(mutate).not.toHaveBeenCalled()
   })
 
@@ -835,32 +890,30 @@ describe('endpoint interrogation', () => {
     const discover = vi.fn(() => Promise.resolve(ok([
       { id: 'a' }, { id: 'b', maxTokens: 2048 },
     ])))
-    const { mutate } = await mountSection({ discover })
-    openEditor('openai')
+    const { mutate } = mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    await screen.findByText(en.fetchTitle)
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
-    const first = boxes[0] as HTMLInputElement
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
+    const first = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')][0] as HTMLInputElement
     fireEvent.click(first)
     fireEvent.click(first)
-    fireEvent.click(screen.getByText(en.fetchAdopt))
-    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.click(within_(dialog, en.fetchAdopt))
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.click(screen.getByText(en.create))
 
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
     // A disclosed output cap rides along with the candidate that has one.
-    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'a' }, { id: 'b', maxTokens: 2048 }])
+    expect(createdModels(mutate)).toEqual([{ id: 'a' }, { id: 'b', maxTokens: 2048 }])
   })
 
   it('filters by model id or name and selects or deselects only visible candidates', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([
       { id: 'alpha' }, { id: 'opaque-id', name: 'Beta Display' }, { id: 'gamma' },
     ])))
-    await mountSection({ discover })
-    openEditor('openai')
+    mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
 
-    fireEvent.click(screen.getByText(en.fetchModels))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
     const search = screen.getByLabelText<HTMLInputElement>(en.fetchSearch)
     expect(dialog.textContent).toContain('opaque-id')
     expect(dialog.textContent).not.toContain('Beta Display')
@@ -883,8 +936,8 @@ describe('endpoint interrogation', () => {
     expect([...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
       .map(box => box.checked)).toEqual([false])
 
-    // Hidden candidates keep their state, so a configured model is never
-    // removed unseen.
+    // Hidden candidates keep their state, so a drafted model is never removed
+    // unseen.
     fireEvent.change(search, { target: { value: '' } })
     const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes.map(box => box.checked)).toEqual([true, false, true])
@@ -953,30 +1006,8 @@ describe('provider rows', () => {
 })
 
 describe('hand-declared providers', () => {
-  function mountCard(
-    overrides: Partial<Parameters<typeof CustomProviderCard>[0]> = {},
-    wire: Parameters<typeof scriptedFace>[0] = {},
-  ) {
-    const scripted = scriptedFace(wire)
-    const onClose = vi.fn()
-    render(
-      <CustomProviderCard
-        taken={['openai']}
-        protocols={PROTOCOLS}
-        reasoningLevels={LEVELS}
-        revision={7}
-        operations={operationsWith(scripted.face)}
-        t={t}
-        readOnly={false}
-        onClose={onClose}
-        {...overrides}
-      />,
-    )
-    return { ...scripted, onClose }
-  }
-
   it('creates a custom provider without changing the default model', async () => {
-    const { face, mutate, set, onClose } = mountCard()
+    const { face, mutate, set, onClose } = mountCreateCard()
     const initialize = vi.spyOn(ctxWith(face).remote.session, 'initializeDefaultModel')
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.example/v1' } })
@@ -991,7 +1022,7 @@ describe('hand-declared providers', () => {
   })
 
   it('writes the whole profile and the key under the derived reference', async () => {
-    const { mutate, set, onClose } = mountCard()
+    const { mutate, set, onClose } = mountCreateCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.customDisplayName), { target: { value: 'Acme Gateway' } })
@@ -1033,7 +1064,7 @@ describe('hand-declared providers', () => {
     const fields = () => [...document.querySelectorAll('input,select')]
       .map(el => el.getAttribute('aria-label')).filter(Boolean)
 
-    mountCard()
+    mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     expect(fields()).toEqual([en.customRoute, en.customDisplayName, en.baseUrl, en.customApi, en.keyInput])
     cleanup()
@@ -1209,7 +1240,7 @@ describe('hand-declared providers', () => {
     const set = vi.fn()
       .mockResolvedValueOnce(remoteFail('credential store is read-only'))
       .mockResolvedValueOnce(remoteOk(undefined))
-    const { mutate, onClose } = mountCard({}, { set })
+    const { mutate, onClose } = mountCreateCard({}, { set })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1243,7 +1274,7 @@ describe('hand-declared providers', () => {
 
   it('reports the created provider when cancelled after its profile landed', async () => {
     const set = vi.fn().mockResolvedValue(remoteFail('nope'))
-    const { onClose } = mountCard({}, { set })
+    const { onClose } = mountCreateCard({}, { set })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1260,7 +1291,7 @@ describe('hand-declared providers', () => {
   })
 
   it('never contradicts a filled-in field with the next gate\u2019s copy', () => {
-    mountCard()
+    mountCreateCard()
     const routeField = screen.getByLabelText(en.customRoute)
     fireEvent.change(routeField, { target: { value: '2' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1280,7 +1311,7 @@ describe('hand-declared providers', () => {
   })
 
   it('refuses a route id whose derived credential reference would be illegal', () => {
-    mountCard()
+    mountCreateCard()
     const routeField = screen.getByLabelText(en.customRoute)
     fireEvent.change(routeField, { target: { value: 'https://acme.test/v1' } })
 
@@ -1297,7 +1328,7 @@ describe('hand-declared providers', () => {
   })
 
   it('styles a rejected route id as a fault and its guidance as a hint', () => {
-    mountCard()
+    mountCreateCard()
     const routeField = screen.getByLabelText(en.customRoute)
     // Same split the key field makes: what the user got wrong reads as a
     // fault, what they have yet to do reads as guidance.
@@ -1312,7 +1343,7 @@ describe('hand-declared providers', () => {
 
   it.each(['not-a-url', 'localhost:11434', 'ftp://gateway.acme.example/v1'])(
     'rejects the non-HTTP base URL %j before discovery or creation', (baseURL) => {
-      const { discover, mutate } = mountCard()
+      const { discover, mutate } = mountCreateCard()
       fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
       fireEvent.click(screen.getByRole('button', { name: en.addModel }))
       fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'm' } })
@@ -1320,9 +1351,9 @@ describe('hand-declared providers', () => {
 
       expect(screen.getByText(en.customBaseUrlInvalid)).toBeTruthy()
       expect(screen.getByLabelText(en.baseUrl).getAttribute('aria-invalid')).toBe('true')
-      expect(buttonNamed(en.fetchModels).disabled).toBe(true)
-      expect(buttonNamed(en.fetchModels).title).toBe(en.customBaseUrlInvalid)
       expect(buttonNamed(en.create).disabled).toBe(true)
+      // The card interrogates on its own, so an endpoint it cannot ask must
+      // produce no request at all rather than one the Host would reject.
       expect(discover).not.toHaveBeenCalled()
       expect(mutate).not.toHaveBeenCalled()
     },
@@ -1333,30 +1364,24 @@ describe('hand-declared providers', () => {
     'http://127.0.0.1:8080/v1',
     'http://[::1]:8080/v1',
     'https://gateway.acme.example:8443/v1',
-  ])('allows the HTTP base URL %j to be interrogated', (baseURL) => {
-    const { discover } = mountCard()
-    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
-    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
-    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'm' } })
+  ])('interrogates the HTTP base URL %j', async (baseURL) => {
+    const discover = vi.fn(() => Promise.resolve(ok([])))
+    mountCreateCard({}, { discover })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: baseURL } })
 
     expect(screen.queryByText(en.customBaseUrlInvalid)).toBeNull()
-    expect(buttonNamed(en.fetchModels).disabled).toBe(false)
-    expect(buttonNamed(en.create).disabled).toBe(false)
-    fireEvent.click(screen.getByText(en.fetchModels))
-    expect(lastProbe(discover)).toMatchObject({ baseURL })
+    await waitFor(() => { expect(lastProbe(discover)).toMatchObject({ baseURL }) })
   })
 
   it('normalizes surrounding whitespace before interrogating and storing a base URL', async () => {
     const discover = vi.fn(() => Promise.resolve(ok([{ id: 'm' }])))
-    const { mutate, onClose } = mountCard({}, { discover })
+    const { mutate, onClose } = mountCreateCard({}, { discover })
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), {
       target: { value: '  https://gateway.acme.example/v1  ' },
     })
 
     expect(screen.queryByText(en.customBaseUrlInvalid)).toBeNull()
-    fireEvent.click(screen.getByText(en.fetchModels))
     await waitFor(() => { expect(discover).toHaveBeenCalledTimes(1) })
     expect(lastProbe(discover)).toMatchObject({ baseURL: 'https://gateway.acme.example/v1' })
 
@@ -1369,9 +1394,8 @@ describe('hand-declared providers', () => {
 
   it('keeps a network failure distinct from base URL syntax', async () => {
     const discover = vi.fn(() => Promise.resolve(fail('connection refused', 'gateway/internal')))
-    mountCard({}, { discover })
+    mountCreateCard({}, { discover })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'http://localhost:11434/v1' } })
-    fireEvent.click(screen.getByText(en.fetchModels))
 
     await screen.findByText('connection refused')
     expect(screen.queryByText(en.customBaseUrlInvalid)).toBeNull()
@@ -1387,7 +1411,7 @@ describe('hand-declared providers', () => {
   })
 
   it('names the blocked gate under the form, and nothing once it is satisfied', () => {
-    mountCard()
+    mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
 
     // Endpoint first: the gate names the one thing standing in the way.
@@ -1404,7 +1428,7 @@ describe('hand-declared providers', () => {
   })
 
   it('refuses to create while a capacity is unreadable', () => {
-    mountCard()
+    mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
@@ -1417,7 +1441,7 @@ describe('hand-declared providers', () => {
   })
 
   it('keeps each half-typed capacity with its own row across a removal', () => {
-    mountCard()
+    mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
     for (const [at, id] of [[1, 'first'], [2, 'second'], [3, 'third']] as const) {
@@ -1439,7 +1463,7 @@ describe('hand-declared providers', () => {
   })
 
   it('refuses two models sharing one id', () => {
-    mountCard()
+    mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
@@ -1457,7 +1481,7 @@ describe('hand-declared providers', () => {
   })
 
   it('creates a model with no capacities, which the route\u2019s fallbacks size', async () => {
-    const { mutate, onClose } = mountCard()
+    const { mutate, onClose } = mountCreateCard()
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
@@ -1473,7 +1497,7 @@ describe('hand-declared providers', () => {
   })
 
   it('refuses to create until the route, endpoint, and a model are usable', () => {
-    mountCard()
+    mountCreateCard()
     expect(buttonNamed(en.create).disabled).toBe(true)
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'Acme Gateway' } })
@@ -1496,7 +1520,7 @@ describe('hand-declared providers', () => {
 
   it('surfaces a refused write without closing', async () => {
     const refused = vi.fn(() => Promise.resolve(remoteFail('read-only settings', 'settings/rejected')))
-    const { onClose } = mountCard({ operations: operationsWith(scriptedFace({ mutate: refused }).face) })
+    const { onClose } = mountCreateCard({ operations: operationsWith(scriptedFace({ mutate: refused }).face) })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1510,7 +1534,7 @@ describe('hand-declared providers', () => {
 
   it('translates a create refused by a newer namespace revision', async () => {
     const conflicting = vi.fn(() => Promise.resolve(remoteFail('changed since it was read', 'settings/conflict')))
-    const { onClose } = mountCard({ operations: operationsWith(scriptedFace({ mutate: conflicting }).face) })
+    const { onClose } = mountCreateCard({ operations: operationsWith(scriptedFace({ mutate: conflicting }).face) })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1524,7 +1548,7 @@ describe('hand-declared providers', () => {
 
   it('reports a stored profile whose key write was refused', async () => {
     const set = vi.fn(() => Promise.resolve(remoteFail('credential is read-only')))
-    const { onClose } = mountCard({ operations: operationsWith(scriptedFace({ set }).face) })
+    const { onClose } = mountCreateCard({ operations: operationsWith(scriptedFace({ set }).face) })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1538,7 +1562,7 @@ describe('hand-declared providers', () => {
   })
 
   it('creates with the chosen protocol and no display name', async () => {
-    const { mutate, onClose } = mountCard()
+    const { mutate, onClose } = mountCreateCard()
     const baseUrl = screen.getByLabelText<HTMLInputElement>(en.baseUrl)
     const protocol = screen.getByLabelText(en.customApi)
 
@@ -1568,18 +1592,18 @@ describe('hand-declared providers', () => {
   })
 
   it('offers no protocol when the namespace declares none', () => {
-    mountCard({ protocols: [] })
+    mountCreateCard({ protocols: [] })
     expect(screen.getByLabelText<HTMLSelectElement>(en.customApi).value).toBe('')
   })
 
   it('closes without writing on cancel, and honors a read-only deployment', () => {
-    const { onClose, mutate } = mountCard()
+    const { onClose, mutate } = mountCreateCard()
     fireEvent.click(screen.getByText(en.cancel))
     expect(onClose).toHaveBeenCalledWith(false)
     expect(mutate).not.toHaveBeenCalled()
     cleanup()
 
-    mountCard({ readOnly: true })
+    mountCreateCard({ readOnly: true })
     expect(screen.getByLabelText<HTMLInputElement>(en.customRoute).disabled).toBe(true)
     expect(buttonNamed(en.create).disabled).toBe(true)
   })
@@ -1609,7 +1633,7 @@ describe('hand-declared providers', () => {
   })
 
   it('names each protocol by its product name and falls back to the identifier of an unknown one', () => {
-    mountCard({ protocols: [...PROTOCOLS, 'google-generative-ai'] })
+    mountCreateCard({ protocols: [...PROTOCOLS, 'google-generative-ai'] })
     const protocol = screen.getByLabelText<HTMLSelectElement>(en.customApi)
     const labels = [...protocol.options].map(option => [option.value, option.textContent])
     expect(labels).toEqual([
@@ -1621,7 +1645,7 @@ describe('hand-declared providers', () => {
   })
 
   it('allows opaque key text when creating a custom provider', async () => {
-    const { mutate, set } = mountCard()
+    const { mutate, set } = mountCreateCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
@@ -1637,7 +1661,7 @@ describe('hand-declared providers', () => {
   })
 
   it('does not report a format fault for an opaque key', () => {
-    mountCard()
+    mountCreateCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
@@ -1652,7 +1676,7 @@ describe('hand-declared providers', () => {
   })
 
   it('tells a whitespace-only key what a blank field means on a create card', () => {
-    const { mutate } = mountCard()
+    const { mutate } = mountCreateCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
@@ -1664,13 +1688,14 @@ describe('hand-declared providers', () => {
     // that is true of a route being declared: it may authenticate elsewhere.
     expect(screen.getByText(en.keyBlankNew)).toBeTruthy()
     expect(screen.queryByText(en.keyBlank)).toBeNull()
-    expect(buttonNamed(en.fetchModels).title).toBe(en.keyBlankNew)
+    // A whitespace-only key is the field's own fault, so it blocks the create
+    // and nothing reaches the Host.
     expect(buttonNamed(en.create).disabled).toBe(true)
     expect(mutate).not.toHaveBeenCalled()
   })
 
   it('creates without a key when the route authenticates some other way', async () => {
-    const { set, onClose } = mountCard()
+    const { set, onClose } = mountCreateCard()
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'ambient-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
@@ -1760,25 +1785,28 @@ describe('API key field', () => {
   })
 
   it('passes an opaque draft to model discovery without a client format gate', async () => {
-    const { discover } = await mountSection()
-    openEditor('openai')
+    const discover = vi.fn(() => Promise.resolve(ok([])))
+    mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    await waitFor(() => { expect(discover).toHaveBeenCalledTimes(1) })
 
+    // An opaque key is no format fault on this form, so the automatic probe
+    // that follows it carries the draft as typed.
     fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'sk-\u{1F600}' } })
 
-    expect(buttonNamed(en.fetchModels).disabled).toBe(false)
-    fireEvent.click(buttonNamed(en.fetchModels))
+    expect(screen.queryByText(en.keyIllegalCharacters)).toBeNull()
     await waitFor(() => { expect(lastProbe(discover)).toMatchObject({ apiKey: 'sk-\u{1F600}' }) })
   })
 
   it('carries the trimmed key into an interrogation, not the padded draft', async () => {
-    const { discover } = await mountSection()
-    openEditor('openai')
+    const discover = vi.fn(() => Promise.resolve(ok([])))
+    mountCreateCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    await waitFor(() => { expect(discover).toHaveBeenCalledTimes(1) })
 
     fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: '  sk-abc  ' } })
-    fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
 
-    await waitFor(() => { expect(discover).toHaveBeenCalled() })
-    expect(lastProbe(discover)).toMatchObject({ apiKey: 'sk-abc' })
+    await waitFor(() => { expect(lastProbe(discover)).toMatchObject({ apiKey: 'sk-abc' }) })
   })
 
   it('reloads the section after creating a hand-declared provider', async () => {

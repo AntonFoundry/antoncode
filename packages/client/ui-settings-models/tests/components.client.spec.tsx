@@ -2022,8 +2022,10 @@ describe('ModelsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: en.add }))
     fireEvent.click(screen.getByRole('tab', { name: en.addCustom }))
     const custom = within(screen.getByRole('tabpanel', { name: en.addCustom }))
+    // Typing the endpoint is the whole gesture: the list interrogates on its
+    // own, and the switch must hold still while that answer is still bound
+    // for this card.
     fireEvent.change(custom.getByRole('textbox', { name: en.baseUrl }), { target: { value: 'https://acme.test/v1' } })
-    fireEvent.click(custom.getByRole('button', { name: en.fetchModels }))
     await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('tab', { name: en.addCatalog }).disabled).toBe(true) })
     await act(async () => { settle!(); await pending })
     await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('tab', { name: en.addCatalog }).disabled).toBe(false) })

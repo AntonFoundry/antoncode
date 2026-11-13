@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Catalog reads preserve draft ownership and discard responses for a previous provider. */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelListEditor } from '../src/client/ModelListEditor.tsx'
 import type { ModelDiscoveryOutcome, ModelsOperations } from '../src/client/operations.ts'
@@ -82,25 +82,30 @@ it('inherits catalog inputs once an incomplete draft has a model id', async () =
   expect(onChange).toHaveBeenCalledTimes(1)
 })
 
-it('restores inherited image input after a failed catalog read is retried manually', async () => {
+it('restores inherited image input once a later catalog read succeeds', async () => {
   const discover = vi.fn<ModelsOperations['discoverModels']>()
     .mockResolvedValueOnce({ kind: 'refused', message: 'Catalog unavailable' })
     .mockResolvedValueOnce({ kind: 'found', models: [{ id: 'vision', inputModalities: ['text', 'image'] }] })
   const onChange = vi.fn()
-  render(<ModelListEditor
-    models={[{ id: 'vision' }]} onChange={onChange} catalogProvider="openai"
-    probe={{ settingsNs: 'llm-pi-ai', provider: 'openai' }} disabled={false} t={key => en[key]} onBusyChange={() => {}}
-    operations={operations(discover)}
-  />)
+  const props = {
+    models: [{ id: 'vision' }], onChange, catalogProvider: 'openai',
+    probe: { settingsNs: 'llm-pi-ai', provider: 'openai' }, disabled: false,
+    t: (key: keyof typeof en) => en[key], onBusyChange: () => {},
+    operations: operations(discover),
+  }
+  const { unmount } = render(<ModelListEditor {...props} />)
   await screen.findByText('Catalog unavailable')
   fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 1` }))
-  const image = screen.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage })
-  expect(image.checked).toBe(false)
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(false)
 
-  fireEvent.click(screen.getByRole('button', { name: en.fetchModels }))
-  const picker = await screen.findByRole('dialog', { name: en.fetchTitle })
-  fireEvent.click(within(picker).getByRole('button', { name: en.cancel }))
-  expect(image.checked).toBe(true)
+  // A refusal is a stale read, not a dead end: reopening the card asks the
+  // adapter again and takes the catalog it now answers with.
+  unmount()
+  render(<ModelListEditor {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 1` }))
+  await waitFor(() => {
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(true)
+  })
   expect(screen.queryByText('Catalog unavailable')).toBeNull()
   expect(discover).toHaveBeenCalledTimes(2)
   expect(onChange).not.toHaveBeenCalled()
