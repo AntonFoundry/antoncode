@@ -61,7 +61,12 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { assertUsableApiKey, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
+import type {
+  AdapterRegistrationHandle,
+  DirectoryRegistrationHandle,
+  LlmCatalogModel,
+  LlmConfigurableProvider,
+} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
@@ -70,7 +75,7 @@ import { catalogProvider, catalogProviderIds } from './catalog.ts'
 import type { PiAiLiveModel, PiAiReasoningEfforts } from './catalog.ts'
 import { assertServiceable, Config, DEFAULT_MODELS_DEV_REFRESH_MS, resolveProfiles } from './config.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
-import { discoverModels } from './discovery.ts'
+import { discoverModels, LISTABLE_PROTOCOLS } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
 import { fetchModelsDevDocument, parseModelsDevLiveModels, ZAI_REASONING_EFFORTS } from './models-dev.ts'
@@ -190,8 +195,56 @@ function directoryEntries(
   return [...entries.values()]
 }
 
-/** Register one generic pi-ai adapter for all configured provider routes. */
-export function apply(ctx: Context, config: Config): void {
+/**
+ * Build the live catalog source one configured route contributes, or
+ * `undefined` when the route cannot be interrogated.
+ *
+ * Shared upstream keys are the point: two routes on the same vendor fetch once.
+ * The key is the catalog provider id when pi-ai ships one — that is the vendor
+ * identity every route on it agrees about — and the route key otherwise.
+ * @param profile - resolved route profile.
+ * @param apiKey - resolves this route's credential, or `undefined` when it has none.
+ * @returns the upstream key and fetch, or `undefined` for an unlistable route.
+ */
+function liveCatalogSource(
+  profile: ResolvedPiAiProviderProfile,
+  apiKey: () => Promise<string | undefined>,
+): {
+  upstream: string
+  fetchModels: (signal: AbortSignal) => Promise<readonly LlmCatalogModel[]>
+} | undefined {
+  // Only the protocols whose listing shape this build can read are listable;
+  // the discovery module owns that knowledge and refuses the rest explicitly.
+  const baseURL = profile.baseURL ?? catalogProvider(profile.provider)?.baseUrl
+  if (baseURL === undefined) return undefined
+  const api = profile.api
+  if (api !== undefined && !LISTABLE_PROTOCOLS.has(api)) return undefined
+  return {
+    // The catalog provider id is the vendor identity, so the Anthropic API-key
+    // route here and the Claude Code subscription route in `llm-claude` name
+    // one key and share a single fetched list rather than two that drift apart.
+    upstream: catalogProvider(profile.provider)?.id ?? profile.provider,
+    fetchModels: async (signal) => {
+      // Resolve the credential per fetch rather than at mount: a key stored
+      // after startup must reach the next refresh without a re-registration.
+      const credential = await apiKey()
+      return discoverModels(
+        {
+          baseURL,
+          ...api === undefined ? {} : { api },
+          ...credential === undefined ? {} : { apiKey: credential },
+          // A catalog route's own registry would answer here otherwise, and
+          // this source exists precisely to reach past it.
+          forceNetwork: true,
+          signal,
+        },
+        () => ({ headers: profile.headers, resolveApiKey: apiKey }),
+      )
+    },
+  }
+}
+
+/** Register one generic pi-ai adapter for all configured provider routes. */export function apply(ctx: Context, config: Config): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settingsNs = ctx.fiber.entry?.options.id ?? NS
   // Native protocol adapters may reserve the familiar route names they own.
@@ -454,6 +507,24 @@ export function apply(ctx: Context, config: Config): void {
     { ...request, ...signal === undefined ? {} : { signal } },
     () => storedDiscoveryProfile(request.provider),
   ))
+  // Catalog routes also follow their upstream's own listing on the registry
+  // cadence, so a picker stops depending on the packaged catalog's build date.
+  // Routes that speak one upstream — an API-key route here and a subscription
+  // route in another plugin — name the same key and therefore share a single
+  // fetched list. A route with no readable protocol or no resolvable credential
+  // registers nothing and keeps the bundled catalog: claiming a refresh that
+  // never happened would report stale models as current.
+  ctx.effect(() => {
+    const handles: (() => void)[] = []
+    for (const profile of profiles().values()) {
+      const source = liveCatalogSource(profile, () => resolveApiKey(profile.provider, profile))
+      if (source === undefined) continue
+      handles.push(ctx.llm.registerModelCatalog(profile.provider, source.upstream, source.fetchModels))
+    }
+    return () => {
+      for (const dispose of handles) dispose()
+    }
+  }, 'llm-pi-ai: live model catalogs')
   // Route effects bind to this apply fiber via the stable `ctx` reference,
   // even when a swap runs inside the scoped settings callback below. A bare
   // mount (zero routes) is the dormant posture: nothing registers until a
