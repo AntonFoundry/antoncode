@@ -77,6 +77,26 @@ function conversationTarget(
   return { provider: agent.options.provider, model: agent.options.model }
 }
 
+/** Provider label of the model-free overflow placeholder checkpoint; no model wrote it. */
+export const OVERFLOW_PLACEHOLDER_PROVIDER = 'compaction-basic'
+
+/** Model label of the model-free overflow placeholder checkpoint. */
+export const OVERFLOW_PLACEHOLDER_MODEL = 'overflow-placeholder'
+
+/** Model-free checkpoint for a span removed to fit the context window without a summary. */
+function overflowPlaceholder(input: SummarizationInput): SummaryResult {
+  const removed = input.messages.filter(message => message.role !== 'system').length
+  return {
+    summary: [{
+      type: 'text',
+      text: `${removed} earlier messages were removed to fit the model context window. `
+        + 'No summary of them is available; recover any detail they held from the workspace or by asking the user.',
+    }],
+    provider: OVERFLOW_PLACEHOLDER_PROVIDER,
+    model: OVERFLOW_PLACEHOLDER_MODEL,
+  }
+}
+
 const thresholdRatioSchema = z.number()
 const headroomTokensSchema = z.number().step(1).min(0)
 const retainRatioSchema = z.number()
@@ -124,6 +144,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     maxOverflowRetries: maxOverflowRetriesSchema,
     modelPolicies: z.array(modelPolicy),
     auto: z.boolean(),
+    overflowSummaryFallback: z.boolean(),
   })
 
   /** Resolved and validated compaction configuration. */
@@ -317,7 +338,16 @@ export class BasicCompactionEngine extends CompactionEngine {
         const measurement = this.ctx.tokenMeter.measure(agent.session)
         const range = selectCompactableRange(agent.session, measurement, 0)
         if (range === null) return null
-        return this.compactRegion(range.start, range.end, agent, signal)
+        if (!this.config.overflowSummaryFallback) return this.compactRegion(range.start, range.end, agent, signal)
+        return compactSurfaceRegion(
+          this.overflowDependencies(),
+          agent.session,
+          range.start,
+          range.end,
+          agent,
+          { owner: 'current-turn', stability: 'whole-surface' },
+          signal,
+        )
       }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
@@ -492,6 +522,32 @@ export class BasicCompactionEngine extends CompactionEngine {
         'manual compaction requires an idle agent with no waking queued work',
         { cause: error },
       )
+    }
+  }
+
+  /**
+   * Overflow-recovery dependencies: a summarization failure other than
+   * cancellation yields a model-free placeholder checkpoint for the selected
+   * span instead of failing recovery, so the retried request is smaller even
+   * while the summarization route is unreachable.
+   */
+  private overflowDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
+    const dependencies = this.regionDependencies()
+    return {
+      ...dependencies,
+      summarize: async (input, owner, abort) => {
+        try {
+          return await dependencies.summarize(input, owner, abort)
+        } catch (error: unknown) {
+          if (abort?.aborted === true) throw error
+          const message = error instanceof Error ? error.message : String(error)
+          this.ctx.logger.warn(
+            `context-overflow summarization failed: ${message}; `
+            + 'replacing the span with a model-free placeholder checkpoint',
+          )
+          return overflowPlaceholder(input)
+        }
+      },
     }
   }
 

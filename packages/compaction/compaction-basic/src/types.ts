@@ -42,6 +42,12 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
+  /**
+   * Context-overflow recovery replaces the selected span with a model-free
+   * placeholder checkpoint when summarization fails, so the retried request
+   * is smaller even while the summarization route is unavailable. Defaults to `true`.
+   */
+  overflowSummaryFallback?: boolean
 }
 
 /** Exactly one validated retention form. */
@@ -64,6 +70,7 @@ interface ResolvedPolicyFields {
 export type ResolvedConfig = ResolvedPolicyFields & ResolvedRetention & {
   readonly modelPolicies: readonly Readonly<ModelCompactPolicyConfig>[]
   readonly auto: boolean
+  readonly overflowSummaryFallback: boolean
 }
 
 /** Fully merged policy for one routed conversation target, before capacity scaling. */

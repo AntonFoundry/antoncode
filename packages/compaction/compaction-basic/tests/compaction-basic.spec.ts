@@ -322,6 +322,7 @@ describe('compact configuration and defaults', () => {
       maxOverflowRetries: 1,
       modelPolicies: [],
       auto: true,
+      overflowSummaryFallback: true,
     })
     expect(Object.isFrozen(resolved)).toBe(true)
   })
@@ -2145,6 +2146,7 @@ describe('automatic listener and loader composition', () => {
       maxTokens: 8192,
       thresholdRatio: 1,
       retainTokens: 900,
+      overflowSummaryFallback: false,
     })
     compact.error = new Error('summary unavailable after prune')
     const session = oversizedToolResult(3_000, true)
@@ -2240,11 +2242,41 @@ describe('automatic listener and loader composition', () => {
     expect(calls).toBe(1)
   })
 
-  it('preserves the original provider error when recovery throws', async () => {
+  it('replaces the span with a model-free placeholder when overflow summarization fails', async () => {
     const ctx = createContext()
     const warnings: string[] = []
     ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
     const compact = new TestCompactionEngine(ctx)
+    compact.error = new Error('no opencode server reachable')
+    const session = conversation(3)
+    const generation = session.surface.replaceGeneration
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
+    expect(session.surface.replaceGeneration).toBeGreaterThan(generation)
+    const summary = session.snapshotEvents().findLast(event => event.type === 'compaction/summary')
+    expect(summary?.data).toMatchObject({ provider: 'compaction-basic', model: 'overflow-placeholder' })
+    expect(JSON.stringify(summary?.data.summary)).toContain('removed to fit the model context window')
+    expect(warnings).toContainEqual(expect.stringContaining('model-free placeholder checkpoint'))
+  })
+
+  it('does not replace the span with a placeholder when cancellation ends summarization', async () => {
+    const ctx = createContext()
+    const controller = new AbortController()
+    const compact = new TestCompactionEngine(ctx)
+    compact.mutateDuringSummary = () => { controller.abort('cancelled during summary') }
+    compact.error = new Error('summary cancelled')
+    const session = conversation(3)
+    const generation = session.surface.replaceGeneration
+
+    expect(await recover(ctx, agent(session, MODEL), overflow(), controller.signal)).toBe(false)
+    expect(session.surface.replaceGeneration).toBe(generation)
+  })
+
+  it('preserves the original provider error when recovery throws', async () => {
+    const ctx = createContext()
+    const warnings: string[] = []
+    ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
+    const compact = new TestCompactionEngine(ctx, { overflowSummaryFallback: false })
     compact.error = new Error('summary unavailable')
     const original = overflow('original provider overflow')
 
@@ -2260,7 +2292,7 @@ describe('automatic listener and loader composition', () => {
     const ctx = createContext()
     const warnings: string[] = []
     ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
-    const compact = new TestCompactionEngine(ctx)
+    const compact = new TestCompactionEngine(ctx, { overflowSummaryFallback: false })
     compact.error = 'non-error recovery failure'
     const session = conversation(3)
     const generation = session.surface.replaceGeneration

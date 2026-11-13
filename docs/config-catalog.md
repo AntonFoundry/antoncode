@@ -778,6 +778,12 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
+  /**
+   * Context-overflow recovery replaces the selected span with a model-free
+   * placeholder checkpoint when summarization fails, so the retried request
+   * is smaller even while the summarization route is unavailable. Defaults to `true`.
+   */
+  overflowSummaryFallback?: boolean
 }
 
 /** Policy fields shared by the default policy and exact model overrides. */
