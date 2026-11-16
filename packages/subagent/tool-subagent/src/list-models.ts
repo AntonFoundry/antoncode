@@ -70,10 +70,14 @@ function modelResearch(ctx: Context, provider: string, model: string): string {
 
 /** Read current Session authorization, falling back only to the current parent route. */
 function effectivePolicy(
+  ctx: Context,
   policyHandle: ProjectionHandle<AllowedModelRoute[] | null>,
   agent: Agent,
 ): ModelSelectionPolicy & { selectionEnabled: boolean } {
-  const routes = subagentModelSelectionPolicy(policyHandle, agent.session)
+  const authority = ctx.get('subagentModelSelection')
+  const routes = authority === undefined
+    ? subagentModelSelectionPolicy(policyHandle, agent.session)
+    : authority.routesFor(agent)
   if (routes !== undefined) return { routes, selectionEnabled: true }
   const { provider, model } = parentAgentOptionsForDelegation(agent)
   if (provider === undefined || model === undefined) {
@@ -103,7 +107,7 @@ async function listSubagentModels(
 ): Promise<string> {
   if (exec.agent === undefined) throw new Error('list_subagent_models requires a calling agent')
   const agent = exec.agent
-  const policy = effectivePolicy(policyHandle, agent)
+  const policy = effectivePolicy(ctx, policyHandle, agent)
   const { selectionEnabled } = policy
   const { signal } = exec
   const llm = ctx.get('llm')
@@ -131,12 +135,12 @@ async function listSubagentModels(
     if (!selectionEnabled) {
       const model = await llm.resolveModelInfo(provider.id, firstRoute.model, signal)
       signal.throwIfAborted()
-      assertCurrentRoute(effectivePolicy(policyHandle, agent), provider.id, model.id)
+      assertCurrentRoute(effectivePolicy(ctx, policyHandle, agent), provider.id, model.id)
       return modelLine(provider.id, model)
     }
     const advertised = new Map((await llm.listModels(provider.id)).map(model => [model.id, model]))
     signal.throwIfAborted()
-    const currentRoutes = effectivePolicy(policyHandle, agent).routes.filter(route => route.provider === provider.id)
+    const currentRoutes = effectivePolicy(ctx, policyHandle, agent).routes.filter(route => route.provider === provider.id)
     if (currentRoutes.length === 0) {
       throw new Error(`LLM provider "${provider.id}" is not allowed for this Session`)
     }
@@ -151,7 +155,7 @@ async function listSubagentModels(
   assertCurrentRoute(policy, provider.id, request.model)
   const model = await llm.resolveModelInfo(provider.id, request.model, signal)
   signal.throwIfAborted()
-  assertCurrentRoute(effectivePolicy(policyHandle, agent), provider.id, model.id)
+  assertCurrentRoute(effectivePolicy(ctx, policyHandle, agent), provider.id, model.id)
   const efforts = model.reasoning?.efforts.map(effort => (
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)

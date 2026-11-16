@@ -5,6 +5,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
+import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import ModelIntelService from '@deepseek-ai/dsh-model-intel'
@@ -316,12 +317,79 @@ describe('list_subagent_models', () => {
     }
   })
 
+  it.each(['enable', 'tighten'] as const)('denies discovery after failed Settings %s reconciliation until repaired', async (change) => {
+    const ctx = await setup({ provider: 'mock', modelDiscovery: true,
+      parentAgentOptions: { provider: 'alpha', model: 'plain' },
+    })
+    const agent = modelSelectionSetupAgent(ctx)
+    callingAgents.set(ctx, agent)
+    ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
+    const settings = await liveConfig(ctx, SubagentModelSelectionConfig)
+    if (change === 'tighten') await settings.update({ enabled: true, allowedModels: [{ provider: 'alpha', model: 'fast' }] })
+    const append = vi.spyOn(agent.session, 'append').mockImplementation(() => { throw new Error('policy storage failed') })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    await settings.update({ enabled: true, allowedModels: [{ provider: 'alpha', model: 'plain' }] })
+    for (const args of [{}, { provider: 'alpha' }, { provider: 'alpha', model: 'fast' }]) {
+      const result = await call(ctx, args)
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('authorization is not available')
+      expect(text(result)).not.toContain('Focused work.')
+    }
+    expect(warn).toHaveBeenCalled()
+    append.mockRestore()
+    ctx.emit('loader/volatile-update', [['allowedModels']])
+    const result = await call(ctx, { provider: 'alpha' })
+    expect(result.isError, text(result)).toBe(false)
+    expect(text(result)).toBe('alpha/plain — Plain')
+  })
+
+  it.each(['catalog', 'exact'] as const)('denies held %s lookup if Settings reconciliation fails', async (lookup) => {
+    const ctx = await setup({ provider: 'mock', modelDiscovery: true,
+      parentAgentOptions: { provider: 'alpha', model: 'plain' },
+    })
+    const agent = modelSelectionSetupAgent(ctx)
+    callingAgents.set(ctx, agent)
+    const settings = await liveConfig(ctx, SubagentModelSelectionConfig)
+    await settings.update({ enabled: true, allowedModels: [{ provider: 'alpha', model: 'fast' }] })
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<undefined>()
+    const adapter = new CatalogAdapter()
+    if (lookup === 'catalog') {
+      const list = adapter.listModels.bind(adapter)
+      vi.spyOn(adapter, 'listModels').mockImplementation(async (...args) => {
+        entered.resolve(undefined)
+        await proceed.promise
+        return list(...args)
+      })
+    } else {
+      const resolve = adapter.resolveModel.bind(adapter)
+      vi.spyOn(adapter, 'resolveModel').mockImplementation(async (...args) => {
+        entered.resolve(undefined)
+        await proceed.promise
+        return resolve(...args)
+      })
+    }
+    ctx.llm.registerAdapter(['alpha'], adapter)
+    const pending = call(ctx, { provider: 'alpha', ...(lookup === 'exact' ? { model: 'fast' } : {}) })
+    await entered.promise
+    const append = vi.spyOn(agent.session, 'append').mockImplementation(() => { throw new Error('policy storage failed') })
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    await settings.update({ enabled: true, allowedModels: [{ provider: 'alpha', model: 'plain' }] })
+    append.mockRestore()
+    proceed.resolve(undefined)
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('authorization is not available')
+    expect(text(result)).not.toContain('Focused work.')
+    expect(text(result)).not.toContain('Resolved model metadata:')
+  })
+
   it.each([
     { name: 'replacement', allowedModels: [{ provider: 'alpha', model: 'plain' }], expected: 'alpha/plain — Plain' },
     { name: 'revocation with parent fallback', allowedModels: [], expected: 'alpha/plain — Plain' },
     { name: 'provider removal', allowedModels: [{ provider: 'beta', model: 'plain' }], expected: undefined },
   ])('uses current authorization after a held catalog lookup: $name', async ({ allowedModels, expected }) => {
-    const ctx = await setup({ provider: 'mock', withModelSelection: true,
+    const ctx = await setup({ provider: 'mock', modelDiscovery: true,
       parentAgentOptions: { provider: 'alpha', model: 'plain' },
     })
     const agent = modelSelectionSetupAgent(ctx)
@@ -358,7 +426,7 @@ describe('list_subagent_models', () => {
     { name: 'absent policy replaced during exact lookup', exact: true, initiallyEnabled: false, allowedModels: [{ provider: 'alpha', model: 'plain' }], denied: true },
     { name: 'revocation retains current parent route', exact: true, initiallyEnabled: false, allowedModels: [], denied: false },
   ])('rechecks the effective route after held resolution: $name', async ({ exact, initiallyEnabled, allowedModels, denied }) => {
-    const ctx = await setup({ provider: 'mock', withModelSelection: true, hostSelectionEnabled: false,
+    const ctx = await setup({ provider: 'mock', modelDiscovery: true,
       parentAgentOptions: { provider: 'alpha', model: initiallyEnabled ? 'plain' : 'fast' },
     })
     const agent = modelSelectionSetupAgent(ctx)
