@@ -96,7 +96,7 @@ type MaterializeInputs = MaterializeBase & (
       delegatedPolicies: DelegatedPolicyOverrides
       /** Child-owned composition record appended after the inherited marker. */
       descriptor: SubagentDescriptorData
-      /** Explicit fresh selection that must override seeded model history. */
+      /** Fresh parent-resolved selection to reconcile with seeded model history. */
       modelSelection?: { provider: string; model: string; reasoningEffort?: NonNullable<AgentOptions['reasoningEffort']> }
     }
     agentOptions: AgentOptions
@@ -454,8 +454,7 @@ export class SubagentManager {
             inheritedEventCount,
             delegatedPolicies,
             descriptor,
-            ...seed !== undefined && (request.agentOptions?.provider !== undefined || request.agentOptions?.model !== undefined
-              || request.agentOptions?.reasoningEffort !== undefined) && agentProvider !== undefined && agentModel !== undefined
+            ...seed !== undefined && agentProvider !== undefined && agentModel !== undefined
               ? { modelSelection: {
                 provider: agentProvider,
                 model: agentModel,

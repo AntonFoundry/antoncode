@@ -199,6 +199,50 @@ describe('continuable policy inheritance', () => {
     expect(admission).toHaveBeenCalled()
   })
 
+  it.each([
+    { name: 'current route approved', deny: false, defaulted: false },
+    { name: 'only seeded route approved', deny: true, defaulted: false },
+    { name: 'adapter-defaulted current effort', deny: false, defaulted: true },
+  ])('inherits the in-flight parent selection when $name', { timeout: 20_000 }, async ({ deny, defaulted }) => {
+    const { ctx, parent } = await setup([textResponse('completed A')])
+    const low = ReasoningEffortId('low')
+    const selected = new MockAdapter(['hang', textResponse('forked B')], {
+      efforts: [{ id: low, name: 'Low' }], defaultEffort: low,
+    })
+    ctx.llm.registerAdapter(['selected'], selected)
+    parent.followup(createUserMessage({ content: [{ type: 'text', text: 'completed work' }], source: { kind: 'user' } }))
+    await parent.whenIdle()
+    parent.model.select({ provider: 'selected', model: 'target', ...defaulted ? {} : { reasoningEffort: low } })
+    parent.followup(createUserMessage({ content: [{ type: 'text', text: 'in-flight work' }], source: { kind: 'user' } }))
+    await vi.waitFor(() => { expect(selected.requests).toHaveLength(1) })
+    expect(parent.session.requestHeader()?.config.provider).toBe('selected')
+    if (defaulted) expect(parent.session.requestHeader()?.adapterDefaults?.reasoningEffort).toBe(true)
+    const expected = { provider: 'selected', model: 'target', ...defaulted ? {} : { reasoningEffort: low } }
+    const admission = vi.fn((_spec, _provider) => (child?: Agent) => {
+      if (child === undefined) return
+      expect(child.model.current()).toEqual(expected)
+      if (deny) throw new Error('current B is not approved')
+    })
+    ctx.subagents.registerActivationGuard(ctx, admission)
+    if (deny) {
+      await expect(ctx.subagents.startActivation({ ...startSpec(parent, 'fork'), delivery: 'parent' }))
+        .rejects.toThrow('current B is not approved')
+      expect(selected.requests).toHaveLength(1)
+    } else {
+      const started = await ctx.subagents.startActivation({ ...startSpec(parent, 'fork'), delivery: 'parent' })
+      await waitNoActivation(ctx, started.childId)
+      const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
+      const selections = loaded.events.filter(event => event.type === 'model/selection' && event.seq >= loaded.inheritedEventCount)
+      expect(selections).toMatchObject([{ data: expected }])
+      if (defaulted && selections[0]?.type === 'model/selection') expect(selections[0].data.reasoningEffort).toBeUndefined()
+      expect(selected.requests).toHaveLength(2)
+      expect(selected.requests[1]).toMatchObject({ provider: 'selected', model: 'target', reasoningEffort: low })
+    }
+    expect(admission).toHaveBeenCalled()
+    parent.cancel({ kind: 'hook', reason: 'test finished' })
+    await parent.whenIdle()
+  })
+
   it('seeds the parent sandbox override and pins approval to never', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('child done')])
     setSandboxMode(parent.session, 'danger-full-access')

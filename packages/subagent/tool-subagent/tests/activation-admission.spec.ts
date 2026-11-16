@@ -121,8 +121,8 @@ describe('central approved subagent route admission', () => {
     await activation.dispose()
   })
 
-  it('rejects a fork seed whose durable selection overrides the approved creation route', async () => {
-    const { ctx, parent, spec } = await setup()
+  it('uses the approved creation route instead of a stale fork seed selection', async () => {
+    const { ctx, spec } = await setup()
     const seed = Session.create(SessionId('fork-source'))
     seed.append('model/selection', { provider: 'beta', model: 'denied' })
     ctx.subagents.registerProvider({
@@ -131,10 +131,11 @@ describe('central approved subagent route admission', () => {
     })
     const starts = vi.fn()
     ctx.on('subagent/start', starts)
-    await expect(ctx.subagents.startActivation(spec)).rejects.toThrow('beta/denied')
-    expect(starts).not.toHaveBeenCalled()
-    expect(ctx.agents.list()).toEqual([parent])
-    expect(parent.session.snapshotEvents().some(event => event.type === 'subagent/catalog')).toBe(false)
+    const activation = await ctx.subagents.startActivation(spec)
+    const child = ctx.agents.get(activation.childId)
+    expect(child?.model.current()).toMatchObject({ provider: 'alpha', model: 'approved' })
+    expect(starts).toHaveBeenCalledOnce()
+    await activation.dispose()
   })
 
   it('revokes a local start while provider preparation awaits, before creating a child', async () => {
