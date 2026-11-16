@@ -96,6 +96,25 @@ export class SubagentModelSelectionConfig extends Service {
             throw new Error(`child LLM route "${selection.provider}/${selection.model}" is not allowed for this Session`)
           }
         })
+        guardCtx.subagents.registerContinuationGuard(guardCtx, (parent) => {
+          const initiallyAuthorized = this.routesFor(parent) !== undefined
+          return (child) => {
+            const routes = this.routesFor(parent)
+            const verify = (): void => {
+              if (!sameRoutes(routes, this.routesFor(parent))) {
+                throw new Error('child LLM route authorization changed during continuation evaluation')
+              }
+            }
+            if (routes === undefined && !initiallyAuthorized) return verify
+            const selection = child.model.current()
+            if (selection === undefined) {
+              throw new Error('cannot authorize child LLM route: this child does not expose an effective provider and model')
+            }
+            const { provider, model } = selection
+            if (routes?.some(route => route.provider === provider && route.model === model)) return verify
+            throw new Error(`child LLM route "${provider}/${model}" is not allowed for this Session`)
+          }
+        })
         guardCtx.subagents.registerActivationGuard(guardCtx, (spec, provider) => {
           const session = spec.request.parent.session
           const initiallyAuthorized = subagentModelSelectionPolicy(policy, session) !== undefined

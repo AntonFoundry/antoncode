@@ -4343,3 +4343,124 @@ describe('SubagentRuntime.selectModel', () => {
     await waitNoActivation(ctx, outer.childId)
   })
 })
+describe('continuation admission registry mutation', () => {
+  async function liveChild() {
+    const gate = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('working'), gate: gate.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    parkParent(ctx, parent)
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    return { ctx, parent, child: ctx.agents.get(started.childId)!, gate }
+  }
+
+  it.each(['selection', 'registration', 'factory'] as const)('rejects %s mutation during policy evaluation', async (mutation) => {
+    const { ctx, parent, child, gate } = await liveChild()
+    const remove = ctx.subagents.registerContinuationGuard(ctx, () => {
+      if (mutation === 'factory') ctx.subagents.registerContinuationGuard(ctx, () => () => undefined)
+      return () => {
+        if (mutation === 'selection') child.model.select({ provider: 'mock', model: 'changed' })
+        if (mutation === 'registration') {
+          const dispose = ctx.subagents.registerContinuationGuard(ctx, () => () => undefined)
+          dispose()
+        }
+      }
+    })
+    try {
+      await expect(queuePrompt(ctx, parent, child.id, message('mutated denial'))).rejects.toThrow('changed during evaluation')
+      expect(child.inbox.nextTurn).toHaveLength(0)
+      expect(ctx.agents.get(child.id)).toBe(child)
+    } finally {
+      remove()
+      const draining = drainManager(ctx)
+      gate.resolve(undefined)
+      await draining
+    }
+  })
+
+  it('rejects a pending operation after manual registration removal', async () => {
+    const { ctx, parent, child, gate } = await liveChild()
+    const check = vi.fn()
+    const remove = ctx.subagents.registerContinuationGuard(ctx, () => check)
+    const lock = await holdChildLock(ctx, child.id)
+    const delivery = queuePrompt(ctx, parent, child.id, message('registration removed'))
+    try {
+      remove()
+      lock.release()
+      await lock.held
+      await expect(delivery).rejects.toThrow('policy was removed')
+      expect(check).not.toHaveBeenCalled()
+      expect(child.inbox.nextTurn).toHaveLength(0)
+      await expect(queuePrompt(ctx, parent, child.id, message('registration absent'))).resolves.toBeTypeOf('string')
+    } finally {
+      lock.release()
+      const draining = drainManager(ctx)
+      gate.resolve(undefined)
+      await Promise.allSettled([delivery, draining])
+    }
+  })
+
+  it('rejects an already-aborted operation before capturing policy', async () => {
+    const { ctx, parent, child, gate } = await liveChild()
+    const factory = vi.fn(() => () => undefined)
+    ctx.subagents.registerContinuationGuard(ctx, factory)
+    const controller = new AbortController()
+    controller.abort(new Error('caller cancelled'))
+    try {
+      await expect(queuePrompt(ctx, parent, child.id, message('cancelled'), controller.signal)).rejects.toThrow('caller cancelled')
+      expect(factory).not.toHaveBeenCalled()
+      expect(child.inbox.nextTurn).toHaveLength(0)
+    } finally {
+      const draining = drainManager(ctx)
+      gate.resolve(undefined)
+      await draining
+    }
+  })
+
+  it('refuses input if a final policy check closes the activation', async () => {
+    const { ctx, parent, child, gate } = await liveChild()
+    let closing: Promise<void> | undefined
+    ctx.subagents.registerContinuationGuard(ctx, () => () => {
+      closing = ctx.subagents.drainChildren(parent, [child.id])
+    })
+    try {
+      await expect(queuePrompt(ctx, parent, child.id, message('closing denial'))).rejects.toMatchObject({ code: 'ACTIVATION_CLOSING' })
+      expect(child.inbox.nextTurn).toHaveLength(0)
+    } finally {
+      gate.resolve(undefined)
+      await closing
+      await drainManager(ctx)
+    }
+  })
+
+  it('rejects unrelated resident authority before capturing policy', async () => {
+    const { ctx, child, gate } = await liveChild()
+    const caller = await ctx.agentLoop.create(SessionId('unrelated-continuation'), {})
+    const factory = vi.fn(() => () => undefined)
+    ctx.subagents.registerContinuationGuard(ctx, factory)
+    try {
+      await expect(queuePrompt(ctx, caller, child.id, message('unrelated'))).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+      expect(factory).not.toHaveBeenCalled()
+    } finally {
+      const draining = drainManager(ctx)
+      gate.resolve(undefined)
+      await draining
+    }
+  })
+
+  it('rejects same-id replacement parent authority over an original resident child', async () => {
+    const { ctx, parent, child, gate } = await liveChild()
+    const replacement = { ...parent }
+    const get = ctx.agents.get.bind(ctx.agents)
+    const registry = vi.spyOn(ctx.agents, 'get').mockImplementation(id => id === parent.id ? replacement : get(id))
+    try {
+      await expect(queuePrompt(ctx, replacement, child.id, message('replacement parent'))).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+      expect(child.inbox.nextTurn).toHaveLength(0)
+    } finally {
+      registry.mockRestore()
+      const draining = drainManager(ctx)
+      gate.resolve(undefined)
+      await draining
+    }
+  })
+})

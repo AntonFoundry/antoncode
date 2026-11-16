@@ -70,6 +70,22 @@ type SubagentModelSwitchGuard = (parent: Agent | undefined, child: Agent, select
 ```
 
 ```ts type-equiv
+/**
+ * Capture one parent-to-child message admission before locking or asynchronous resume.
+ * The returned check runs immediately before inbox acceptance against the current
+ * local child. Factories only capture policy and must not mutate runtime state;
+ * child lineage is not yet known during cold capture. Checks must not mutate
+ * selection, policy, or registrations. A check may return a pure final verifier,
+ * run after all checks to confirm its authorization remains current. This does
+ * not govern later requests or residency.
+ * @param parent - exact live direct parent authorizing the message.
+ * @param childId - durable child session addressed by this operation.
+ * @returns synchronous admission check and optional final verifier; throwing rejects input.
+ */
+type SubagentContinuationGuard = (parent: Agent, childId: SessionId) => (child: Agent) => (() => void) | void
+```
+
+```ts type-equiv
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 interface SubagentActivation {
   /** Stable identity of the child. */
@@ -550,6 +566,17 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
  * @returns the registering context's effect disposer.
  */
 registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void
+
+/**
+ * Register admission for parent-to-child Queue and Steer messages. Factories
+ * capture before locking or asynchronous resume; checks run at inbox acceptance.
+ * Removed registrations reject captured operations but not subsequent messages.
+ * Denial preserves resident children and releases newly resumed children.
+ * @param owner - context owning the registration and pending checks.
+ * @param guard - operation-local factory returning the final synchronous check.
+ * @returns the registering context's effect disposer.
+ */
+registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void
 
 /**
  * Register an effect-owned synchronous check for child model switches.

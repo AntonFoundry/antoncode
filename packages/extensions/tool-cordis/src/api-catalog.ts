@@ -3849,6 +3849,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the registering context\'s effect disposer.',
       },
       {
+        signature: 'registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void',
+        description: 'Register admission for parent-to-child Queue and Steer messages. Factories capture before locking or asynchronous resume; checks run at inbox acceptance. Removed registrations reject captured operations but not subsequent messages. Denial preserves resident children and releases newly resumed children.',
+        parameters: [{ name: 'owner', description: 'context owning the registration and pending checks.' }, { name: 'guard', description: 'operation-local factory returning the final synchronous check.' }],
+        returns: 'the registering context\'s effect disposer.',
+      },
+      {
         signature: 'registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void',
         description: 'Register an effect-owned synchronous check for child model switches.',
         parameters: [{ name: 'owner', description: 'context owning the check and its disposal.' }, { name: 'guard', description: 'check invoked after lineage validation and before selection.' }],
@@ -9538,6 +9544,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubagentChildFacts {\n    readonly usage?: TokenUsageProjection;\n    readonly outcome?: SubagentOutcomeProjection;\n}',
   },
   {
+    name: 'SubagentContinuationGuard',
+    declaration: 'export type SubagentContinuationGuard = (parent: Agent, childId: SessionId) => (child: Agent) => (() => void) | void;',
+  },
+  {
     name: 'SubagentDescendantListEntry',
     declaration: 'export type SubagentDescendantListEntry = ((Extract<SubagentListEntry, {\n    readonly kind: \'child\';\n}> & SubagentChildFacts) | Exclude<SubagentListEntry, {\n    readonly kind: \'child\';\n}>) & {\n    readonly parentId: SessionId;\n    readonly depth: number;\n};',
   },
@@ -9599,7 +9609,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSendMessageOptions',

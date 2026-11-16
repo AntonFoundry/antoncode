@@ -64,6 +64,20 @@ export type SubagentActivationGuard = (spec: SubagentActivationSpec, provider: S
  */
 export type SubagentModelSwitchGuard = (parent: Agent | undefined, child: Agent, selection: Readonly<ModelSelection>) => () => void
 
+/**
+ * Capture one parent-to-child message admission before locking or asynchronous resume.
+ * The returned check runs immediately before inbox acceptance against the current
+ * local child. Factories only capture policy and must not mutate runtime state;
+ * child lineage is not yet known during cold capture. Checks must not mutate
+ * selection, policy, or registrations. A check may return a pure final verifier,
+ * run after all checks to confirm its authorization remains current. This does
+ * not govern later requests or residency.
+ * @param parent - exact live direct parent authorizing the message.
+ * @param childId - durable child session addressed by this operation.
+ * @returns synchronous admission check and optional final verifier; throwing rejects input.
+ */
+export type SubagentContinuationGuard = (parent: Agent, childId: SessionId) => (child: Agent) => (() => void) | void
+
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 export interface SubagentActivation {
   /** Stable identity of the child. */

@@ -44,7 +44,10 @@ import { ActivationPool, ChildLock, activationAgent, captureLocalResult, observe
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
 
 /** Inputs shared by model steering and human prompt delivery. */
-type ChildDeliveryOptions =
+type ChildDeliveryOptions = {
+  /** Operation-local follow-up admission; fresh starts use their activation guard. */
+  readonly admit?: (child: Agent) => void
+} & (
   | {
     readonly delivery: 'steer'
     /**
@@ -55,6 +58,7 @@ type ChildDeliveryOptions =
     readonly signal: AbortSignal
   }
   | { readonly delivery: 'queue'; readonly source: MessageSource; readonly signal: AbortSignal }
+)
 
 /** Package-private hooks supplied by the owning service. */
 interface SubagentHost {
@@ -63,6 +67,8 @@ interface SubagentHost {
   prepareContinuable(name: string, request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
   /** Build the lifecycle observer for one Activation residency epoch. */
   observeActivation(provider: string, childId: SessionId, parent: Agent): ActivationObserver
+  /** Capture follow-up admission before locking or asynchronous reconstruction. */
+  captureContinuation(parent: Agent, childId: SessionId): (child: Agent) => void
 }
 
 /** Inputs shared by fresh and resumed Activation materialization. */
@@ -1277,9 +1283,19 @@ export class SubagentManager {
     options: ChildDeliveryOptions,
   ): Promise<MessageId> {
     this.assertAdmitting(parent)
+    this.assertLiveParent(parent, childId)
+    options.signal.throwIfAborted()
+    const resident = this.resident.get(childId)
+    if (resident !== undefined) {
+      this.authorizeLineage(parent, childId, resident.parent.id)
+      if (resident.parent !== parent) {
+        throw new SubagentError('subagent delivery requires its exact live activation parent', 'UNAUTHORIZED')
+      }
+    }
+    const admit = this.host.captureContinuation(parent, childId)
     const releaseHold = this.holdOwnership(parent, childId)
     try {
-      return await this.deliverFollowup(parent, childId, content, options)
+      return await this.deliverFollowup(parent, childId, content, { ...options, admit })
     } catch (error: unknown) {
       releaseHold()
       throw error
@@ -1470,6 +1486,16 @@ export class SubagentManager {
     const message = options.source === undefined
       ? createAgentMessage(parent, content)
       : createUserMessage({ content, source: options.source })
+    options.signal.throwIfAborted()
+    this.assertAdmitting(parent)
+    this.authorizeLineage(parent, activation.childId, activation.parent.id)
+    if (activation.parent !== parent) {
+      throw new SubagentError('subagent delivery requires its exact live activation parent', 'UNAUTHORIZED')
+    }
+    options.admit?.(requireLocalActivation(activation).handle.agent)
+    if (activation.closing !== undefined) {
+      throw new SubagentError('subagent activation is being disposed; the message was not accepted', 'ACTIVATION_CLOSING')
+    }
     options.signal.throwIfAborted()
     this.assertAdmitting(parent)
     this.authorizeLineage(parent, activation.childId, activation.parent.id)

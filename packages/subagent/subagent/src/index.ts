@@ -58,6 +58,7 @@ import type {
   SubagentActivation,
   SubagentActivationSpec,
   SubagentActivationGuard,
+  SubagentContinuationGuard,
   SubagentModelSwitchGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
@@ -93,6 +94,7 @@ export type {
   SubagentActivation,
   SubagentActivationSpec,
   SubagentActivationGuard,
+  SubagentContinuationGuard,
   SubagentModelSwitchGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
@@ -211,6 +213,8 @@ export class SubagentRuntime extends TypertRemoteService {
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
   })
   static inject = ['workingDirectory', 'sessionProjections']
+  private readonly continuationGuards = new Set<SubagentContinuationGuard>()
+  private continuationGuardRevision = 0
   private providers = new Map<string, SubagentProvider>()
   private readonly activationGuards = new Set<SubagentActivationGuard>()
   private manager: SubagentManager | undefined
@@ -233,6 +237,7 @@ export class SubagentRuntime extends TypertRemoteService {
         },
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
+        captureContinuation: (parent, childId) => this.captureContinuation(parent, childId),
       }, () => this.config.maxActiveSubagents.get())
       this.manager = manager
       childCtx.effect(() => () => {
@@ -342,6 +347,83 @@ export class SubagentRuntime extends TypertRemoteService {
       this.activationGuards.add(owned)
       return () => { this.activationGuards.delete(owned) }
     }, 'subagents.registerActivationGuard()')
+  }
+
+  /**
+   * Register admission for parent-to-child Queue and Steer messages. Factories
+   * capture before locking or asynchronous resume; checks run at inbox acceptance.
+   * Removed registrations reject captured operations but not subsequent messages.
+   * Denial preserves resident children and releases newly resumed children.
+   * @param owner - context owning the registration and pending checks.
+   * @param guard - operation-local factory returning the final synchronous check.
+   * @returns the registering context's effect disposer.
+   */
+  registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- removal is synchronous; the fiber also exposes an awaitable disposer.
+    return owner.effect(() => {
+      let active = true
+      const owned: SubagentContinuationGuard = (parent, childId) => {
+        owner.fiber.assertActive()
+        if (!active) throw new Error('continuation policy was removed')
+        const check = guard(parent, childId)
+        return (child) => {
+          owner.fiber.assertActive()
+          if (!active) throw new Error('continuation policy was removed')
+          return check(child)
+        }
+      }
+      this.continuationGuards.add(owned)
+      this.continuationGuardRevision++
+      return () => {
+        active = false
+        this.continuationGuards.delete(owned)
+        this.continuationGuardRevision++
+      }
+    }, 'subagents.registerContinuationGuard()')
+  }
+
+  /** Capture existing registrations now and enroll new registrations at final admission. */
+  private captureContinuation(parent: Agent, childId: SessionId): (child: Agent) => void {
+    const checks = new Map<SubagentContinuationGuard, (child: Agent) => (() => void) | void>()
+    const capture = (): void => {
+      const revision = this.continuationGuardRevision
+      for (const guard of [...this.continuationGuards]) {
+        if (!checks.has(guard)) checks.set(guard, guard(parent, childId))
+      }
+      if (this.continuationGuardRevision !== revision) {
+        throw new Error('continuation policy changed during evaluation')
+      }
+    }
+    capture()
+    return (child) => {
+      const parentSeq = parent.session.seq
+      const childSeq = child.session.seq
+      const selection = child.model.current()
+      const selected = selection === undefined ? undefined : { ...selection }
+      capture()
+      const revision = this.continuationGuardRevision
+      const verifiers: Array<() => void> = []
+      for (const check of checks.values()) {
+        const verify = check(child)
+        if (verify !== undefined) verifiers.push(verify)
+      }
+      for (const verify of verifiers) verify()
+      const current = child.model.current()
+      if (this.continuationGuardRevision !== revision
+        || current?.provider !== selected?.provider || current?.model !== selected?.model
+        || current?.reasoningEffort !== selected?.reasoningEffort
+        || [...this.continuationGuards].some(guard => !checks.has(guard))
+        || [...checks.keys()].some(guard => !this.continuationGuards.has(guard))
+        || parent.session.seq !== parentSeq || child.session.seq !== childSeq) {
+        throw new Error('continuation policy or selection changed during evaluation')
+      }
+      this.ctx.fiber.assertActive()
+      const agents = this.ctx.get('agents')
+      if (agents?.get(parent.id) !== parent || agents.get(child.id) !== child
+        || child.session.header.parentSession !== parent.id) {
+        throw new SubagentError('continuation authority changed during policy evaluation', 'UNAUTHORIZED')
+      }
+    }
   }
 
   /**
