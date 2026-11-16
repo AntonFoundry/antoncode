@@ -3,6 +3,9 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { createVolatile } from '@deepseek-ai/cosmokit'
+import ModelIntelService from '@deepseek-ai/dsh-model-intel'
+import { MemoryCredentials } from './memory-credentials.ts'
 import { ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -52,13 +55,13 @@ describe('dsh-tool-subagent model selection', () => {
       .toThrow('requires non-empty provider and model ids')
   })
 
-  it('allows pure inheritance but rejects explicit values outside a Session allowlist', () => {
+  it('rejects inherited or explicit routes outside a Session allowlist', () => {
     const policy = {
       routes: [{ provider: 'alpha', model: 'allowed-model' }],
     }
     const parent = { provider: 'alpha', model: 'parent-model' }
 
-    expect(() => { assertAllowedModelSelection(policy, parent, undefined, {}) }).not.toThrow()
+    expect(() => { assertAllowedModelSelection(policy, parent, undefined, {}) }).toThrow('is not allowed for this Session')
     expect(() => {
       assertAllowedModelSelection(
         policy,
@@ -93,7 +96,7 @@ describe('dsh-tool-subagent model selection', () => {
     }).toThrow('without an effective provider and model')
   })
 
-  it('leaves deployment or parent defaults outside the allowlist usable when the call selects nothing', async () => {
+  it('rejects deployment or parent defaults outside the allowlist', async () => {
     let starts = 0
     const ctx = await setup(
       { provider: 'mock', withModelSelection: true },
@@ -107,9 +110,78 @@ describe('dsh-tool-subagent model selection', () => {
 
     const result = await callSubagent(ctx, { description: 'default route', prompt: 'do it' })
 
-    expect(result.isError).toBe(false)
-    expect(starts).toBe(1)
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('not allowed for this Session')
+    expect(starts).toBe(0)
   })
+  it('rejects unapproved provider-owned defaults even when the parent is approved', async () => {
+    let starts = 0
+    const ctx = await setup({ provider: 'mock', withModelSelection: true,
+      parentAgentOptions: { provider: 'alpha', model: 'allowed-model' },
+    }, { agentRouteDefaults: { provider: 'outside', model: 'not-allowed' }, onStart: () => { starts++ } })
+    const result = await callSubagent(ctx, { description: 'provider default', prompt: 'work' })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('outside/not-allowed')
+    expect(starts).toBe(0)
+  })
+
+  it('applies the session allowlist to an automatic route before starting a child', async () => {
+    const requests: SubagentStartRequest[] = []
+    const ctx = await setup({ provider: 'mock', withModelSelection: true,
+      childModel: createVolatile('auto'), parentAgentOptions: { provider: 'openai', model: 'parent' },
+    }, { onStart: (request) => { requests.push(request) } })
+    await ctx.plugin(MemoryCredentials, { OPENAI_API_KEY: 'test-key' })
+    await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+    const intel = ctx.get('model-intel')!
+    intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [{ provider: 'openai', model: 'not-allowed', coding: 100 }] })
+    const parent = modelSelectionSetupAgent(ctx)
+    parent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'openai', model: 'allowed' }] })
+    ctx.llm.registerAdapter(['openai'], new MockAdapter([], REASONING))
+    const fallback = await callSubagent(ctx, { description: 'fallback', prompt: 'code' })
+    expect(fallback.isError).toBe(true)
+    expect(text(fallback)).toContain('not allowed for this Session')
+    expect(requests).toHaveLength(0)
+    intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+      { provider: 'openai', model: 'not-allowed', coding: 100 },
+      { provider: 'openai', model: 'allowed', coding: 50 },
+    ] })
+    const approved = await callSubagent(ctx, { description: 'approved', prompt: 'code' })
+    expect(approved.isError, text(approved)).toBe(false)
+    expect(requests[0]?.agentOptions).toEqual({ provider: 'openai', model: 'allowed' })
+  })
+
+  it('rechecks an automatic route after policy revocation during preflight', async () => {
+    let starts = 0
+    const ctx = await setup({ provider: 'mock', withModelSelection: true,
+      childModel: createVolatile('auto'), parentAgentOptions: { provider: 'openai', model: 'parent' },
+    }, { onStart: () => { starts++ } })
+    await ctx.plugin(MemoryCredentials, { OPENAI_API_KEY: 'test-key' })
+    await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+    ctx.get('model-intel')!.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+      { provider: 'openai', model: 'allowed', coding: 50 },
+    ] })
+    const parent = modelSelectionSetupAgent(ctx)
+    parent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'openai', model: 'allowed' }] })
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<undefined>()
+    const adapter = new MockAdapter([], REASONING)
+    const resolveModel = adapter.resolveModel.bind(adapter)
+    vi.spyOn(adapter, 'resolveModel').mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await proceed.promise
+      return resolveModel(...args)
+    })
+    ctx.llm.registerAdapter(['openai'], adapter)
+    const call = callSubagent(ctx, { description: 'automatic route', prompt: 'code' })
+    await entered.promise
+    parent.session.append('subagent/model-selection-policy', { allowedModels: [] })
+    proceed.resolve(undefined)
+    const result = await call
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('is not allowed for this Session')
+    expect(starts).toBe(0)
+  })
+
   it('exposes Session-authorized route fields and discovery when selection is enabled', async () => {
     const ctx = await setup({ provider: 'mock', withModelSelection: true })
     const agent = modelSelectionSetupAgent(ctx)
@@ -574,7 +646,7 @@ describe('dsh-tool-subagent model selection', () => {
 
   it('keeps fork model selection unavailable without instance opt-in even with Session authorization', async () => {
     const started = vi.fn()
-    const ctx = await setup({ provider: 'mock' }, {
+    const ctx = await setup({ provider: 'mock', parentAgentOptions: { provider: 'alpha', model: 'fast-model' } }, {
       inheritsParentContext: true,
       onStart: started,
     })

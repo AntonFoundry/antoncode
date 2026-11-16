@@ -2264,18 +2264,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'modelIntel',
+    key: 'model-intel',
     summary: 'The weekly model-intel service: datasheet, resolver, and research scheduler.',
     description: 'The weekly model-intel service: datasheet, resolver, and research scheduler.',
     methods: [
       {
         signature: 'current: ModelIntelDatasheet = { fetchedAt: \'\', entries: [] }',
         description: 'Current datasheet snapshot; test-visible via injectDatasheet.',
-        parameters: [],
-      },
-      {
-        signature: 'async start(): Promise<void>',
-        description: 'Load the datasheet on mount and start the (cheap) schedule check.',
         parameters: [],
       },
       {
@@ -2290,9 +2285,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'datasheet', description: 'the snapshot to install as the current datasheet.' }],
       },
       {
-        signature: 'async resolveAutoRoute(taskText: string): Promise<AgentOptions | undefined>',
+        signature: 'async resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>',
         description: 'Resolve the `auto` child-model route for one delegation task: the best datasheet entry among providers whose credential resolves, scored against the task text. `undefined` = no eligible researched route (caller falls back to parent inheritance).',
-        parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }],
+        parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }, { name: 'allowedRoutes', description: 'exact approved routes eligible for selection.' }],
         returns: 'the child provider/model options, or `undefined` when no researched route is eligible.',
       },
       {

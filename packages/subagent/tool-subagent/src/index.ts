@@ -287,15 +287,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     configured: AgentOptions | undefined,
     parentSessionId: string,
     taskText: string,
+    defaults: ChildModelDefaults,
+    allowedRoutes: readonly { provider: string; model: string }[] | undefined,
   ): Promise<AgentOptions | undefined> => {
-    // `model-intel` is untyped on Context; this is the one method the `auto` route uses.
-    const intel = ctx.get('model-intel') as { resolveAutoRoute(task: string): Promise<AgentOptions | undefined> } | undefined
+    const intel = ctx.get('model-intel')
     const llm = ctx.get('llm')
     const route = await resolveChildModelRoute(
-      { defaultModel: config.childModel.get() ?? '', bySession: config.childModelBySession.get() },
+      defaults,
       parentSessionId,
       taskText,
-      intel === undefined ? undefined : task => intel.resolveAutoRoute(task),
+      intel === undefined || allowedRoutes === undefined ? undefined : task => intel.resolveAutoRoute(task, allowedRoutes),
       llm?.listProviders().map(provider => provider.id),
     )
     const effort = config.childReasoningEffort.get()?.trim() ?? ''
@@ -388,13 +389,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
         const agentPreset = presets.resolve(args as PresetSelectionRequest)
         const modelRequest = args as DelegationModelRequest
+        const defaults = { defaultModel: config.childModel.get() ?? '', bySession: config.childModelBySession.get() }
         const parentOptions = parentAgentOptionsForDelegation(parent)
+        const initialRoutes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session)
         const configuredAgentOptions = subagentProvider.capabilities.agentOptions
-          ? await withChildModelDefaults(config.agentOptions, parent.id, args.prompt)
+          ? await withChildModelDefaults(config.agentOptions, parent.id, args.prompt, defaults, initialRoutes)
           : config.agentOptions
         const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
           || hasConfiguredLlmSelection(configuredAgentOptions)
-        const configuredChildAgentOptions = requiresRoutePreflight && providerRouteDefaults !== undefined
+        const configuredChildAgentOptions = (requiresRoutePreflight || initialRoutes !== undefined) && providerRouteDefaults !== undefined
           ? { ...providerRouteDefaults, ...configuredAgentOptions }
           : configuredAgentOptions
         const requestedChildAgentOptions = requestedAgentOptions(
@@ -410,6 +413,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             parentOptions,
             requestedChildAgentOptions,
             modelRequest,
+            initialRoutes !== undefined,
           )
         }
         assertCurrentPolicy()
@@ -505,8 +509,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             + 'the authorized routes and each model\'s supported efforts with `list_subagent_models` when it is '
             + 'available, then pass `provider` and `model` together, plus `reasoning_effort`. Prefer a strong '
             + 'model at higher effort for hard reasoning, design, debugging, and review, and a fast, inexpensive '
-            + 'model at low effort for lookups, searches, and mechanical edits. Only authorized routes are '
-            + 'accepted; a delegation that omits the fields runs on the configured child-model default.'
+            + 'model at low effort for lookups, searches, and mechanical edits; use intermediate effort when appropriate. '
+            + 'Consider available advisory research and its age, but do not assume model strength, cost, or speed from its name. '
+            + 'When an approved list exists every child route must be on it, including inherited or configured defaults.'
           : '')
         + ' Before starting a new child, when `list_agents` and `send_message` are available, list your '
         + 'continuable children and continue one whose label and domain already cover this task with '

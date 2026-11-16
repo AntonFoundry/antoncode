@@ -24,6 +24,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../../preset/agent-preset-registry"
     },
     {
@@ -43,6 +46,9 @@
     },
     {
       "path": "../subagent"
+    },
+    {
+      "path": "../model-intel"
     }
   ]
 }

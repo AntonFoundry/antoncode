@@ -1,9 +1,14 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import ModelIntelService from '@deepseek-ai/dsh-model-intel'
+import { MemoryCredentials } from './memory-credentials.ts'
 import {
   ToolCallId,
   LlmAdapter,
@@ -366,9 +371,61 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'alpha', model: 'fast' })
     expect(result.isError).toBe(false)
     expect(text(result)).toBe(
-      'alpha/fast — Fast: Focused work.\nReasoning efforts:\n'
+      'alpha/fast — Fast: Focused work.\nResearch: unavailable; do not infer model strength from its name.\nReasoning efforts:\n'
       + 'low — Low\nhigh (default) — High: Quality first.',
     )
+  })
+
+  it('loads a persisted datasheet when the model-intel service mounts', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-model-intel-'))
+    const previousHome = process.env.DSH_HOME
+    const ctx = ownContext(new Context())
+    try {
+      process.env.DSH_HOME = home
+      await writeFile(join(home, 'model-intel.json'), JSON.stringify({
+        fetchedAt: '2026-01-02T00:00:00Z', entries: [null, { provider: 123 }, { provider: 'alpha', model: 'fast', coding: 72 }],
+      }))
+      await ctx.plugin(ModelIntelService, { enabled: false, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+      expect(ctx.get('model-intel')?.getDatasheet().entries).toEqual([{ provider: 'alpha', model: 'fast', coding: 72 }])
+    } finally {
+      await ctx.fiber.dispose()
+      if (previousHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = previousHome
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('restricts automatic research selection to approved exact routes', async () => {
+    const ctx = ownContext(new Context())
+    await ctx.plugin(MemoryCredentials, { OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: 'test-key' })
+    await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+    const intel = ctx.get('model-intel')!
+    intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+      { provider: 'openai', model: 'approved', coding: 50 },
+      { provider: 'anthropic', model: 'unapproved', coding: 100 },
+    ] })
+    expect(await intel.resolveAutoRoute('code', [{ provider: 'openai', model: 'approved' }]))
+      .toEqual({ provider: 'openai', model: 'approved' })
+    expect(await intel.resolveAutoRoute('code', [])).toBeUndefined()
+  })
+
+  it('shows only authorized exact-route advisory research, with its age and valid scores', async () => {
+    const ctx = await setupListTool([{ provider: 'alpha', model: 'fast' }])
+    ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
+    await ctx.plugin(ModelIntelService, { enabled: false, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+    const intel = ctx.get('model-intel')!
+    intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+      { provider: 'alpha', model: 'fast', reasoning: 90, coding: 72, speed: 130, notes: 'untrusted text' },
+      { provider: 'alpha', model: 'secret', reasoning: 99 },
+    ] })
+    const result = await call(ctx, { provider: 'alpha', model: 'fast' })
+    expect(result.isError).toBe(false)
+    expect(text(result)).toContain('Research: advisory, unverified estimates; updated 2026-01-02T00:00:00.000Z: reasoning 90/100, coding 72/100.')
+    expect(text(result)).not.toContain('130')
+    expect(text(result)).not.toContain('untrusted text')
+    const denied = await call(ctx, { provider: 'alpha', model: 'secret' })
+    expect(denied.isError).toBe(true)
+    expect(text(denied)).not.toContain('99')
   })
 
   it('renders exact models without reasoning metadata', async () => {
@@ -376,7 +433,7 @@ describe('list_subagent_models', () => {
     ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
     const result = await call(ctx, { provider: 'alpha', model: 'plain' })
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('alpha/plain — Plain\nReasoning efforts:\n(no advertised reasoning efforts)')
+    expect(text(result)).toBe('alpha/plain — Plain\nResearch: unavailable; do not infer model strength from its name.\nReasoning efforts:\n(no advertised reasoning efforts)')
   })
 
   it.each([

@@ -53,6 +53,7 @@ type SetupConfig = RawToolConfig & {
   /** Host setting sampled by a `withModelSelection` setup; defaults to enabled. */
   hostSelectionEnabled?: boolean
   parentAgentOptions?: AgentOptions
+  childModel?: toolConfig['childModel']
 }
 
 const TEST_ALLOWED_MODELS = [
@@ -66,8 +67,9 @@ const TEST_ALLOWED_MODELS = [
 
 export async function setup(toolConfig: SetupConfig, mockConfig: Partial<mock.Config> = {}): Promise<Context> {
   const ctx = ownContext(new Context())
-  const { withModelSelection, hostSelectionEnabled = true, parentAgentOptions, ...options } = toolConfig
+  const { withModelSelection, hostSelectionEnabled = true, parentAgentOptions, childModel, ...options } = toolConfig
   const config = directConfig(options)
+  if (childModel !== undefined) config.childModel = childModel
   await mountAgentLoopTestDependencies(ctx)
   if (withModelSelection === true) {
     await ctx.plugin(SubagentModelSelectionConfig, {
@@ -79,12 +81,14 @@ export async function setup(toolConfig: SetupConfig, mockConfig: Partial<mock.Co
     await ctx.plugin(SubagentRuntime)
     const provider = await mock.mountScriptedProvider(ctx, { name: 'mock', ...mockConfig })
     setupProviders.set(ctx, provider)
+    config.modelSelection = true
+    config.modelDiscovery = true
     const handle = await ctx.agents.create({
       sessionId: SessionId(`model-selection-setup-${++setupAgentCounter}`),
       ...parentAgentOptions !== undefined ? { agentOptions: parentAgentOptions } : {},
       setup: async (agentCtx) => {
         const fiber = agentCtx.inject(tool.inject, (runtimeCtx) => {
-          return tool.apply(runtimeCtx, { ...config, modelSelection: true, modelDiscovery: true })
+          return tool.apply(runtimeCtx, config)
         })
         await fiber.await()
       },

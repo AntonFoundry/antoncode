@@ -3,6 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { LlmProviderInfo } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-model-intel'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -34,6 +35,22 @@ function registeredProvider(
 /** Render one advertised or resolved model. */
 function modelLine(provider: string, model: { id: string; name: string; description?: string }): string {
   return `${provider}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`
+}
+
+/** Render bounded advisory research for one authorized exact route. */
+function modelResearch(ctx: Context, provider: string, model: string): string {
+  const sheet = ctx.get('model-intel')?.getDatasheet()
+  const entry = sheet?.entries.find(candidate => candidate.provider === provider && candidate.model === model)
+  if (sheet === undefined || entry === undefined) return '\nResearch: unavailable; do not infer model strength from its name.'
+  const scores = (['reasoning', 'coding', 'agentic', 'speed'] as const).flatMap((axis) => {
+    const score = entry[axis]
+    return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100
+      ? [`${axis} ${score}/100`]
+      : []
+  })
+  const date = typeof sheet.fetchedAt === 'string' && Number.isFinite(Date.parse(sheet.fetchedAt))
+    ? new Date(sheet.fetchedAt).toISOString() : 'unknown date'
+  return `\nResearch: advisory, unverified estimates; updated ${date}: ${scores.join(', ') || 'no valid scores'}.`
 }
 
 /**
@@ -104,7 +121,7 @@ async function listSubagentModels(
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)
   )).join('\n') || '(no advertised reasoning efforts)'
-  return `${modelLine(provider.id, model)}\nReasoning efforts:\n${efforts}`
+  return `${modelLine(provider.id, model)}${modelResearch(ctx, provider.id, model.id)}\nReasoning efforts:\n${efforts}`
 }
 
 /**
@@ -120,7 +137,7 @@ export function registerListSubagentModels(
     name: 'list_subagent_models',
     description:
       'Inspect subagent models without changing the current Agent. No arguments: providers; '
-      + '`provider`: allowed models; `provider` + `model`: that model and its reasoning efforts. '
+      + '`provider`: allowed models; `provider` + `model`: advisory model research and supported reasoning efforts. '
       + 'Inspect options here before selecting a child provider and model; use returned ids for delegation.',
     parameters: {
       provider: {

@@ -405,16 +405,13 @@ type SubagentDescendantListEntry = (
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxmodelintel--modelintelservice"></a>
+<a id="ctxmodel-intel--modelintelservice"></a>
 
-### `ctx.modelIntel` — `ModelIntelService`
+### `ctx.model-intel` — `ModelIntelService`
 
 The weekly model-intel service: datasheet, resolver, and research scheduler.
 
 ```ts cordis-catalog
-/** Load the datasheet on mount and start the (cheap) schedule check. */
-async start(): Promise<void>
-
 /**
  * The current datasheet (cached; re-read when the file changes under us).
  * @returns the current in-memory datasheet snapshot.
@@ -435,9 +432,10 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
  * the task text. `undefined` = no eligible researched route (caller falls
  * back to parent inheritance).
  * @param taskText - the delegation task text scored against datasheet entries.
+ * @param allowedRoutes - exact approved routes eligible for selection.
  * @returns the child provider/model options, or `undefined` when no researched route is eligible.
  */
-async resolveAutoRoute(taskText: string): Promise<AgentOptions | undefined>
+async resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
 
 /**
  * Run one research pass now (no-op while one is in flight). Exposed for the

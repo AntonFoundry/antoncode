@@ -297,8 +297,9 @@ describe('dsh-tool-subagent', () => {
       + 'inspect the authorized routes and each model\'s supported efforts with `list_subagent_models` when it is available, '
       + 'then pass `provider` and `model` together, plus `reasoning_effort`. Prefer a strong model at higher effort for hard '
       + 'reasoning, design, debugging, and review, and a fast, inexpensive model at low effort for lookups, searches, and '
-      + 'mechanical edits. Only authorized routes are accepted; a delegation that omits the fields runs on the configured '
-      + 'child-model default.')
+      + 'mechanical edits; use intermediate effort when appropriate. Consider available advisory research and its age, '
+      + 'but do not assume model strength, cost, or speed from its name. When an approved list exists every child route '
+      + 'must be on it, including inherited or configured defaults.')
     expect(guidance?.text).not.toContain('unset unless')
   })
 

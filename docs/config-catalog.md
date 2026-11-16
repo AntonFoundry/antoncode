@@ -3209,7 +3209,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-model-intel`
 
-- `source`: [`packages/subagent/model-intel/src/index.ts:111`](../packages/subagent/model-intel/src/index.ts)
+- `source`: [`packages/subagent/model-intel/src/index.ts:108`](../packages/subagent/model-intel/src/index.ts)
 
 ```ts config-catalog
 /**

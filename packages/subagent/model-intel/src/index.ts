@@ -3,12 +3,9 @@
  * configured model routes, plus the `auto` child-model resolver built on it.
  *
  * The datasheet lives at `$DSH_HOME/model-intel.json`: one entry per researched
- * route with 0-100 strength axes (reasoning / coding / agentic / speed) and the
- * research sources. A scheduler built on `ctx.interval()` plus the persisted
- * `fetchedAt` marker runs one research pass per configured interval (default
- * weekly) — restarts neither lose the schedule nor re-run an early pass. Each
- * pass registers a real job in the `jobs` registry (kind `model-intel`) so the
- * run is visible and cancellable in the Jobs surface.
+ * route with 0-100 strength axes (reasoning / coding / agentic / speed). The
+ * persisted `fetchedAt` marker schedules research at the configured interval
+ * across restarts; failed passes retain the previous datasheet.
  *
  * Research fetches public leaderboards through the `web` seam and distills
  * them through one un-attributed LLM call (reasoning off, reply budget
@@ -38,7 +35,7 @@ import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    modelIntel: ModelIntelService
+    'model-intel': ModelIntelService
   }
 }
 
@@ -143,9 +140,10 @@ export class ModelIntelService extends Service {
     this.config = config
   }
 
-  /** Load the datasheet on mount and start the (cheap) schedule check. */
-  async start(): Promise<void> {
+  /** Load the datasheet on mount and start the schedule check. */
+  async [Service.init](): Promise<void> {
     await this.reloadDatasheet()
+    this.ctx.fiber.assertActive()
     if (!this.config.enabled) return
     // Plain Node interval, not the cordis timer service: this package needs no
     // timer typing beyond the disposal contract, and the host process is not
@@ -180,9 +178,13 @@ export class ModelIntelService extends Service {
    * the task text. `undefined` = no eligible researched route (caller falls
    * back to parent inheritance).
    * @param taskText - the delegation task text scored against datasheet entries.
+   * @param allowedRoutes - exact approved routes eligible for selection.
    * @returns the child provider/model options, or `undefined` when no researched route is eligible.
    */
-  async resolveAutoRoute(taskText: string): Promise<AgentOptions | undefined> {
+  async resolveAutoRoute(
+    taskText: string,
+    allowedRoutes: readonly { provider: string; model: string }[],
+  ): Promise<AgentOptions | undefined> {
     if (!this.config.enabled) return undefined
     const entries = this.current.entries
     if (entries.length === 0) return undefined
@@ -195,6 +197,7 @@ export class ModelIntelService extends Service {
     const dominant = axisScores.filter(a => a.hits > 0).sort((a, b) => b.hits * b.weight - a.hits * a.weight)[0]
     let best: { entry: ModelIntelEntry; score: number } | undefined
     for (const entry of entries) {
+      if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       if (!(await this.providerHasCredential(entry.provider))) continue
       const axisOf = (axis: TaskAxis): number => entry[axis] ?? 0
       const score = dominant === undefined
@@ -238,9 +241,14 @@ export class ModelIntelService extends Service {
     try {
       const mtime = (await stat(file)).mtimeMs
       if (mtime === this.datasheetMtimeMs) return
-      const parsed = JSON.parse(await readFile(file, 'utf8')) as ModelIntelDatasheet
-      if (typeof parsed.fetchedAt !== 'string' || !Array.isArray(parsed.entries)) return
-      this.current = parsed
+      const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
+      if (parsed === null || typeof parsed !== 'object' || !('fetchedAt' in parsed)
+        || typeof parsed.fetchedAt !== 'string' || !('entries' in parsed) || !Array.isArray(parsed.entries)) return
+      const entries = parsed.entries.filter((entry: unknown): entry is ModelIntelEntry => (
+        entry !== null && typeof entry === 'object' && 'provider' in entry && typeof entry.provider === 'string'
+        && 'model' in entry && typeof entry.model === 'string'
+      ))
+      this.current = { fetchedAt: parsed.fetchedAt, entries }
       this.datasheetMtimeMs = mtime
     } catch {
       // No datasheet yet: the first successful pass creates it.

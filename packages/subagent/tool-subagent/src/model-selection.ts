@@ -21,7 +21,7 @@ export const AllowedModelRouteSchema: z<AllowedModelRoute> = z.object({
 
 /** Exact routes authorized for one Session. */
 export interface ModelSelectionPolicy {
-  /** Exact provider/model routes authorized for explicit selection. */
+  /** Exact provider/model routes authorized for child execution. */
   readonly routes: readonly AllowedModelRoute[]
 }
 
@@ -129,27 +129,30 @@ export function requestedAgentOptions(
 
 /**
  * Enforce a settings-owned route list at the operation that creates the child.
- * Pure inheritance remains outside this policy because no model-facing choice
- * occurred; any explicit route or effort field must resolve to an allowed route.
+ * A recorded policy constrains every effective route, including inherited and
+ * configured defaults. Without a policy, implicit defaults remain available and
+ * explicit selection is restricted to the parent route.
  * @param policy - Session allowlist; omission permits only the current parent route.
  * @param parentOptions - Current parent values that supply missing child values.
  * @param requested - Effective child options after request/config merging.
  * @param request - Model-facing selection fields from the tool call.
+ * @param requireAuthorized - Require a policy even if implicit selection loses its policy during preflight.
  */
 export function assertAllowedModelSelection(
   policy: ModelSelectionPolicy | undefined,
   parentOptions: AgentOptions,
   requested: AgentOptions | undefined,
   request: DelegationModelRequest,
+  requireAuthorized = false,
 ): void {
-  if (!hasDelegationModelRequest(request)) return
+  if (policy === undefined && !hasDelegationModelRequest(request) && !requireAuthorized) return
   const provider = requested?.provider ?? parentOptions.provider
   const model = requested?.model ?? parentOptions.model
   if (provider === undefined || model === undefined) {
     throw new Error('cannot select child LLM values without an effective provider and model')
   }
   const allowed = policy === undefined
-    ? provider === parentOptions.provider && model === parentOptions.model
+    ? !requireAuthorized && provider === parentOptions.provider && model === parentOptions.model
     : policy.routes.some(route => route.provider === provider && route.model === model)
   if (allowed) return
   throw new Error(`child LLM route "${provider}/${model}" is not allowed for this Session`

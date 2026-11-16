@@ -35,7 +35,7 @@ A weekly-researched model-strength datasheet plus the `auto` child-model resolve
 
 ## Auto routing
 
-`subagent-child-model.defaultModel: auto` (or a per-session `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x); **providers whose credential does not resolve are skipped** — a keyless provider is never chosen. If no eligible entry exists, the caller falls back to parent-model inheritance.
+A delegation tool configured with `childModel: auto` (or a per-session `childModelBySession` value of `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x). Only exact routes approved for the Session are eligible; providers whose credential does not resolve are skipped. If no eligible entry or approval exists, the caller falls back to configured or parent defaults; an active Session policy still rejects a fallback outside its approved routes.
 
 ## Model Experience
 
@@ -43,7 +43,7 @@ A weekly-researched model-strength datasheet plus the `auto` child-model resolve
 
 #### What the model sees
 
-The research model receives one user-role message beginning `You compile a model-strength datasheet for this deployment's model-chooser from the public leaderboard material below.` It requests JSON `entries` with strength scores and includes up to 40,000 source characters. Ordinary Session models receive no added prompt; `auto` changes the delegated child's provider/model selection.
+The research model receives one user-role message beginning `You compile a model-strength datasheet for this deployment's model-chooser from the public leaderboard material below.` It requests JSON `entries` with strength scores and includes up to 40,000 source characters. Ordinary Session models receive no added prompt; `auto` changes the delegated child's provider/model selection. When composed with [subagent model discovery](../tool-subagent/README.md#model-selection-and-discovery), exact-route queries can show these dated scores as unverified advice.
 
 #### Token effect
 

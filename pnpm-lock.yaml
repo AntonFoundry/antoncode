@@ -17602,9 +17602,15 @@ importers:
       '@deepseek-ai/dsh-agent-preset-registry':
         specifier: workspace:*
         version: link:../../preset/agent-preset-registry
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
+      '@deepseek-ai/dsh-model-intel':
+        specifier: workspace:*
+        version: link:../model-intel
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session

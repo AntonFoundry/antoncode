@@ -342,7 +342,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Plugins prepare independent top-level fields; the official adapter merges them and commits their delivery state after HTTP acceptance.',
   },
   {
-    key: 'modelIntel',
+    key: 'model-intel',
     pkg: 'model-intel',
     title: 'Researched child-model datasheet',
     mode: 'core',
