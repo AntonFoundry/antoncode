@@ -218,6 +218,11 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     next: () => Promise<RequestErrorAction>,
   ): Promise<RequestErrorAction> {
     if (policy === undefined) return next()
+    // Child retries must not inherit a provider's unbounded or permanent-error policy.
+    if (agent.session.header.origin === 'subagent'
+      && !['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'OVERLOADED', 'TIMEOUT', 'TRANSPORT'].includes(failure.code)) {
+      return next()
+    }
     const llmRetryProjectionHandle = await projectionReady
     if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
     if (policy.mode === 'always') {
@@ -243,6 +248,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     const retryState = llmRetryProjectionHandle.stateOf(agent.session)
     const previous = retryState[retryStateKey(provider, policyKey)]
     const previousRetry = previous?.retry ?? 0
+    if (agent.session.header.origin === 'subagent' && previousRetry >= failoverConfig.maxAttempts - 1) return next()
     if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()
     const retry = previousRetry + 1
     const retryId = previous?.retryId ?? RetryId(randomUUID())

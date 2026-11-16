@@ -683,6 +683,38 @@ describe('provider-routed retry policy', () => {
     },
   )
 
+  it('does not retry subagent authentication failures even under always mode', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('login required', 'AUTH')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-auth'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
+  })
+
+  it('bounds transient subagent retries even under always mode', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter(Array.from({ length: 8 }, () => new LlmError('unavailable', 'SERVER')))
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 1 }) }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-budget'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await vi.runAllTimersAsync()
+    await idle
+    expect(adapter.requests).toHaveLength(8)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(7)
+  })
+
   it('keeps always mode unbounded while preserving cancellable jittered backoff', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([
