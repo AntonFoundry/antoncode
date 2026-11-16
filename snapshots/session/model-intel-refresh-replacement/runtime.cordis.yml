@@ -1,0 +1,15 @@
+- insert:
+    - id: tool-model-intel-refresh
+      name: '@deepseek-ai/dsh-tool-subagent/model-intel-refresh'
+      config:
+        enabled: true
+        provider: deepseek-official
+        model: deepseek-v4-flash
+        timeoutMs: 10000
+        maxSteps: 2
+        maxOutputTokens: 1000
+        maxInputBytes: 30000
+        maxOutputBytes: 20000
+        maxSources: 2
+        maxEntries: 3
+        maxSourceAgeHours: 24

@@ -73,7 +73,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => () => research.close(), 'model-intel-refresh.owner')
   ctx.tools.register(defineTool({
     name: 'refresh_model_capabilities',
-    description: 'Request approval through configured answerers to synthesize supplied non-secret model-capability evidence; an answerer may be automated. Source text appears in the caller and approval logs before the decision. If approved, it is sent to the research model and persisted in a separate Session. No sources are fetched automatically.',
+    description: 'Request approval through configured answerers to synthesize supplied non-secret model-capability evidence; an answerer may be automated. Source text appears in the caller and approval logs before the decision. If approved, it is sent to the research model and persisted in a separate Session. A successful refresh replaces the entire research sidecar, including assessments outside the selected targets; manual entries remain unchanged. No sources are fetched automatically.',
     parameters: {
       targets: {
         type: 'array', description: 'Optional exact approved provider/model routes to assess; omit to assess the complete approved list.',
@@ -95,8 +95,8 @@ export function apply(ctx: Context, config: Config): void {
         manualOverrides: { type: 'integer' },
       } },
       render: (_args, result) => [{ type: 'text', text: result.loaded
-        ? `Research saved and loaded (${result.entries} routes; ${result.manualOverrides} shadowed by manual entries; ${result.fetchedAt}; Session ${result.sessionId}). Scores are unverified advice.`
-        : `Research saved (${result.entries} routes; ${result.fetchedAt}; Session ${result.sessionId}) but could not be loaded. Do not retry automatically.` }],
+        ? `Research sidecar replaced and loaded (${result.entries} routes; ${result.manualOverrides} shadowed by manual entries; ${result.fetchedAt}; Session ${result.sessionId}). Previous research assessments not in this result were removed; manual entries remain unchanged. Scores are unverified advice.`
+        : `Research sidecar replaced (${result.entries} routes; ${result.fetchedAt}; Session ${result.sessionId}) but could not be loaded. Previous research assessments not in this result were removed; manual entries remain unchanged. Do not retry automatically.` }],
     },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
@@ -118,6 +118,7 @@ export function apply(ctx: Context, config: Config): void {
         + `${limits.maxInputBytes} input bytes and ${limits.maxOutputBytes} output bytes. `
         + 'The caller tool request is already logged; this approval prompt also records the complete source text. '
         + 'If approved, source text will be sent to the research model and persisted in a separate Session. '
+        + 'A successful run replaces the entire research sidecar, removing previous assessments not in the new result, including outside the selected targets; manual entries remain unchanged. '
         + `Model calls can incur costs. Target routes: ${JSON.stringify(input.routes)}. Sources:\n${evidence}`
       if (Buffer.byteLength(reason) > 8192) throw new Error('capability research approval details exceed 8192 bytes')
       const outcome = await ctx.approval.request({

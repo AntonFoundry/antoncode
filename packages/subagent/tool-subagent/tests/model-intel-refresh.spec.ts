@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -83,12 +83,14 @@ describe('approval-gated model capability refresh', () => {
     const result = await call()
     expect(result.isError).toBe(false)
     expect(warn.mock.calls, 'sidecar reload warnings').toEqual([])
-    expect(JSON.stringify(result.content)).toContain('saved and loaded')
+    expect(JSON.stringify(result.content)).toContain('replaced and loaded')
     expect(JSON.stringify(result.content)).toContain('0 shadowed by manual entries')
     expect(adapter.requests).toHaveLength(1)
     expect(reasons).toHaveLength(1)
     expect(reasons[0]).toContain(source.text)
     expect(reasons[0]).toContain(source.url)
+    expect(reasons[0]).toContain('replaces the entire research sidecar')
+    expect(JSON.stringify(result.content)).toContain('Previous research assessments not in this result were removed')
     const audit = ctx.agents.list().find(agent => agent.id === 'research-caller')!.session.snapshotEvents()
       .filter(event => event.type === 'approval/asked')
     expect(JSON.stringify(audit)).toContain(source.text)
@@ -98,10 +100,18 @@ describe('approval-gated model capability refresh', () => {
   it('assesses only explicit approved targets from a larger list, independently of the researcher', async () => {
     const target = { provider: 'mock', model: 'target' }
     const other = { provider: 'mock', model: 'other' }
-    const { adapter, reasons, call } = await setup({ routes: [route, target, other, { provider: 'mock', model: 'fourth' }], assessed: target })
+    const { root, adapter, reasons, call } = await setup({ routes: [route, target, other, { provider: 'mock', model: 'fourth' }], assessed: target })
+    const previous = { version: 1, fetchedAt: source.fetchedAt, sessionId: 'previous-research', researchRoute: route,
+      sources: [{ url: source.url, fetchedAt: source.fetchedAt }], entries: [{ ...other, coding: 90, sources: [source.url] }] }
+    await writeFile(join(root, 'model-intel-research.json'), JSON.stringify(previous))
     const result = await call([source], [target])
     expect(result.isError, JSON.stringify(result.content)).toBe(false)
     expect(reasons[0]).toContain(JSON.stringify([target]))
+    expect(reasons[0]).toContain('including outside the selected targets')
+    expect(JSON.stringify(result.content)).toContain('Previous research assessments not in this result were removed')
+    expect(JSON.parse(await readFile(join(root, 'model-intel-research.json'), 'utf8'))).toMatchObject({
+      entries: [{ ...target, coding: 75, sources: [source.url] }],
+    })
     const request = JSON.stringify(adapter.requests[0]?.messages)
     expect(request).toContain('target')
     expect(request).not.toContain('fourth')
@@ -145,6 +155,7 @@ describe('approval-gated model capability refresh', () => {
     const result = await call()
     expect(result.isError).toBe(false)
     expect(JSON.stringify(result.content)).toContain('could not be loaded')
+    expect(JSON.stringify(result.content)).toContain('Previous research assessments not in this result were removed')
     expect(await readFile(join(root, 'model-intel-research.json'), 'utf8')).toContain('"entries"')
   })
 

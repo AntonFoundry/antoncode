@@ -155,7 +155,8 @@ describe('model capability refresh through a real cordis.yml Loader composition'
     const result = f.results[0]
     if (result === undefined || result.isError) throw new Error(`refresh failed: ${JSON.stringify(f.results)}`)
     expect(result.value).toMatchObject({ loaded: true, entries: 1, sessionId: request.sessionId })
-    expect(textOf(result)).toContain('Research saved and loaded')
+    expect(textOf(result)).toContain('Research sidecar replaced and loaded')
+    expect(textOf(result)).toContain('Previous research assessments not in this result were removed')
     expect(f.results).toHaveLength(1)
     const researchId = request.sessionId
     if (researchId === undefined) throw new Error('research request has no Session identity')
@@ -185,11 +186,12 @@ describe('model capability refresh through a real cordis.yml Loader composition'
     expect(call).toMatchObject({ data: { name: 'refresh_model_capabilities', arguments: JSON.stringify({ sources: [f.source] }) } })
     expect(asked).toMatchObject({ data: { callId: 'refresh-call' } })
     expect(asked?.data.reason).toContain(f.source.text)
+    expect(asked?.data.reason).toContain('replaces the entire research sidecar')
     expect(decided).toMatchObject({ data: { outcome: 'allowed-once' } })
     expect(call!.seq).toBeLessThan(asked!.seq)
     expect(asked!.seq).toBeLessThan(decided!.seq)
-    expect(JSON.stringify(parent.deriveMessages())).toContain('Research saved and loaded')
-    expect(JSON.stringify(f.caller.requests[1]?.messages)).toContain('Research saved and loaded')
+    expect(JSON.stringify(parent.deriveMessages())).toContain('Research sidecar replaced and loaded')
+    expect(JSON.stringify(f.caller.requests[1]?.messages)).toContain('Research sidecar replaced and loaded')
 
     const sidecar: unknown = JSON.parse(await readFile(join(f.root, 'model-intel-research.json'), 'utf8'))
     expect(sidecar).toMatchObject({

@@ -1,0 +1,8 @@
+version: 1
+scenario: model-intel-refresh-replacement
+profile: headless
+composition: model-intel-refresh-replacement
+recording: authored
+header:
+  class: model-intel-refresh-replacement
+  pin: true
