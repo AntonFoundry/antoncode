@@ -646,6 +646,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   LspQueryRequest: 'lsp.md',
   LspQueryResult: 'lsp.md',
   LlmAdapter: 'llm-streaming.md',
+  LlmCallConfigAdmission: 'llm-streaming.md',
   LlmRouteCheck: 'llm-streaming.md',
   PreparedLlmCall: 'llm-streaming.md',
   PreparedDeepSeekLlmApiExtensions: 'llm-streaming.md',

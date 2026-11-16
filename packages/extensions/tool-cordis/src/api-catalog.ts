@@ -2144,6 +2144,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The abstract `llm` service: an adapter registry plus a streaming model-call API, interceptable via the `llm/stream` waterfall.',
     methods: [
       {
+        signature: 'readonly identity: symbol = Symbol(\'llm\')',
+        description: 'Process-local identity for service replacement checks across Cordis contexts.',
+        parameters: [],
+      },
+      {
         signature: 'registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle',
         description: 'Register an adapter for the given provider routes. Throws `LlmError` with code `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing). Disposed with the fiber.',
         parameters: [{ name: 'providers', description: 'every provider route this adapter should serve.' }, { name: 'adapter', description: 'the adapter that streams calls for those providers.' }],
@@ -2227,6 +2232,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Validate a conversation call config against its exact model capability and materialize adapter-configured defaults. Unsupported explicit efforts reject before provider I/O; no clamping or aliasing is performed. This standalone query does not bind a later dispatch; use prepareCall when logging and streaming must share one adapter registration.',
         parameters: [{ name: 'config', description: 'provider/model route and optional request controls.' }, { name: 'signal', description: 'optional cancellation for adapter-owned capability lookup.' }],
         returns: 'a detached config only when a default must be materialized.',
+      },
+      {
+        signature: 'captureCallConfigAdmission(provider: string): LlmCallConfigAdmission',
+        description: 'Capture a provider registration for an operation that must reject adapter replacement. The capability checks service and registration identity before and after each lookup, including failed lookups. Callers must check again at their own final action cutoff, including every earlier candidate whose failure informed a later selection. On `UNKNOWN_MODEL`, resolution may use the live catalog at lookup completion; this capability does not pin catalog data. The caller owns its own lifecycle and signal; this check does not fence caller restarts. It does not bind a later dispatch or validate credentials or provider readiness.',
+        parameters: [{ name: 'provider', description: 'exact registered provider route.' }],
+        returns: 'a process-local capability bound to the current registration.',
+        throws: ['{LlmError} `NO_ADAPTER` when no adapter owns the route, or `LLM_ADAPTER_CHANGED` after replacement.'],
       },
       {
         signature: 'async prepareCall( config: LlmCallConfig, signal?: AbortSignal, configure?: ConfigureCall, ): Promise<PreparedLlmCall>',
@@ -7352,6 +7364,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LlmCallConfigAdapterDefaults',
     declaration: 'export interface LlmCallConfigAdapterDefaults {\n    reasoningEffort?: true;\n    maxTokens?: true;\n}',
+  },
+  {
+    name: 'LlmCallConfigAdmission',
+    declaration: 'export interface LlmCallConfigAdmission {\n    assertCurrent(): void;\n    resolve(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n}',
   },
   {
     name: 'LlmCallControls',

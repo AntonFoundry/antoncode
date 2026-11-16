@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-llm
  */
 
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
@@ -176,6 +176,19 @@ export function assertUsableApiKey(raw: string, pkg: string, ref: string): strin
 
 /** Synchronous process-local authorization of an exact model route. Throw to deny dispatch. */
 export type LlmRouteCheck = (route: Readonly<{ provider: string; model: string }>) => void
+
+/** Process-local access to metadata bound to one live adapter registration. */
+export interface LlmCallConfigAdmission {
+  /** Throw if the captured service or adapter registration is no longer current. */
+  assertCurrent(): void
+  /**
+   * Resolve a call config using the captured registration, rejecting replacement even when resolution fails.
+   * @param config - call config for the captured provider.
+   * @param signal - optional cancellation for asynchronous metadata lookup.
+   * @returns detached call configuration with validated adapter defaults.
+   */
+  resolve(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>
+}
 
 /** One model call whose config and adapter registration were resolved together. */
 export interface PreparedLlmCall {
@@ -367,6 +380,8 @@ export interface DirectoryRegistrationHandle {
 export class LlmRuntime extends TypertRemoteService {
   static Config: z<CatalogRefreshConfig> = catalogRefreshConfig
 
+  /** Process-local identity for service replacement checks across Cordis contexts. */
+  readonly identity: symbol = Symbol('llm')
   private adapters = new Map<string, AdapterRegistration>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
@@ -374,9 +389,11 @@ export class LlmRuntime extends TypertRemoteService {
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
   private readonly catalogs: CatalogRefresher
+  private readonly ownerFiber: Fiber
 
   constructor(ctx: Context, config: CatalogRefreshConfig = {}) {
     super(ctx, 'llm')
+    this.ownerFiber = ctx.fiber
     this.catalogs = new CatalogRefresher(ctx, config)
     ctx.effect(() => this.catalogs.start(), 'llm.catalogRefresh')
   }
@@ -429,12 +446,13 @@ export class LlmRuntime extends TypertRemoteService {
     // The routes this registration currently holds; `replace` rewrites it, and
     // the disposer releases whatever it holds at disposal time.
     const owned = new Set<string>()
+    const ownerFiber = this.ctx.fiber
     // The disposer has run: `owned` being empty cannot say so on its own,
     // because `replace([])` legally leaves a live registration holding none.
     let released = false
     const dispose = this.ctx.effect(function* (this: LlmRuntime) {
       if (providers.length === 0) throw new LlmError('an adapter must register at least one provider', 'INVALID_ADAPTER')
-      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
+      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned, ownerFiber))
       yield () => {
         released = true
         for (const provider of owned) this.adapters.delete(provider)
@@ -451,7 +469,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (released) {
         throw new LlmError('a disposed adapter registration cannot replace its routes', 'REGISTRATION_DISPOSED')
       }
-      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned))
+      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned, ownerFiber))
     }
     return handle
   }
@@ -461,7 +479,7 @@ export class LlmRuntime extends TypertRemoteService {
    * registration already holds as available. Nothing is mutated: a rejected
    * candidate leaves the registry exactly as it was.
    */
-  private prepareRoutes(providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>): AdapterRegistration[] {
+  private prepareRoutes(providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>, ownerFiber: Fiber): AdapterRegistration[] {
     const unique = new Set<string>()
     const registrations: AdapterRegistration[] = []
     for (const provider of providers) {
@@ -478,6 +496,7 @@ export class LlmRuntime extends TypertRemoteService {
         ?? resolveRetryPolicy(undefined, `llm: provider "${provider}" retryPolicy`)
       registrations.push({
         adapter,
+        ownerFiber,
         // Keep adapter-owned readiness (for example a Codex OAuth session)
         // alongside stable identity/name. Configuration surfaces consume it
         // to render subscription status without pretending it is an API key.
@@ -1045,6 +1064,54 @@ export class LlmRuntime extends TypertRemoteService {
     return (await this.resolveCallFor(this.registration(config.provider), config, signal)).config
   }
 
+  /**
+   * Capture a provider registration for an operation that must reject adapter replacement.
+   * The capability checks service and registration identity before and after each lookup,
+   * including failed lookups. Callers must check again at their own final action cutoff,
+   * including every earlier candidate whose failure informed a later selection.
+   * On `UNKNOWN_MODEL`, resolution may use the live catalog at lookup completion; this
+   * capability does not pin catalog data. The caller owns its own lifecycle and signal;
+   * this check does not fence caller restarts. It does not bind a later dispatch or
+   * validate credentials or provider readiness.
+   * @param provider - exact registered provider route.
+   * @returns a process-local capability bound to the current registration.
+   * @throws {LlmError} `NO_ADAPTER` when no adapter owns the route, or `LLM_ADAPTER_CHANGED` after replacement.
+   */
+  captureCallConfigAdmission(provider: string): LlmCallConfigAdmission {
+    this.ctx.fiber.assertActive()
+    const registration = this.registration(provider)
+    const identity = this.identity
+    const assertCurrent = (): void => {
+      if (!fiberChainActive(this.ownerFiber) || !fiberChainActive(registration.ownerFiber)
+        || this.ctx.get('llm')?.identity !== identity
+        || this.adapters.get(provider) !== registration) {
+        throw new LlmError(`LLM adapter for provider "${provider}" changed during metadata evaluation`, 'LLM_ADAPTER_CHANGED')
+      }
+    }
+    assertCurrent()
+    return Object.freeze({
+      assertCurrent,
+      resolve: async (config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig> => {
+        signal?.throwIfAborted()
+        assertCurrent()
+        const candidate = deepFreeze(structuredClone(config))
+        signal?.throwIfAborted()
+        assertCurrent()
+        if (candidate.provider !== provider) throw new LlmError('metadata capability provider mismatch', 'INVALID_ARGS')
+        try {
+          const result = await this.resolveCallFor(registration, candidate, signal)
+          signal?.throwIfAborted()
+          assertCurrent()
+          return deepFreeze(structuredClone(result.config))
+        } catch (error: unknown) {
+          signal?.throwIfAborted()
+          assertCurrent()
+          throw error
+        }
+      },
+    })
+  }
+
   private async resolveCallFor(
     registration: AdapterRegistration,
     config: LlmCallConfig,
@@ -1386,7 +1453,19 @@ function detachDirectoryEntry(entry: LlmConfigurableProvider): LlmConfigurablePr
   }
 }
 
+/** Permit registration during plugin loading, but refuse unload or failed ownership. */
+function fiberChainActive(start: Fiber): boolean {
+  let fiber = start
+  while (true) {
+    if ((fiber.state !== FiberState.ACTIVE && fiber.state !== FiberState.LOADING) || fiber.uid === null) return false
+    const parent = fiber.parent.fiber
+    if (parent === fiber) return true
+    fiber = parent
+  }
+}
+
 interface AdapterRegistration {
+  readonly ownerFiber: Fiber
   readonly adapter: LlmAdapter
   readonly provider: LlmProviderInfo
   readonly retryPolicy: ResolvedRetryPolicy

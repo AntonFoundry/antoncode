@@ -866,6 +866,23 @@ Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 type LlmRouteCheck = (route: Readonly<{ provider: string; model: string }>) => void
 ```
 
+`LlmCallConfigAdmission` binds metadata resolution to one live adapter registration. It rejects a replaced registration even when a lookup fails; consumers must recheck it at their own final action cutoff. The caller owns its lifecycle and cancellation; the capability does not fence caller restarts, bind dispatch, or establish provider readiness.
+
+```ts type-equiv
+/** Process-local access to metadata bound to one live adapter registration. */
+interface LlmCallConfigAdmission {
+  /** Throw if the captured service or adapter registration is no longer current. */
+  assertCurrent(): void
+  /**
+   * Resolve a call config using the captured registration, rejecting replacement even when resolution fails.
+   * @param config - call config for the captured provider.
+   * @param signal - optional cancellation for asynchronous metadata lookup.
+   * @returns detached call configuration with validated adapter defaults.
+   */
+  resolve(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>
+}
+```
+
 ```ts type-equiv
 /** One model call whose config and adapter registration were resolved together. */
 interface PreparedLlmCall {
@@ -1154,6 +1171,21 @@ async resolveModelInfo( provider: string, model: string, signal?: AbortSignal, )
  * @returns a detached config only when a default must be materialized.
  */
 async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>
+
+/**
+ * Capture a provider registration for an operation that must reject adapter replacement.
+ * The capability checks service and registration identity before and after each lookup,
+ * including failed lookups. Callers must check again at their own final action cutoff,
+ * including every earlier candidate whose failure informed a later selection.
+ * On `UNKNOWN_MODEL`, resolution may use the live catalog at lookup completion; this
+ * capability does not pin catalog data. The caller owns its own lifecycle and signal;
+ * this check does not fence caller restarts. It does not bind a later dispatch or
+ * validate credentials or provider readiness.
+ * @param provider - exact registered provider route.
+ * @returns a process-local capability bound to the current registration.
+ * @throws {LlmError} `NO_ADAPTER` when no adapter owns the route, or `LLM_ADAPTER_CHANGED` after replacement.
+ */
+captureCallConfigAdmission(provider: string): LlmCallConfigAdmission
 
 /**
  * Resolve one call under its current adapter registration. The returned
