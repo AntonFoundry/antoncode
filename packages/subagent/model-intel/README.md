@@ -11,6 +11,15 @@ English
 
 Choose an adapter-eligible child route using advisory model-strength data. At startup the service loads `$DSH_HOME/model-intel.json` and an optional validated `$DSH_HOME/model-intel-research.json` sidecar. It makes no web requests or model calls itself. The separate [explicit-source refresh plugin](../tool-subagent/README.md#refresh-capability-evidence) can create a research Session when configured; automatic acquisition is unavailable.
 
+## Table of Contents
+
+- [Configuration](#configuration)
+- [Research sidecar](#research-sidecar)
+- [Auto routing](#auto-routing)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
 ## Configuration
 
 | Key | Default | Meaning |
