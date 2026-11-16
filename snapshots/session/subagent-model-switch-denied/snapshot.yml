@@ -1,0 +1,10 @@
+version: 1
+scenario: subagent-model-switch-denied
+profile: headless
+composition: subagent-model-switch-denied
+recording: authored
+header:
+  class: subagent-model-switch-denied
+  pin: true
+  childSystemPrompts: [1]
+  childToolSchemas: [1]
