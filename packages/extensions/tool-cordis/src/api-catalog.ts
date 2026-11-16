@@ -3865,6 +3865,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host settings owner that keeps every live Agent Session\'s recorded authorization equal to the current Settings. It records on Agent publication (fresh, resumed, seeded, and child Sessions alike) before the first model request, where invalid Settings reject publication. On activation and after each Settings edit it records for every live Agent; invalid Settings then revoke live authorizations, and a Session whose append fails is logged and skipped.',
     methods: [
       {
+        signature: 'readonly identity: symbol = Symbol(\'subagent-model-selection\')',
+        description: 'Process-local identity for replacement checks.',
+        parameters: [],
+      },
+      {
+        signature: 'captureApprovedRoutes(agent: Agent): ApprovedRouteCapture',
+        description: 'Capture one reconciled, enabled approved-route policy for asynchronous candidate probes. Changes to either Settings reference and committed policy events invalidate the capture, even when the prior values return. Owner disposal, Agent or runtime-owner replacement, and reconciliation failures also reject. The caller must check the exact candidate immediately before and after every await and again at its own final cutoff. The caller owns its cancellation and lifecycle checks; this does not bind LLM adapter identity or dispatch.',
+        parameters: [{ name: 'agent', description: 'exact live calling Agent whose Settings authorization is captured.' }],
+        returns: 'immutable approved routes and a synchronous candidate check.',
+        throws: ['when the Settings owner or enabled authorization is unavailable.'],
+      },
+      {
         signature: 'routesFor(agent: Agent): readonly AllowedModelRoute[] | undefined',
         description: 'Read the current, durably reconciled authorization for an exact live Agent.',
         parameters: [{ name: 'agent', description: 'live Agent whose Session owns the authorization.' }],
@@ -5976,6 +5988,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ApprovalRequestEvent',
     declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'ApprovedRouteCapture',
+    declaration: 'export interface ApprovedRouteCapture {\n    readonly routes: readonly Readonly<AllowedModelRoute>[];\n    check(route: Readonly<AllowedModelRoute>): void;\n}',
   },
   {
     name: 'ArchiveSessionOptions',

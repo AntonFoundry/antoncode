@@ -1,7 +1,8 @@
 /** Host-owned opt-in setting for model-selectable subagent delegation. */
-import type { Volatile } from '@deepseek-ai/cordis'
+import type { Fiber, Volatile } from '@deepseek-ai/cordis'
 
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context, FiberState, Service } from '@deepseek-ai/cordis'
+import { volatileRevision } from '@deepseek-ai/cosmokit'
 import z from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -9,6 +10,8 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 // Type-only: the Loader's `loader/volatile-update` event, which reports Settings edits to the running fiber.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { createApprovedRouteCapture, type ApprovedRouteCapture } from './approved-route-capture.ts'
+import { approvedRouteRevisionProjection } from './approved-route-revision.ts'
 import {
   subagentModelSelectionPolicy,
   subagentModelSelectionProjectionDefinition,
@@ -64,8 +67,13 @@ function sameRoutes(
  */
 export class SubagentModelSelectionConfig extends Service {
   static inject = ['sessionProjections', 'agents']
+  /** Process-local identity for replacement checks. */
+  readonly identity: symbol = Symbol('subagent-model-selection')
   private policy: ProjectionHandle<AllowedModelRoute[] | null> | undefined
   private readonly unreconciled = new WeakSet<Session>()
+  private revision = 0
+  private policyRevision: ProjectionHandle<number> | undefined
+  private readonly ownerFiber: Fiber
 
   static Config = z.object({
     enabled: z.boolean().default(false).volatile(),
@@ -74,13 +82,15 @@ export class SubagentModelSelectionConfig extends Service {
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'subagentModelSelection')
+    this.ownerFiber = ctx.fiber
   }
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
     const unreconciled = this.unreconciled
+    const revisionReady = ctx.sessionProjections.register(approvedRouteRevisionProjection)
     const policyReady = ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
-    const admissionReady = policyReady.then(async (policy) => {
+    const admissionReady = Promise.all([policyReady, revisionReady]).then(async ([policy, policyRevision]) => {
       ctx.fiber.assertActive()
       await ctx.inject(['subagents'], (guardCtx) => {
         guardCtx.subagents.registerModelSwitchGuard(guardCtx, (parent, _child, selection) => {
@@ -143,18 +153,20 @@ export class SubagentModelSelectionConfig extends Service {
         })
       })
       ctx.fiber.assertActive()
-      return policy
+      return { policy, policyRevision }
     })
     ctx.on('agent/created', async ({ agent }) => {
-      const policy = await admissionReady
+      const { policy } = await admissionReady
       ctx.fiber.assertActive()
       record(policy, agent.session, this.authorizedRoutes())
     })
-    const policy = await admissionReady
+    const { policy, policyRevision } = await admissionReady
     ctx.fiber.assertActive()
     this.policy = policy
-    ctx.effect(() => () => { this.policy = undefined }, 'subagentModelSelection.policy')
+    this.policyRevision = policyRevision
+    ctx.effect(() => () => { this.policy = undefined; this.policyRevision = undefined }, 'subagentModelSelection.policy')
     const recordLive = (): void => {
+      this.revision++
       let desired: AllowedModelRoute[] | undefined
       let valid = true
       try {
@@ -178,6 +190,74 @@ export class SubagentModelSelectionConfig extends Service {
     }
     ctx.on('loader/volatile-update', recordLive)
     recordLive()
+  }
+
+  /** Refuse an operation once any owning fiber begins unloading. */
+  private assertOwnerActive(): void {
+    let fiber = this.ownerFiber
+    while (true) {
+      fiber.assertActive()
+      if (fiber.state !== FiberState.ACTIVE && fiber.state !== FiberState.LOADING) {
+        throw new Error('approved child route authorization owner is not active')
+      }
+      const parent = fiber.parent.fiber
+      if (parent === fiber) return
+      fiber = parent
+    }
+  }
+
+  /**
+   * Capture one reconciled, enabled approved-route policy for asynchronous candidate probes.
+   * Changes to either Settings reference and committed policy events invalidate the capture,
+   * even when the prior values return. Owner disposal, Agent or runtime-owner replacement,
+   * and reconciliation failures also reject.
+   * The caller must check the exact candidate immediately before and after every await and
+   * again at its own final cutoff. The caller owns its cancellation and lifecycle checks;
+   * this does not bind LLM adapter identity or dispatch.
+   * @param agent - exact live calling Agent whose Settings authorization is captured.
+   * @returns immutable approved routes and a synchronous candidate check.
+   * @throws when the Settings owner or enabled authorization is unavailable.
+   */
+  captureApprovedRoutes(agent: Agent): ApprovedRouteCapture {
+    this.ctx.fiber.assertActive()
+    this.assertOwnerActive()
+    const checkIdentity = this.ctx.agents.captureLiveIdentity(agent)
+    const enabledRef = this.config.enabled
+    const allowedModelsRef = this.config.allowedModels
+    const enabledRevision = volatileRevision(enabledRef)
+    const allowedModelsRevision = volatileRevision(allowedModelsRef)
+    const routes = this.routesFor(agent)
+    if (routes === undefined) throw new Error('approved child route authorization is disabled')
+    const policyRevision = this.policyRevision
+    if (policyRevision === undefined) throw new Error('approved child route authorization is unavailable')
+    const revision = this.revision
+    const captureEnd = agent.session.seq
+    const sessionRevision = policyRevision.stateOf(agent.session)
+    if (!Number.isSafeInteger(sessionRevision) || sessionRevision < -1 || sessionRevision >= captureEnd) {
+      throw new Error('approved child route authorization revision is invalid')
+    }
+    const assertCurrent = (): void => {
+      this.ctx.fiber.assertActive()
+      this.assertOwnerActive()
+      if (this.ctx.get('subagentModelSelection')?.identity !== this.identity) {
+        throw new Error('approved child route authorization owner changed during operation')
+      }
+      checkIdentity()
+      if (this.config.enabled !== enabledRef || this.config.allowedModels !== allowedModelsRef
+        || volatileRevision(enabledRef) !== enabledRevision || volatileRevision(allowedModelsRef) !== allowedModelsRevision
+        || this.revision !== revision || policyRevision.stateOf(agent.session) !== sessionRevision) {
+        throw new Error('approved child route authorization changed during operation')
+      }
+      if (!sameRoutes(routes, this.routesFor(agent))) throw new Error('approved child route authorization is unavailable')
+      checkIdentity()
+      if (this.config.enabled !== enabledRef || this.config.allowedModels !== allowedModelsRef
+        || volatileRevision(enabledRef) !== enabledRevision || volatileRevision(allowedModelsRef) !== allowedModelsRevision
+        || this.revision !== revision || policyRevision.stateOf(agent.session) !== sessionRevision) {
+        throw new Error('approved child route authorization changed during operation')
+      }
+    }
+    assertCurrent()
+    return createApprovedRouteCapture(routes, assertCurrent)
   }
 
   /**

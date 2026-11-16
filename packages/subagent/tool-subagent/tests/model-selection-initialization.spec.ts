@@ -9,7 +9,7 @@ import SubagentModelSelectionConfig from '../src/model-selection-settings.ts'
 
 const ALLOWED_MODELS = [{ provider: 'alpha', model: 'fast-model' }]
 
-async function setup() {
+async function setup(delayed: 'policy' | 'revision' = 'policy') {
   const ctx = new Context()
   const entered = Promise.withResolvers<undefined>()
   const release = Promise.withResolvers<undefined>()
@@ -20,10 +20,13 @@ async function setup() {
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(AgentLoop, { agents: [] })
   const register = ctx.sessionProjections.register.bind(ctx.sessionProjections)
-  const spy = vi.spyOn(ctx.sessionProjections, 'register').mockImplementationOnce(async (definition) => {
+  const key = delayed === 'policy' ? 'subagentModelSelectionPolicy' : 'subagentApprovedRouteRevision'
+  const spy = vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(async (definition) => {
     const handle = await register(definition)
-    entered.resolve(undefined)
-    await release.promise
+    if (definition.key === key) {
+      entered.resolve(undefined)
+      await release.promise
+    }
     return handle
   })
   onTestFinished(() => { spy.mockRestore() })
@@ -81,8 +84,8 @@ describe('SubagentModelSelectionConfig activation', () => {
     }
   })
 
-  it('records the policy for an Agent announced while registration is pending', async () => {
-    const { ctx, fiber, release, announcing } = await setup()
+  it.each(['policy', 'revision'] as const)('records the policy for an Agent announced while %s registration is pending', async (delayed) => {
+    const { ctx, fiber, release, announcing } = await setup(delayed)
     const creation = ctx.agents.create({ sessionId: SessionId('during-policy-activation') })
     await announcing
     release.resolve(undefined)
@@ -93,8 +96,10 @@ describe('SubagentModelSelectionConfig activation', () => {
       .toMatchObject([{ data: { allowedModels: ALLOWED_MODELS } }])
   })
 
-  it.each(['dispose', 'reject'] as const)('rejects Agent publication when policy activation ends with %s', async (ending) => {
-    const { ctx, fiber, release, announcing } = await setup()
+  it.each([
+    ['policy', 'dispose'], ['policy', 'reject'], ['revision', 'dispose'], ['revision', 'reject'],
+  ] as const)('rejects Agent publication when %s activation ends with %s', async (delayed, ending) => {
+    const { ctx, fiber, release, announcing } = await setup(delayed)
     const id = SessionId('failed-policy-activation')
     const creation = ctx.agents.create({ sessionId: id })
     const rejected = expect(creation).rejects.toThrow()

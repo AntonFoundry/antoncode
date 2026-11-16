@@ -399,6 +399,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   AgentRouteDeniedError: 'core.md',
   ModelSelection: 'core.md',
   AllowedModelRoute: 'subagent.md',
+  ApprovedRouteCapture: 'subagent.md',
   SubagentModelSwitchGuard: 'subagent.md',
   SubagentContinuationGuard: 'subagent.md',
   SubagentModelSelectionSettings: 'subagent.md',

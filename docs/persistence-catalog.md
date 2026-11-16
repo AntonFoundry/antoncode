@@ -1129,7 +1129,7 @@ Source: [`packages/experimental/agent-team/src/types.ts:232`](../packages/experi
 
 Types: [TodoItem](subsystems/todo.md)
 
-Source: [`packages/todo/tool-todo/src/types.ts:43`](../packages/todo/tool-todo/src/types.ts)
+Source: [`packages/todo/tool-todo/src/types.ts:44`](../packages/todo/tool-todo/src/types.ts)
 
 <a id="todowrite--log-only"></a>
 
@@ -1140,7 +1140,7 @@ Source: [`packages/todo/tool-todo/src/types.ts:43`](../packages/todo/tool-todo/s
 'todo/write': { todos: { content: string; status: 'pending' | 'in_progress' | 'completed' }[] }
 ```
 
-Source: [`packages/todo/tool-todo/src/types.ts:41`](../packages/todo/tool-todo/src/types.ts)
+Source: [`packages/todo/tool-todo/src/types.ts:42`](../packages/todo/tool-todo/src/types.ts)
 
 ### `tool/*`
 
@@ -5382,7 +5382,7 @@ Sources: [`packages/llm/llm/src/types.ts:69`](../packages/llm/llm/src/types.ts) 
 
 SHA-256: `6f46eb7304e48bc68d5bc153e1189363b106b151c330651803b8fefec1bc4b53`
 
-Sources: [`packages/todo/tool-todo/src/types.ts:23`](../packages/todo/tool-todo/src/types.ts)
+Sources: [`packages/todo/tool-todo/src/types.ts:24`](../packages/todo/tool-todo/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6433,7 +6433,7 @@ Sources: [`packages/compaction/compaction/src/types.ts:24`](../packages/compacti
 
 SHA-256: `a99f76fd149051c363f960bfeeb5b9509587ecaf7591a42797e4bfe810d8987a`
 
-Sources: [`packages/todo/tool-todo/src/types.ts:41`](../packages/todo/tool-todo/src/types.ts)
+Sources: [`packages/todo/tool-todo/src/types.ts:42`](../packages/todo/tool-todo/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8645,7 +8645,7 @@ Sources: [`packages/experimental/agent-team/src/types.ts:232`](../packages/exper
 
 SHA-256: `79ddc907312f97cf9553d4841e8b3fc937097bd8d97900a790efad3c05255e99`
 
-Sources: [`packages/todo/tool-todo/src/types.ts:41`](../packages/todo/tool-todo/src/types.ts)
+Sources: [`packages/todo/tool-todo/src/types.ts:42`](../packages/todo/tool-todo/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8657,7 +8657,7 @@ Sources: [`packages/todo/tool-todo/src/types.ts:41`](../packages/todo/tool-todo/
 
 SHA-256: `f749153bba05c0ec4a549b2ff0294f9610edc98852ca4e664b5d190bf9d662c5`
 
-Sources: [`packages/todo/tool-todo/src/types.ts:43`](../packages/todo/tool-todo/src/types.ts)
+Sources: [`packages/todo/tool-todo/src/types.ts:44`](../packages/todo/tool-todo/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

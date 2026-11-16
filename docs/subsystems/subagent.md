@@ -168,6 +168,19 @@ interface ResolvedSubagentStartRequest extends SubagentStartRequest {
 
 ## Local children and activations
 
+`ApprovedRouteCapture` carries one reconciled Settings decision for exact candidate probes; its owner checks Settings and Agent liveness. It does not establish adapter readiness or authorize later dispatch.
+
+Source: [`packages/subagent/tool-subagent/src/approved-route-capture.ts`](../../packages/subagent/tool-subagent/src/approved-route-capture.ts)
+
+```ts type-equiv
+/** A captured approved list and the synchronous admission required before and after each probe. */
+interface ApprovedRouteCapture {
+  readonly routes: readonly Readonly<AllowedModelRoute>[]
+  /** Reject stale authority or a route outside the captured approved list. */
+  check(route: Readonly<AllowedModelRoute>): void
+}
+```
+
 Spawn alone supports an independent `agentPreset`; omission and fork inherit the parent's active composition. The [child preset rules](../../packages/subagent/subagent/README.md#restoring-child-composition) define explicit selection, event ordering, and historical restoration.
 
 A local child has a durable Session and at most one live activation. The manager reserves identity and capacity, prepares the child through its backend, and owns input admission, cold resume, and child-first disposal. The activation result settles after resource release and completion notification. Disposal reports cleanup failure separately without replacing a captured result. Structured capture closes input for that activation; a later cold resume does not inherit the output schema.
@@ -527,6 +540,20 @@ Source: [`packages/subagent/model-intel/src/index.ts`](../../packages/subagent/m
 Host settings owner that keeps every live Agent Session's recorded authorization equal to the current Settings. It records on Agent publication (fresh, resumed, seeded, and child Sessions alike) before the first model request, where invalid Settings reject publication. On activation and after each Settings edit it records for every live Agent; invalid Settings then revoke live authorizations, and a Session whose append fails is logged and skipped.
 
 ```ts cordis-catalog
+/**
+ * Capture one reconciled, enabled approved-route policy for asynchronous candidate probes.
+ * Changes to either Settings reference and committed policy events invalidate the capture,
+ * even when the prior values return. Owner disposal, Agent or runtime-owner replacement,
+ * and reconciliation failures also reject.
+ * The caller must check the exact candidate immediately before and after every await and
+ * again at its own final cutoff. The caller owns its cancellation and lifecycle checks;
+ * this does not bind LLM adapter identity or dispatch.
+ * @param agent - exact live calling Agent whose Settings authorization is captured.
+ * @returns immutable approved routes and a synchronous candidate check.
+ * @throws when the Settings owner or enabled authorization is unavailable.
+ */
+captureApprovedRoutes(agent: Agent): ApprovedRouteCapture
+
 /**
  * Read the current, durably reconciled authorization for an exact live Agent.
  * @param agent - live Agent whose Session owns the authorization.

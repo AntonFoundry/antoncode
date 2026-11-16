@@ -55,6 +55,13 @@ describe('dsh-tool-subagent model selection', () => {
       .toThrow('requires non-empty provider and model ids')
   })
 
+  it('distinguishes exact routes containing embedded NUL characters', () => {
+    const first = { provider: 'alpha\0beta', model: 'gamma' }
+    const second = { provider: 'alpha', model: 'beta\0gamma' }
+    expect(() => { assertAllowedModelRoutes([first, second]) }).not.toThrow()
+    expect(() => { assertAllowedModelRoutes([first, { ...first }]) }).toThrow('repeats route')
+  })
+
   it('rejects inherited or explicit routes outside a Session allowlist', () => {
     const policy = {
       routes: [{ provider: 'alpha', model: 'allowed-model' }],

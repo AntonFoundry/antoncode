@@ -31,7 +31,7 @@ export interface ModelSelectionPolicy {
  * @returns Opaque key for equality checks.
  */
 export function modelRouteKey(route: AllowedModelRoute): string {
-  return `${route.provider}\0${route.model}`
+  return JSON.stringify([route.provider, route.model])
 }
 
 /**

@@ -66,6 +66,7 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/cosmokit": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
   },
