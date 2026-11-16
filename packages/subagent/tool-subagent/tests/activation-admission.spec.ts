@@ -257,10 +257,8 @@ describe('central approved subagent route admission', () => {
     const { ctx, parent, spec } = await setup(false)
     const settings = await liveConfig(ctx, SubagentModelSelectionConfig)
     if (change === 'tighten') await settings.update({ enabled: true, allowedModels: approved })
-    const append = parent.session.append.bind(parent.session)
-    const appendSpy = vi.spyOn(parent.session, 'append').mockImplementation((...args) => {
-      if (args[0] === 'subagent/model-selection-policy') throw new Error('policy storage failed')
-      return append(...args)
+    const appendSpy = vi.spyOn(parent.session, 'append').mockImplementation(() => {
+      throw new Error('policy storage failed')
     })
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
     const provider = external()
@@ -271,7 +269,7 @@ describe('central approved subagent route admission', () => {
     expect(provider.start).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('policy was not recorded'))
     appendSpy.mockRestore()
-    ctx.emit('loader/volatile-update', settings.entry)
+    ctx.emit('loader/volatile-update', [['allowedModels']])
     if (change === 'enable') {
       const activation = await ctx.subagents.startActivation(spec)
       await activation.result
