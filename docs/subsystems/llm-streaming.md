@@ -1123,8 +1123,9 @@ async listModels(provider: string): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact
- * route. The result is detached from adapter-owned objects; catalog
- * membership remains advisory and does not control request routing.
+ * route. The result is detached from adapter-owned objects. If the adapter
+ * reports `UNKNOWN_MODEL`, an exact live-catalog entry supplies its available
+ * facts; other errors propagate. Catalog membership does not control routing.
  * @param provider - registered provider route to inspect.
  * @param model - exact model id passed to the adapter.
  * @param signal - optional cancellation for adapter-owned asynchronous lookup.

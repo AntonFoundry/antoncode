@@ -7,7 +7,7 @@ import LlmRuntime, {
   LlmError,
   resolveCatalogRefreshMs,
 } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmCatalogModel, LlmModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCatalogModel, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 /** Adapter whose catalog is fixed, so a merge is the only thing that can add ids. */
 class CatalogAdapter extends LlmAdapter {
@@ -19,7 +19,7 @@ class CatalogAdapter extends LlmAdapter {
     return Promise.resolve(this.declared)
   }
 
-  override resolveModel(_provider: string, model: string): Promise<never> {
+  override resolveModel(_provider: string, model: string): Promise<LlmResolvedModelInfo> {
     // Mirrors a real adapter: an id outside its own catalog cannot be described.
     return Promise.reject(new LlmError(`unknown model "${model}"`, 'UNKNOWN_MODEL'))
   }
@@ -161,6 +161,119 @@ describe('live catalog merge in listModels', () => {
       name: 'Live Only',
       context: { contextWindow: 200_000 },
     })
+  })
+
+  it.each([
+    new LlmError('credentials rejected', 'AUTH'),
+    new LlmError('invalid configuration', 'INVALID_CONFIG'),
+    new LlmError('model unavailable', 'MODEL_UNAVAILABLE'),
+    new Error('unexpected adapter failure'),
+    Object.assign(new Error('aborted'), { name: 'AbortError' }),
+    { code: 'UNKNOWN_MODEL', message: 'untrusted lookalike' },
+  ])('propagates non-UNKNOWN_MODEL adapter failures even for a live model: $message', async (failure) => {
+    const ctx = await route([])
+    try {
+      const adapter = new CatalogAdapter([])
+      vi.spyOn(adapter, 'resolveModel').mockRejectedValue(failure)
+      const release = ctx.llm.registerAdapter(['other'], adapter)
+      ctx.llm.registerModelCatalog('other', 'other', async () => [model('live-only')])
+      await ctx.llm.refreshModelCatalogs()
+      await expect(ctx.llm.resolveModelInfo('other', 'live-only')).rejects.toBe(failure)
+      release()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not mask invalid adapter metadata with a live catalog entry', async () => {
+    const ctx = await route([])
+    try {
+      const adapter = new CatalogAdapter([])
+      vi.spyOn(adapter, 'resolveModel').mockImplementation(() => Promise.resolve({ provider: 'other', id: 'wrong', name: 'Wrong' }))
+      ctx.llm.registerAdapter(['other'], adapter)
+      ctx.llm.registerModelCatalog('other', 'other', async () => [model('live-only')])
+      await ctx.llm.refreshModelCatalogs()
+      await expect(ctx.llm.resolveModelInfo('other', 'live-only')).rejects.toMatchObject({ code: 'INVALID_MODEL_INFO' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('propagates UNKNOWN_MODEL unchanged when no exact live entry exists', async () => {
+    const ctx = await route([])
+    try {
+      ctx.llm.registerModelCatalog('vendor', 'vendor', async () => [model('different')])
+      await ctx.llm.refreshModelCatalogs()
+      await expect(ctx.llm.resolveModelInfo('vendor', 'missing')).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('honors cancellation even if an adapter returns UNKNOWN_MODEL after abort', async () => {
+    const ctx = await route([])
+    try {
+      const adapter = new CatalogAdapter([])
+      const entered = Promise.withResolvers<undefined>()
+      const release = Promise.withResolvers<undefined>()
+      vi.spyOn(adapter, 'resolveModel').mockImplementation(async () => {
+        entered.resolve(undefined)
+        await release.promise
+        throw new LlmError('unknown', 'UNKNOWN_MODEL')
+      })
+      ctx.llm.registerAdapter(['other'], adapter)
+      ctx.llm.registerModelCatalog('other', 'other', async () => [model('live-only')])
+      await ctx.llm.refreshModelCatalogs()
+      const controller = new AbortController()
+      const reason = new Error('lookup cancelled')
+      const pending = ctx.llm.resolveModelInfo('other', 'live-only', controller.signal)
+      await entered.promise
+      controller.abort(reason)
+      release.resolve(undefined)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not call the adapter with an already-aborted signal', async () => {
+    const ctx = await route([])
+    try {
+      const adapter = new CatalogAdapter([])
+      const resolveModel = vi.spyOn(adapter, 'resolveModel')
+      ctx.llm.registerAdapter(['other'], adapter)
+      const controller = new AbortController()
+      const reason = new Error('already cancelled')
+      controller.abort(reason)
+      await expect(ctx.llm.resolveModelInfo('other', 'live-only', controller.signal)).rejects.toBe(reason)
+      expect(resolveModel).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('honors cancellation when an adapter resolves successfully after abort', async () => {
+    const ctx = await route([])
+    try {
+      const adapter = new CatalogAdapter([])
+      const entered = Promise.withResolvers<undefined>()
+      const release = Promise.withResolvers<undefined>()
+      vi.spyOn(adapter, 'resolveModel').mockImplementation(async () => {
+        entered.resolve(undefined)
+        await release.promise
+        return { provider: 'other', id: 'live-only', name: 'Live Only' }
+      })
+      ctx.llm.registerAdapter(['other'], adapter)
+      const controller = new AbortController()
+      const reason = new Error('lookup cancelled')
+      const pending = ctx.llm.resolveModelInfo('other', 'live-only', controller.signal)
+      await entered.promise
+      controller.abort(reason)
+      release.resolve(undefined)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('leaves the adapter catalog untouched when the refresh never succeeded', async () => {

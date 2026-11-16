@@ -866,8 +866,9 @@ export class LlmRuntime extends TypertRemoteService {
 
   /**
    * Resolve and validate all metadata from the adapter that owns one exact
-   * route. The result is detached from adapter-owned objects; catalog
-   * membership remains advisory and does not control request routing.
+   * route. The result is detached from adapter-owned objects. If the adapter
+   * reports `UNKNOWN_MODEL`, an exact live-catalog entry supplies its available
+   * facts; other errors propagate. Catalog membership does not control routing.
    * @param provider - registered provider route to inspect.
    * @param model - exact model id passed to the adapter.
    * @param signal - optional cancellation for adapter-owned asynchronous lookup.
@@ -886,15 +887,15 @@ export class LlmRuntime extends TypertRemoteService {
     model: string,
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
+    signal?.throwIfAborted()
+    let resolved: LlmResolvedModelInfo
     try {
-      const resolved = await registration.adapter.resolveModel(registration.provider.id, model, signal)
-      return this.normalizeModelInfo(registration, model, resolved)
+      resolved = await registration.adapter.resolveModel(registration.provider.id, model, signal)
     } catch (error: unknown) {
-      // A model the live listing introduced has no adapter-side entry, so the
-      // adapter cannot describe it. Answering with the listing's own facts keeps
-      // a model the picker offers from failing the moment it is selected; the
-      // capacities the listing never disclosed stay unknown rather than being
-      // invented. Any other failure keeps its original identity and cause.
+      signal?.throwIfAborted()
+      // Only an explicit adapter unknown-model response permits using facts for
+      // the exact id from the live listing. Other failures retain their cause.
+      if (!(error instanceof LlmError) || error.code !== 'UNKNOWN_MODEL') throw error
       const live = this.liveModel(registration.provider.id, model)
       if (live === undefined) throw error
       return {
@@ -906,6 +907,8 @@ export class LlmRuntime extends TypertRemoteService {
         ...live.maxTokens === undefined ? {} : { defaultMaxTokens: live.maxTokens },
       }
     }
+    signal?.throwIfAborted()
+    return this.normalizeModelInfo(registration, model, resolved)
   }
 
   /** Look one model up in a route's refreshed listing, or `undefined` when absent. */

@@ -37,6 +37,8 @@ Sources are keyed by **upstream**, not by route. Two routes that speak the same 
 
 `listModels` folds the current listing into the adapter's answer by **augmenting, never replacing**: ids the adapter's catalog does not know are appended with only the facts the listing disclosed, while every known entry keeps the capacities and protocol facts a listing endpoint cannot report. A failed refresh, and a refresh that returns an empty list, keep the previous catalog and warn once per failing streak; they never shrink a route's models. `ctx.llm.catalog(route)` exposes the last successful listing and the latest failure so a surface can report staleness instead of implying freshness.
 
+`resolveModelInfo` uses a live listing for an exact model only when the adapter rejects that model with `LlmError` code `UNKNOWN_MODEL`. Authentication, cancellation, configuration, invalid metadata, and other failures propagate instead of being replaced by catalog data. Returned metadata does not identify its source and does not establish model availability for a request.
+
 A provider with no readable listing endpoint registers no source and keeps its bundled catalog. That is a real state, not an error: a route that was never successfully interrogated must not be presented as refreshed.
 
 ### When to choose it
