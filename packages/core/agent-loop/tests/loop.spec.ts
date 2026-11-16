@@ -28,11 +28,10 @@ declare module '@deepseek-ai/dsh-llm' {
 
 /**
  * The harness-owned prompt opener every assembled system prompt starts with:
- * the identity section, which repeats the commit discipline, then the
- * standing commit-discipline section (both owned by system-prompt).
+ * the identity section followed by the standing commit-discipline section.
  */
 const COMMIT_DISCIPLINE = 'Commit discipline: when a feature or bug fix passes its narrow checks, commit it immediately with a deliberate conventional message — never wait to be asked. Do not end a turn with finished, verified work left uncommitted; survey the working tree and group unrelated pending changes into logical feature commits when found. Keep each commit atomic: one concern per commit.'
-const IDENTITY_PREFIX = `You are an AI agent powered by Anton Code.\n\n${COMMIT_DISCIPLINE}\n\n${COMMIT_DISCIPLINE}`
+const IDENTITY_PREFIX = `You are an AI agent powered by Anton Code.\n\n${COMMIT_DISCIPLINE}`
 
 function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
