@@ -1101,10 +1101,27 @@ describe('tokenizeSessionFixtureCwd', () => {
     expect(tokenizeSessionFixtureCwd(out)).toBe(out)
   })
 
-  it('rejects a log without a session cwd', () => {
-    expect(() => tokenizeSessionFixtureCwd('')).toThrow(
-      'acp-snapshot: cannot tokenize a cwd without a basename',
-    )
+  it('keeps a cwd-less Session and every authored path unchanged', () => {
+    const raw = [
+      '  { "type": "session", "id": "research", "version": 4, "createdAt": 1, "isSeeded": false, "delegationDepth": 0 }  ',
+      JSON.stringify({ type: 'user/message', data: { text: '/tmp/research/source.txt {{cwd}} /private{{cwd}}' } }),
+      '',
+    ].join('\n')
+    expect(tokenizeSessionFixtureCwd(raw)).toBe(raw)
+    expect(tokenizeSessionFixtureCwd(tokenizeSessionFixtureCwd(raw))).toBe(raw)
+  })
+
+  it('rejects malformed records even when the Session has no cwd', () => {
+    expect(() => tokenizeSessionFixtureCwd('{"type":"session"}\nnot json\n')).toThrow(SyntaxError)
+  })
+
+  it.each(['', 'null', '[]', '{"type":"turn/start"}'])('rejects a missing or invalid Session header: %s', (header) => {
+    expect(() => tokenizeSessionFixtureCwd(header)).toThrow('acp-snapshot: cannot tokenize a cwd without a session header')
+  })
+
+  it.each(['', '/', 'C:\\', null, 42])('rejects a present cwd without a usable basename: %s', (cwd) => {
+    expect(() => tokenizeSessionFixtureCwd(JSON.stringify({ type: 'session', cwd })))
+      .toThrow('acp-snapshot: cannot tokenize a cwd without a basename')
   })
 })
 

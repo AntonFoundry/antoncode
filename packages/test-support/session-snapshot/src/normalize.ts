@@ -274,14 +274,22 @@ function tokenizeFixtureValue(
  * path.
  *
  * @param rawLog The raw or refresh-stabilized session JSONL fixture.
- * @returns Compact JSONL whose known cwd spellings become `{{cwd}}`.
- * @throws If a non-empty line is invalid JSON or the session cwd has no basename.
+ * @returns JSONL whose known cwd spellings become `{{cwd}}`; a cwd-less Session is unchanged.
+ * @throws If a non-empty line is invalid JSON, the header is missing or invalid, or a present cwd has no basename.
  */
 export function tokenizeSessionFixtureCwd(rawLog: string): string {
   const lines = rawLog.split('\n')
   const firstLine = lines.find(line => line.trim().length > 0)
-  const header = firstLine === undefined ? undefined : JSON.parse(firstLine) as { cwd?: unknown }
-  const cwd = typeof header?.cwd === 'string' ? header.cwd : ''
+  const header: unknown = firstLine === undefined ? undefined : JSON.parse(firstLine)
+  if (header === null || typeof header !== 'object' || Array.isArray(header)
+    || !('type' in header) || header.type !== 'session') {
+    throw new Error('acp-snapshot: cannot tokenize a cwd without a session header')
+  }
+  if (!('cwd' in header)) {
+    for (const line of lines) if (line.trim().length > 0) JSON.parse(line)
+    return rawLog
+  }
+  const cwd = typeof header.cwd === 'string' ? header.cwd : ''
   const basename = cwd.split(/[\\/]/).at(-1)
   if (basename === undefined || basename.length === 0) {
     throw new Error('acp-snapshot: cannot tokenize a cwd without a basename')
