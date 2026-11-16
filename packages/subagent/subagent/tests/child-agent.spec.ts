@@ -52,6 +52,27 @@ describe('child Agent options', () => {
     })
   })
 
+  it('omits adapter-defaulted effort on inherited and changed routes', () => {
+    const parent = parentAgent()
+    parent.session.append('request/header', {
+      header: {
+        config: { provider: 'current-provider', model: 'current-model', reasoningEffort: ReasoningEffortId('low') },
+        adapterDefaults: { reasoningEffort: true },
+      },
+      reason: 'initial',
+    })
+
+    expect(resolveChildAgentOptions(parent, undefined, 1)).toEqual({
+      provider: 'current-provider', model: 'current-model', maxTokens: 512, subagentDepth: 1,
+    })
+    expect(resolveChildAgentOptions(parent, { model: 'other-model' }, 1)).toEqual({
+      provider: 'current-provider', model: 'other-model', maxTokens: 512, subagentDepth: 1,
+    })
+    expect(resolveChildAgentOptions(parent, { reasoningEffort: ReasoningEffortId('high') }, 1)).toEqual({
+      provider: 'current-provider', model: 'current-model', reasoningEffort: 'high', maxTokens: 512, subagentDepth: 1,
+    })
+  })
+
   it('inherits the latest logged request selection over creation-time values', () => {
     const parent = parentAgent()
     parent.session.append('request/header', {

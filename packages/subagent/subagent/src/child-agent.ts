@@ -59,15 +59,17 @@ export function resolveChildDepth(parent: Agent, maxDepth: number | undefined): 
 
 /**
  * Resolve the parent values inherited by a child. The latest request header
- * owns provider, model, and reasoning effort after request-time selection;
- * creation options remain the fallback before the first request and retain
- * the configured output-token limit.
+ * owns provider, model, and any explicit reasoning effort after request-time
+ * selection; adapter-defaulted effort is omitted so the child resolves its own
+ * default. Creation options remain the fallback before the first request and
+ * retain the configured output-token limit.
  * @param parent - delegating parent Agent.
  * @returns detached Agent options for child-option merging.
  */
 export function parentAgentOptionsForDelegation(parent: Agent): AgentOptions {
-  const requestConfig = parent.session.requestHeader()?.config
-  if (requestConfig === undefined) return { ...parent.options }
+  const header = parent.session.requestHeader()
+  if (header === undefined) return { ...parent.options }
+  const requestConfig = header.config
   const {
     provider: _createdProvider,
     model: _createdModel,
@@ -78,7 +80,7 @@ export function parentAgentOptionsForDelegation(parent: Agent): AgentOptions {
     ...createdOptions,
     provider: requestConfig.provider,
     model: requestConfig.model,
-    ...requestConfig.reasoningEffort === undefined
+    ...requestConfig.reasoningEffort === undefined || header.adapterDefaults?.reasoningEffort === true
       ? {}
       : { reasoningEffort: requestConfig.reasoningEffort },
   }
