@@ -613,6 +613,28 @@ describe('prompt and cancel errors', () => {
     ])
   })
 
+  it('shows a retryable image route-change error without accepting a child prompt', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID, { address: CHILD })
+    mock.remote.subagents.prompt.mockResolvedValue(err(new RemoteError(
+      'subagent/delivery-unavailable',
+      'child model changed during image capability lookup; retry the message',
+      { childSessionId: SID },
+    )))
+    await session.open()
+    const pending = session.beginSubmission({ mode: 'queue', text: '', attachments: [] })
+    const result = await session.prompt(
+      [{ type: 'image', mediaType: 'image/png', data: 'AA==' }], 'queue', undefined, pending.requestId,
+    )
+    expect(result).toMatchObject({ ok: false, error: { code: 'subagent/delivery-unavailable' } })
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(session.getSnapshot().promptError).toMatchObject({
+      op: 'send', error: {
+        code: 'subagent/delivery-unavailable',
+        message: 'child model changed during image capability lookup; retry the message',
+      },
+    })
+  })
+
   it('publishes the first-prompt lifecycle once the Host accepts the prompt', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     session.handleBlank(true)
