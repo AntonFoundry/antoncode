@@ -52,7 +52,7 @@ export interface FailoverConfig {
 }
 /** Complete validated limits and ordered exact routes for one plugin activation. */
 export type ResolvedFailoverConfig = z.output<typeof schema>
-/** Exact provider/model pair; reasoning effort resolves anew on a different route. */
+/** Exact provider/model pair; the failed request's effective reasoning effort is retained on fallback. */
 export type FailoverRoute = z.infer<typeof routeSchema>
 
 /**

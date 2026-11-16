@@ -617,18 +617,35 @@ describe('automatic cross-route failover through the agent loop', () => {
     expectReply(agent, 'manual model answered')
   })
 
-  it('does not confuse an adapter-defaulted reasoning effort with a manual selection', async () => {
+  it('refuses fallback when the target cannot preserve the effective reasoning effort', async () => {
     const high = ReasoningEffortId('high')
     const source = new RouteAdapter([new LlmError('quota', 'QUOTA')], {
       context: { contextWindow: 100_000 }, reasoning: { efforts: [{ id: high, name: 'High' }], defaultEffort: high },
     })
-    const target = new RouteAdapter([response('backup after defaulted reasoning')])
+    const target = new RouteAdapter([])
+    const ctx = await harness(source, target)
+    const agent = await ctx.agentLoop.create(SessionId('failover-reasoning-unsupported'), primary)
+    await send(agent)
+    expect(target.requests).toHaveLength(0)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/failover-exhausted')).toMatchObject([{
+      data: { attempted: [{ selection: primary, code: 'QUOTA' }, { code: 'UNSUPPORTED_REASONING_EFFORT' }] },
+    }])
+  })
+
+  it('preserves an adapter-defaulted reasoning effort on a compatible fallback', async () => {
+    const high = ReasoningEffortId('high')
+    const source = new RouteAdapter([new LlmError('quota', 'QUOTA')], {
+      context: { contextWindow: 100_000 }, reasoning: { efforts: [{ id: high, name: 'High' }], defaultEffort: high },
+    })
+    const target = new RouteAdapter([response('backup after defaulted reasoning')], {
+      context: { contextWindow: 100_000 }, reasoning: { efforts: [{ id: high, name: 'High' }] },
+    })
     const ctx = await harness(source, target)
     const agent = await ctx.agentLoop.create(SessionId('failover-defaulted-reasoning'), primary)
     await send(agent)
     expect(source.requests[0]?.reasoningEffort).toBe(high)
     expect(target.requests).toHaveLength(1)
-    expect(target.requests[0]?.reasoningEffort).toBeUndefined()
+    expect(target.requests[0]?.reasoningEffort).toBe(high)
     expectReply(agent, 'backup after defaulted reasoning')
   })
 

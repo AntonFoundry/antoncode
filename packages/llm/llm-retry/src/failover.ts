@@ -113,6 +113,10 @@ export async function installFailover(
       if (!(error instanceof LlmError) || error.code !== 'MODEL_UNAVAILABLE') throw error
     }
     const target = await llm.resolveModelInfo(to.provider, to.model, signal)
+    if (to.reasoningEffort !== undefined
+      && !target.reasoning?.efforts.some(effort => effort.id === to.reasoningEffort)) {
+      return 'UNSUPPORTED_REASONING_EFFORT'
+    }
     if (target.context === undefined) return 'UNKNOWN_CONTEXT_CAPACITY'
     const messages = [...agent.session.deriveMessages(), ...pending]
     if (messages.some(message => contentHasImage(message.content)) && !target.inputModalities?.includes('image')) {
@@ -181,7 +185,7 @@ export async function installFailover(
     if (payload.routeRecovery !== true || stopped(payload.signal, lifetime)) return
     const sticky = handle.stateOf(payload.agent.session).sticky
     if (sticky === null) return
-    const target = { provider: payload.provider, model: payload.model }
+    const target = sticky.effective
     const fused = AbortSignal.any([payload.signal, lifetime, AbortSignal.timeout(config.maxElapsedMs)])
     const rejection = await compatibility(payload.agent, sticky.previous, target, fused, [], true)
     payload.signal.throwIfAborted()
@@ -240,7 +244,11 @@ export async function installFailover(
     }
     const candidates = [chain.primary, ...chain.fallbacks]
     const failedIndex = candidates.findIndex(route => routeKey(route) === routeKey(failed))
-    for (const candidate of candidates.slice(failedIndex + 1)) {
+    for (const route of candidates.slice(failedIndex + 1)) {
+      const candidate: ModelSelection = {
+        ...route,
+        ...failed.reasoningEffort === undefined ? {} : { reasoningEffort: failed.reasoningEffort },
+      }
       if (stopped(signal, lifetime)) return
       checkBudget()
       if (attempts.some(attempt => routeKey(attempt.selection) === routeKey(candidate))) continue
