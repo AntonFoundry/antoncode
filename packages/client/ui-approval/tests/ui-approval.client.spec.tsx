@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope, scopeOf } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -378,6 +380,20 @@ describe('ApprovalPanel', () => {
     expect(document.querySelector('[data-approval-key]')?.getAttribute('aria-busy')).toBe('true')
 
     await expect(pending.result).resolves.toBe('allowed-once')
+  })
+
+  it('keeps the complete approval reason with whitespace and wraps long unbroken text', () => {
+    const reason = `Research capability\n\n  Exact bounded text:  ${'x'.repeat(2048)}\nEnd of request`
+    const pending = new PendingApproval(id('s1'), { toolName: 'subagent', reason })
+    render(<ApprovalPanel {...panelProps(pending)} />)
+
+    const headline = screen.getByText((_text, element) => element?.childElementCount === 0 && element.textContent === reason)
+    expect(headline.textContent).toBe(reason)
+    // jsdom has no layout; pin the scoped declarations that preserve and wrap the rendered reason.
+    const stylesheet = readFileSync(resolve(import.meta.dirname, '../src/client/ApprovalPanel.module.css'), 'utf8')
+    const declarations = /\.headline\s*\{([^}]*)\}/.exec(stylesheet)?.[1]
+    expect(declarations).toMatch(/white-space:\s*pre-wrap\s*;/)
+    expect(declarations).toMatch(/overflow-wrap:\s*anywhere\s*;/)
   })
 
   it('keeps the audit reason intact and follows the UI language for presentation copy', () => {
