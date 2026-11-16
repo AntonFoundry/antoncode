@@ -727,6 +727,40 @@ export class AgentRegistry extends Service {
   }
 
   /**
+   * Capture the exact registered Agent entry and its runtime owner for an operation.
+   * Calling the returned synchronous check fails if either entry is replaced or removed,
+   * including re-registration of the same Agent object, or if this registry is closing.
+   * This checks identity and liveness only; it does not authorize an operation.
+   * @param agent - exact live Agent whose entry is captured.
+   * @returns a synchronous identity check for the lifetime of the operation.
+   */
+  captureLiveIdentity(agent: Agent): () => void {
+    return this.captureEntryIdentity(agent, 'agent identity').check
+  }
+
+  /** Capture the exact entry and owner once, retaining caller-specific diagnostics. */
+  private captureEntryIdentity(agent: Agent, operation: 'agent identity' | 'request-route admission'): { entry: AgentEntry; check: () => void } {
+    const teardown = operation === 'request-route admission' ? 'agent request-route admission' : operation
+    this.ctx.fiber.assertActive()
+    if (this.initiatorState !== 'active') throw new Error(`${teardown} is unavailable during teardown`)
+    const entry = this.store.get(agent.id)
+    if (entry?.agent !== agent) throw new Error(`${operation} requires the exact live Agent`)
+    const owner = entry.owner
+    const ownerEntry = owner === undefined ? undefined : this.store.get(owner.id)
+    const check = (): void => {
+      this.ctx.fiber.assertActive()
+      if (this.initiatorState !== 'active') throw new Error(`${teardown} is unavailable during teardown`)
+      if (this.store.get(agent.id) !== entry || entry.detachRequested
+        || (owner !== undefined && (ownerEntry?.agent !== owner || ownerEntry.detachRequested
+          || this.store.get(owner.id) !== ownerEntry))) {
+        throw new Error(`${operation} Agent or runtime owner is no longer live`)
+      }
+    }
+    check()
+    return { entry, check }
+  }
+
+  /**
    * Capture route admission for an exact registered Agent before an asynchronous
    * request attempt. Runtime roots have no parent; a detached runtime owner fails
    * closed rather than turning its child into a root. Checks must be invoked on
@@ -736,21 +770,8 @@ export class AgentRegistry extends Service {
    * @returns a synchronous route check; throw prevents the caller's operation.
    */
   captureRequestRouteAdmission(agent: Agent): AgentRequestRouteAdmission {
-    this.ctx.fiber.assertActive()
-    if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
-    const entry = this.store.get(agent.id)
-    if (entry?.agent !== agent) throw new Error('request-route admission requires the exact live Agent')
+    const { entry, check: assertIdentity } = this.captureEntryIdentity(agent, 'request-route admission')
     const parent = entry.owner
-    const parentEntry = parent === undefined ? undefined : this.store.get(parent.id)
-    const assertIdentity = (): void => {
-      this.ctx.fiber.assertActive()
-      if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
-      if (this.store.get(agent.id) !== entry
-        || (parent !== undefined && (parentEntry?.agent !== parent || this.store.get(parent.id) !== parentEntry))) {
-        throw new Error('request-route admission Agent or runtime owner is no longer live')
-      }
-    }
-    assertIdentity()
     const checks = new Map<AgentRequestRouteGuard, ReturnType<AgentRequestRouteGuard>>()
     const capture = (): void => {
       const revision = this.requestRouteGuardRevision

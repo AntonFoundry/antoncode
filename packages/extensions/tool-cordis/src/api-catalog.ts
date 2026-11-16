@@ -457,6 +457,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'agent', description: 'exact live Agent whose entry requires the policy.' }, { name: 'key', description: 'unique nonempty policy-provider key.' }],
       },
       {
+        signature: 'captureLiveIdentity(agent: Agent): () => void',
+        description: 'Capture the exact registered Agent entry and its runtime owner for an operation. Calling the returned synchronous check fails if either entry is replaced or removed, including re-registration of the same Agent object, or if this registry is closing. This checks identity and liveness only; it does not authorize an operation.',
+        parameters: [{ name: 'agent', description: 'exact live Agent whose entry is captured.' }],
+        returns: 'a synchronous identity check for the lifetime of the operation.',
+      },
+      {
         signature: 'captureRequestRouteAdmission(agent: Agent): AgentRequestRouteAdmission',
         description: 'Capture route admission for an exact registered Agent before an asynchronous request attempt. Runtime roots have no parent; a detached runtime owner fails closed rather than turning its child into a root. Checks must be invoked on every proposed route and again at each consumer\'s final dispatch cutoff. This capability does not itself intercept requests or enforce any policy.',
         parameters: [{ name: 'agent', description: 'exact live Agent whose operation is admitted.' }],

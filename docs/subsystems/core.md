@@ -943,6 +943,16 @@ hasRequiredRequestRouteGuard(agent: Agent, key: string): boolean
 requireRequestRouteGuard(agent: Agent, key: string): void
 
 /**
+ * Capture the exact registered Agent entry and its runtime owner for an operation.
+ * Calling the returned synchronous check fails if either entry is replaced or removed,
+ * including re-registration of the same Agent object, or if this registry is closing.
+ * This checks identity and liveness only; it does not authorize an operation.
+ * @param agent - exact live Agent whose entry is captured.
+ * @returns a synchronous identity check for the lifetime of the operation.
+ */
+captureLiveIdentity(agent: Agent): () => void
+
+/**
  * Capture route admission for an exact registered Agent before an asynchronous
  * request attempt. Runtime roots have no parent; a detached runtime owner fails
  * closed rather than turning its child into a root. Checks must be invoked on
