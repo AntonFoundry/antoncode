@@ -44,10 +44,12 @@
             model: mock-routed
 
     - id: tool-subagent-dsh-sdk
-      name: '../../../packages/subagent/subagent-dsh-sdk/tests/fixtures/loader/scoped-tool-subagent.ts'
+      name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: dsh-sdk
         toolName: subagent
+        modelSelection: true
+        modelDiscovery: true
         agentOptions:
           maxTokens: 777
         maxDepth: 'provider-managed'
