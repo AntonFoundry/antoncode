@@ -257,7 +257,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       && Number.isFinite(failure.providerRetryAfterMs)
       && failure.providerRetryAfterMs > 0) {
       if (failure.providerRetryAfterMs > policy.maxDelayMs) {
-        if (policy.mode === 'normal') return next()
+        if (policy.mode === 'normal' || agent.session.header.origin === 'subagent') return next()
         delayMs = localDelay(policy, retry, random)
       } else {
         delayMs = failure.providerRetryAfterMs

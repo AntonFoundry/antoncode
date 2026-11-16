@@ -698,6 +698,21 @@ describe('provider-routed retry policy', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
   })
 
+  it('does not retry a subagent before an over-cap Retry-After', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('slow down', 'RATE_LIMIT', { providerRetryAfterMs: 10_000 })])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 5 }) }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-retry-after'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
+  })
+
   it('bounds transient subagent retries even under always mode', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter(Array.from({ length: 8 }, () => new LlmError('unavailable', 'SERVER')))
