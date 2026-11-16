@@ -2285,6 +2285,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the current merged advisory snapshot.',
       },
       {
+        signature: 'countManualOverrides(routes: readonly { provider: string; model: string }[]): number',
+        description: 'Count supplied research routes overridden by the loaded manual datasheet.',
+        parameters: [{ name: 'routes', description: 'exact provider/model pairs in the research result.' }],
+        returns: 'the number of supplied routes whose manual entry takes precedence.',
+      },
+      {
         signature: 'researchReadLimits(): { maxBytes: number; maxSources: number; maxEntries: number; maxSourceAgeHours: number }',
         description: 'Read the configured validation bounds for a research sidecar.',
         parameters: [],

@@ -84,6 +84,7 @@ describe('approval-gated model capability refresh', () => {
     expect(result.isError).toBe(false)
     expect(warn.mock.calls, 'sidecar reload warnings').toEqual([])
     expect(JSON.stringify(result.content)).toContain('saved and loaded')
+    expect(JSON.stringify(result.content)).toContain('0 shadowed by manual entries')
     expect(adapter.requests).toHaveLength(1)
     expect(reasons).toHaveLength(1)
     expect(reasons[0]).toContain(source.text)
@@ -92,6 +93,16 @@ describe('approval-gated model capability refresh', () => {
       .filter(event => event.type === 'approval/asked')
     expect(JSON.stringify(audit)).toContain(source.text)
     expect(JSON.parse(await readFile(join(root, 'model-intel-research.json'), 'utf8'))).toMatchObject({ entries: [route] })
+  })
+
+  it('reports manually shadowed research without changing manual precedence', async () => {
+    const { ctx, call } = await setup()
+    const intel = ctx.get('model-intel')!
+    intel.injectDatasheet({ fetchedAt: new Date().toISOString(), entries: [{ ...route, coding: 12 }] })
+    const result = await call()
+    expect(result.isError).toBe(false)
+    expect(JSON.stringify(result.content)).toContain('1 shadowed by manual entries')
+    expect(intel.getDatasheet().entries).toEqual([{ ...route, coding: 12 }])
   })
 
   it.each(['rejected', 'unavailable'] as const)('does not run on approval outcome %s', async (outcome) => {

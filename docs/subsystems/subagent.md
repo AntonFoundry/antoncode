@@ -433,6 +433,13 @@ Cached model-intelligence datasheet and approved-route resolver.
 getDatasheet(): ModelIntelDatasheet
 
 /**
+ * Count supplied research routes overridden by the loaded manual datasheet.
+ * @param routes - exact provider/model pairs in the research result.
+ * @returns the number of supplied routes whose manual entry takes precedence.
+ */
+countManualOverrides(routes: readonly { provider: string; model: string }[]): number
+
+/**
  * Read the configured validation bounds for a research sidecar.
  * @returns detached byte, source, entry and source-age limits.
  */

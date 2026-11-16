@@ -86,9 +86,10 @@ export function apply(ctx: Context, config: Config): void {
       schema: { type: 'object', additionalProperties: false, properties: {
         sessionId: { type: 'string', required: true }, fetchedAt: { type: 'string', required: true },
         entries: { type: 'integer', required: true }, loaded: { type: 'boolean', required: true },
+        manualOverrides: { type: 'integer' },
       } },
       render: (_args, result) => [{ type: 'text', text: result.loaded
-        ? `Research saved and loaded (${result.entries} routes; ${result.fetchedAt}; Session ${result.sessionId}). Scores are unverified advice.`
+        ? `Research saved and loaded (${result.entries} routes; ${result.manualOverrides} shadowed by manual entries; ${result.fetchedAt}; Session ${result.sessionId}). Scores are unverified advice.`
         : `Research saved (${result.entries} routes; ${result.fetchedAt}; Session ${result.sessionId}) but could not be loaded. Do not retry automatically.` }],
     },
     isConcurrencySafe: () => false,
@@ -125,7 +126,10 @@ export function apply(ctx: Context, config: Config): void {
         try {
           if (intel.identity !== ctx.get('model-intel')?.identity) throw new Error('model-intel service changed during research')
           await intel.refreshResearchSidecar()
-          return { sessionId: result.sessionId, fetchedAt: result.fetchedAt, entries: result.entries.length, loaded: true }
+          return {
+            sessionId: result.sessionId, fetchedAt: result.fetchedAt, entries: result.entries.length,
+            loaded: true, manualOverrides: intel.countManualOverrides(result.entries),
+          }
         } catch (error: unknown) {
           ctx.logger.warn(`model-intel: research was saved but could not be loaded: ${String(error)}`)
           return { sessionId: result.sessionId, fetchedAt: result.fetchedAt, entries: result.entries.length, loaded: false }

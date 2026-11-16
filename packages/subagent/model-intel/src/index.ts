@@ -161,6 +161,16 @@ export class ModelIntelService extends Service {
   }
 
   /**
+   * Count supplied research routes overridden by the loaded manual datasheet.
+   * @param routes - exact provider/model pairs in the research result.
+   * @returns the number of supplied routes whose manual entry takes precedence.
+   */
+  countManualOverrides(routes: readonly { provider: string; model: string }[]): number {
+    const manual = new Set(this.current.entries.map(entry => JSON.stringify([entry.provider, entry.model])))
+    return routes.filter(route => manual.has(JSON.stringify([route.provider, route.model]))).length
+  }
+
+  /**
    * Read the configured validation bounds for a research sidecar.
    * @returns detached byte, source, entry and source-age limits.
    */
