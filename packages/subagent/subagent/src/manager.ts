@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, AgentRequestRouteAdmission, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ReasoningEffortId, contentHasImage, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
@@ -42,6 +42,12 @@ import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
 import { ActivationPool, ChildLock, activationAgent, captureLocalResult, observeLocalFailure, requireLocalActivation } from './activation.ts'
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
+
+/** Image capability and its operation-local request authorization. */
+interface ImageAdmission {
+  readonly route: Readonly<Pick<ModelSelection, 'provider' | 'model'>> | undefined
+  readonly checkRoute: AgentRequestRouteAdmission
+}
 
 /** Inputs shared by model steering and human prompt delivery. */
 type ChildDeliveryOptions = {
@@ -1320,14 +1326,25 @@ export class SubagentManager {
         if (disposal !== undefined) {
           return disposal.then(() => undefined, () => undefined)
         }
-        if (contentHasImage(content)) {
-          await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
+        let imageAdmission: ImageAdmission | undefined
+        const hasImage = contentHasImage(content)
+        if (hasImage) {
+          const agent = requireLocalActivation(activation).handle.agent
+          options.admit?.(agent)
+          options.signal.throwIfAborted()
+          this.assertAdmitting(parent)
+          this.authorizeLineage(parent, activation.childId, activation.parent.id)
+          if (activation.parent !== parent) {
+            throw new SubagentError('subagent activation changed before image capability lookup', 'UNAUTHORIZED')
+          }
+          this.assertImageLookupOpen(activation)
+          imageAdmission = await this.assertImageCapable(agent, options.signal)
           if (activation.closing !== undefined) {
             await Promise.allSettled([activation.closing])
             return undefined
           }
         }
-        const messageId = this.submitAdmitted(activation, content, options, parent)
+        const messageId = this.submitAdmitted(activation, content, options, parent, imageAdmission)
         this.announce(activation)
         return messageId
       })
@@ -1453,14 +1470,26 @@ export class SubagentManager {
     admit?: (child?: Agent) => void,
   ): Promise<MessageId> {
     try {
-      if (contentHasImage(content)) {
-        await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
+      let imageAdmission: ImageAdmission | undefined
+      const hasImage = contentHasImage(content)
+      if (hasImage) {
+        const agent = requireLocalActivation(activation).handle.agent
+        admit?.(agent)
+        options.admit?.(agent)
+        options.signal.throwIfAborted()
+        this.assertAdmitting(parent)
+        this.authorizeLineage(parent, activation.childId, activation.parent.id)
+        if (activation.parent !== parent) {
+          throw new SubagentError('subagent activation changed before image capability lookup', 'UNAUTHORIZED')
+        }
+        this.assertImageLookupOpen(activation)
+        imageAdmission = await this.assertImageCapable(agent, options.signal)
         if (activation.closing !== undefined) {
           throw new SubagentError(`subagent "${activation.childId}" is closing`, 'ACTIVATION_CLOSING')
         }
       }
       admit?.(activationAgent(activation))
-      const messageId = this.submitAdmitted(activation, content, options, parent)
+      const messageId = this.submitAdmitted(activation, content, options, parent, imageAdmission)
       commit?.()
       this.announce(activation)
       return messageId
@@ -1482,6 +1511,7 @@ export class SubagentManager {
     content: ContentBlock[],
     options: ChildDeliveryOptions,
     parent: Agent,
+    image?: ImageAdmission,
   ): MessageId {
     const message = options.source === undefined
       ? createAgentMessage(parent, content)
@@ -1499,6 +1529,19 @@ export class SubagentManager {
     options.signal.throwIfAborted()
     this.assertAdmitting(parent)
     this.authorizeLineage(parent, activation.childId, activation.parent.id)
+    if (image !== undefined) {
+      const agent = requireLocalActivation(activation).handle.agent
+      const current = agent.model.current()
+      if (current?.provider !== image.route?.provider || current?.model !== image.route?.model) {
+        throw new SubagentError('child model changed during image capability lookup; retry the message', 'MODEL_CHANGED')
+      }
+      if (image.route === undefined) this.ctx.agents.captureRequestRouteAdmission(agent)
+      else image.checkRoute(image.route)
+      options.signal.throwIfAborted()
+      this.assertAdmitting(parent)
+      this.authorizeLineage(parent, activation.childId, activation.parent.id)
+      this.assertImageLookupOpen(activation)
+    }
     this.acquireOwnership(parent, activation.childId)
     try {
       this.deliver(activation, message, options.delivery)
@@ -1508,23 +1551,40 @@ export class SubagentManager {
     return message.id
   }
 
-  /** Refuse image content for a child whose fixed model accepts text only. */
+  /** Reject a closing activation before an image capability request. */
+  private assertImageLookupOpen(activation: Activation): void {
+    if (activation.closing !== undefined) {
+      throw new SubagentError('subagent activation is closing before image capability lookup', 'ACTIVATION_CLOSING')
+    }
+  }
+
+  /** Refuse image content when the child's current route accepts text only. */
   private async assertImageCapable(
     agent: Agent,
     signal: AbortSignal,
-  ): Promise<void> {
-    const { provider, model } = agent.options
-    if (provider === undefined || model === undefined) return
+  ): Promise<ImageAdmission> {
+    const checkRoute = this.ctx.agents.captureRequestRouteAdmission(agent)
+    const selection = agent.model.current()
+    if (selection === undefined) return { route: undefined, checkRoute }
+    const { provider, model } = selection
+    checkRoute({ provider, model })
     const llm = this.ctx.get('llm')
     /* v8 ignore next -- without an LLM registry, delivery defers to projection. */
-    if (llm === undefined) return
+    if (llm === undefined) return { route: { provider, model }, checkRoute }
     const info = await llm.resolveModelInfo(provider, model, signal)
+    signal.throwIfAborted()
+    const current = agent.model.current()
+    if (current?.provider !== provider || current.model !== model) {
+      throw new SubagentError('child model changed during image capability lookup; retry the message', 'MODEL_CHANGED')
+    }
+    checkRoute({ provider, model })
     if (info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
       throw new SubagentError(
         `Model "${model}" does not support image input.`,
         'MODEL_DOES_NOT_SUPPORT_IMAGES',
       )
     }
+    return { route: { provider, model }, checkRoute }
   }
 
   /** Resolve the persistence service continuable children require, or fail loud. */

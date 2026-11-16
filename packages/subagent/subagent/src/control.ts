@@ -69,6 +69,13 @@ export function rejectPrompt(error: unknown, childSessionId: SessionId, signal: 
           { reason: error.code },
           { cause: error },
         )
+      case 'MODEL_CHANGED':
+        throw new RemoteError(
+          'subagent/delivery-unavailable',
+          error.message,
+          { childSessionId },
+          { cause: error },
+        )
       case 'NOT_RESUMABLE':
         throw new RemoteError(
           'subagent/not-resumable',

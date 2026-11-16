@@ -189,6 +189,18 @@ describe('subagent prompt Remote', () => {
     })
   })
 
+  it('reports a changed image model as a retryable delivery failure', async () => {
+    const { subagents } = await bench({ [PARENT]: { status: 'idle' } })
+    promptDelivery(subagents).mockRejectedValue(
+      new SubagentError('child model changed during image capability lookup; retry the message', 'MODEL_CHANGED'),
+    )
+    await expect(subagents.prompt(promptRequest(), signal)).rejects.toMatchObject({
+      code: 'subagent/delivery-unavailable',
+      message: 'child model changed during image capability lookup; retry the message',
+      details: { childSessionId: CHILD },
+    })
+  })
+
   it('delivers the content under the caller-minted identity and canonical browser zone', async () => {
     const { subagents } = await bench({ [PARENT]: { status: 'idle' } })
     const delivery = promptDelivery(subagents).mockResolvedValue('m-1' as MessageId)
