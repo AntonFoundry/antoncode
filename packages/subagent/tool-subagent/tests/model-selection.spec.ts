@@ -386,12 +386,12 @@ describe('dsh-tool-subagent model selection', () => {
     })
   })
 
-  it('accepts an effort-only override for the effective configured or parent route', async () => {
+  it('accepts an effort-only override for a complete configured or provider-owned route', async () => {
     const requests: SubagentStartRequest[] = []
     const ctx = await setup({
       provider: 'mock',
       withModelSelection: true,
-      agentOptions: { provider: 'alpha' },
+      agentOptions: { provider: 'alpha', model: 'parent-model' },
     }, { onStart: (request) => { requests.push(request) } })
     ctx.llm.registerAdapter(['alpha'], new MockAdapter([], REASONING))
     const parent = modelSelectionSetupAgent(ctx)
@@ -403,9 +403,11 @@ describe('dsh-tool-subagent model selection', () => {
       reasoning_effort: 'low',
     })
     expect(result.isError).toBe(false)
-    expect(requests[0]?.agentOptions).toEqual({ provider: 'alpha', reasoningEffort: 'low' })
+    expect(requests[0]?.agentOptions).toEqual({ provider: 'alpha', model: 'parent-model', reasoningEffort: 'low' })
 
-    const inherited = await setup({ provider: 'mock', withModelSelection: true })
+    const inherited = await setup({ provider: 'mock', withModelSelection: true }, {
+      agentRouteDefaults: { provider: 'alpha', model: 'parent-model' },
+    })
     inherited.llm.registerAdapter(['alpha'], new MockAdapter([], REASONING))
     const inheritedParent = modelSelectionSetupAgent(inherited)
     ;(inheritedParent as { options: Agent['options'] }).options = parentWithRoute().options

@@ -43,6 +43,17 @@ export interface SubagentActivationSpec {
   readonly delivery: 'parent' | 'caller'
 }
 
+/**
+ * Capture admission inputs for one start and return a synchronous pre-start check.
+ * The runtime calls the check immediately and after asynchronous setup; throwing
+ * rejects admission. Captured checks remain responsible for pending starts when
+ * their registration is removed.
+ * @param spec - borrowed start inputs shared by every caller.
+ * @param provider - backend selected for this start.
+ * @returns a synchronous admission recheck; its optional Agent is the materialized local child.
+ */
+export type SubagentActivationGuard = (spec: SubagentActivationSpec, provider: SubagentProvider) => (child?: Agent) => void
+
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 export interface SubagentActivation {
   /** Stable identity of the child. */

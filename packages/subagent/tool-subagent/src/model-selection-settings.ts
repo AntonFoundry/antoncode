@@ -5,7 +5,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import type {} from '@deepseek-ai/dsh-agent'
+import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 // Type-only: the Loader's `loader/volatile-update` event, which reports Settings edits to the running fiber.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import {
@@ -75,26 +75,65 @@ export class SubagentModelSelectionConfig extends Service {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
+    const unreconciled = new WeakSet<Session>()
     const policyReady = ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+    const admissionReady = policyReady.then(async (policy) => {
+      ctx.fiber.assertActive()
+      await ctx.inject(['subagents'], (guardCtx) => {
+        guardCtx.subagents.registerActivationGuard(guardCtx, (spec, provider) => {
+          const session = spec.request.parent.session
+          const initiallyAuthorized = subagentModelSelectionPolicy(policy, session) !== undefined
+          const baseline = provider.prepareContinuable !== undefined
+            ? parentAgentOptionsForDelegation(spec.request.parent)
+            : provider.capabilities.agentOptions ? provider.agentRouteDefaults : undefined
+          // External backends without agentOptions do not expose their execution route.
+          const requested = provider.capabilities.agentOptions ? spec.request.agentOptions : undefined
+          const routeProvider = requested?.provider ?? baseline?.provider
+          const model = requested?.model ?? baseline?.model
+          return (child) => {
+            if (unreconciled.has(session)) {
+              throw new Error('cannot authorize child LLM route: this Session model-selection policy could not be recorded; retry after Settings are recorded successfully')
+            }
+            const effective = child?.model.current()
+            const effectiveProvider = effective?.provider ?? routeProvider
+            const effectiveModel = effective?.model ?? model
+            const routes = subagentModelSelectionPolicy(policy, session)
+            if (routes === undefined && !initiallyAuthorized) return
+            if (effectiveProvider === undefined || effectiveModel === undefined) {
+              throw new Error('cannot authorize child LLM route: this backend does not expose an effective provider and model')
+            }
+            if (routes?.some(route => route.provider === effectiveProvider && route.model === effectiveModel)) return
+            throw new Error(`child LLM route "${effectiveProvider}/${effectiveModel}" is not allowed for this Session`)
+          }
+        })
+      })
+      ctx.fiber.assertActive()
+      return policy
+    })
     ctx.on('agent/created', async ({ agent }) => {
-      const policy = await policyReady
+      const policy = await admissionReady
       ctx.fiber.assertActive()
       record(policy, agent.session, this.authorizedRoutes())
     })
-    const policy = await policyReady
+    const policy = await admissionReady
     ctx.fiber.assertActive()
     const recordLive = (): void => {
       let desired: AllowedModelRoute[] | undefined
+      let valid = true
       try {
         desired = this.authorizedRoutes()
       } catch (error: unknown) {
-        // Invalid Settings fail closed: `desired` stays undefined, which revokes live authorizations.
+        valid = false
+        // Invalid Settings revoke recorded selection and block new starts.
         ctx.logger.warn(`subagent model selection settings are invalid; revoking model selection in live Sessions: ${String(error)}`)
       }
       for (const agent of ctx.agents.list()) {
         try {
           record(policy, agent.session, desired)
+          if (valid) unreconciled.delete(agent.session)
+          else unreconciled.add(agent.session)
         } catch (error: unknown) {
+          unreconciled.add(agent.session)
           // One rejected append must not keep the remaining live Sessions on a stale policy.
           ctx.logger.warn(`subagent model selection policy was not recorded in session "${agent.id}": ${String(error)}`)
         }

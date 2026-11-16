@@ -72,6 +72,8 @@ interface MaterializeBase {
   parent: Agent
   signal: AbortSignal
   delivery?: 'parent' | 'caller' | undefined
+  /** Fresh-start recheck; cold resume retains its existing admission rules. */
+  admit?: (child?: Agent) => void
 }
 
 /** Creation inputs for a local residency or one external backend execution. */
@@ -374,9 +376,10 @@ export class SubagentManager {
    * Every earlier failure disposes any created handle and rolls back Activation
    * and parent ownership without returning either id.
    * @param spec - provider, delegation request, and caller cancellation.
+   * @param admit - synchronous admission recheck after setup and before input.
    * @returns the durable child id and accepted initial prompt message id.
    */
-  async startLocal(spec: SubagentActivationSpec): Promise<SubagentActivation & { messageId: MessageId }> {
+  async startLocal(spec: SubagentActivationSpec, admit: (child?: Agent) => void): Promise<SubagentActivation & { messageId: MessageId }> {
     const request = spec.request
     const parent = request.parent
     this.assertAdmitting(parent)
@@ -409,6 +412,7 @@ export class SubagentManager {
     const releaseHold = this.holdOwnership(parent, childId)
     try {
       const cwd = await this.resolveDirectory(request, spec.signal)
+      admit()
       const prepared = await this.host.prepareContinuable(spec.provider, {
         sessionId: childId,
         cwd,
@@ -417,6 +421,7 @@ export class SubagentManager {
       })
       spec.signal.throwIfAborted()
       this.assertAdmitting(parent)
+      admit()
 
       const inheritedEventCount = SessionLogOffset(prepared.seed?.length ?? 0)
       const seed = prepared.seed
@@ -436,6 +441,7 @@ export class SubagentManager {
         }
         const activation = await this.materialize({
           kind: 'local',
+          admit,
           childId,
           provider: spec.provider,
           parent,
@@ -466,6 +472,7 @@ export class SubagentManager {
           () => {
             establishCatalogChild(parent.session, childHeader, descriptor)
           },
+          admit,
         )
       })
       return { ...this.receipt(established), childId, messageId }
@@ -478,9 +485,10 @@ export class SubagentManager {
   /**
    * Start an external backend under activation ownership.
    * @param spec - task, provider, cancellation, and delivery policy.
+   * @param admit - synchronous admission recheck before backend execution.
    * @returns the accepted activation and its result/disposal capabilities.
    */
-  async startExternal(spec: SubagentActivationSpec): Promise<SubagentActivation> {
+  async startExternal(spec: SubagentActivationSpec, admit: (child?: Agent) => void): Promise<SubagentActivation> {
     const parent = spec.request.parent
     this.assertAdmitting(parent)
     const pendingId = brandString<SessionId>(randomUUID())
@@ -490,6 +498,7 @@ export class SubagentManager {
       const cwd = await this.resolveDirectory(spec.request, spec.signal)
       activation = await this.materialize({
         kind: 'external',
+        admit,
         childId: pendingId,
         provider: spec.provider,
         parent,
@@ -739,6 +748,7 @@ export class SubagentManager {
   private materialize(inputs: MaterializeInputs): Promise<Activation> {
     this.assertAdmitting(inputs.parent)
     inputs.signal.throwIfAborted()
+    inputs.admit?.()
     const lineage = this.liveLineage(inputs.parent)
     const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(inputs.parent)
     const releaseSlot = pool.reserve(this.maxActiveSubagents())
@@ -863,6 +873,7 @@ export class SubagentManager {
       const cancelStartup = (): void => { controller.abort(inputs.signal.reason) }
       inputs.signal.addEventListener('abort', cancelStartup, { once: true })
       try {
+        inputs.admit?.()
         const run = await inputs.start(controller.signal)
         resource = { kind: 'external', run, controller }
         void run.result.catch(() => undefined)
@@ -952,6 +963,7 @@ export class SubagentManager {
     try {
       this.assertAdmitting(parent)
       inputs.signal.throwIfAborted()
+      inputs.admit?.(activationAgent(activation))
       if (this.ctx.agents.get(parent.id) !== parent) throw new SubagentError('subagent parent is no longer live', 'UNAUTHORIZED')
       this.acquireOwnership(parent, childId)
       const wakeSettlement = (): void => { this.wake(activation) }
@@ -974,9 +986,11 @@ export class SubagentManager {
       }
       observer.start(activationAgent(activation))
     } catch (error: unknown) {
-      /* v8 ignore next -- rollback failure must not mask the admission failure
-       * that prevented this operation from returning an accepted message id. */
-      await this.rollbackUnpublished(activation, error).catch(() => undefined)
+      try {
+        await this.rollbackUnpublished(activation, error)
+      } catch (cleanupError: unknown) {
+        this.ctx.logger.warn(`subagent "${childId}" admission rollback failed: ${failureMessage(cleanupError)}`)
+      }
       throw error
     }
     return activation
@@ -1410,6 +1424,7 @@ export class SubagentManager {
     options: ChildDeliveryOptions,
     parent: Agent,
     commit?: () => void,
+    admit?: (child?: Agent) => void,
   ): Promise<MessageId> {
     try {
       if (contentHasImage(content)) {
@@ -1418,6 +1433,7 @@ export class SubagentManager {
           throw new SubagentError(`subagent "${activation.childId}" is closing`, 'ACTIVATION_CLOSING')
         }
       }
+      admit?.(activationAgent(activation))
       const messageId = this.submitAdmitted(activation, content, options, parent)
       commit?.()
       this.announce(activation)

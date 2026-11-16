@@ -45,6 +45,19 @@ interface SubagentActivationSpec {
 ```
 
 ```ts type-equiv
+/**
+ * Capture admission inputs for one start and return a synchronous pre-start check.
+ * The runtime calls the check immediately and after asynchronous setup; throwing
+ * rejects admission. Captured checks remain responsible for pending starts when
+ * their registration is removed.
+ * @param spec - borrowed start inputs shared by every caller.
+ * @param provider - backend selected for this start.
+ * @returns a synchronous admission recheck; its optional Agent is the materialized local child.
+ */
+type SubagentActivationGuard = (spec: SubagentActivationSpec, provider: SubagentProvider) => (child?: Agent) => void
+```
+
+```ts type-equiv
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 interface SubagentActivation {
   /** Stable identity of the child. */
@@ -476,6 +489,17 @@ startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }):
  * @returns activation with a message id only for local children.
  */
 startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
+
+/**
+ * Register synchronous admission for every startActivation caller, including workflows.
+ * Each guard captures operation-local inputs and returns a recheck run before
+ * execution after asynchronous setup. Rejections propagate to the caller and
+ * release partially created resources. Removal affects subsequent starts.
+ * @param owner - plugin context owning the registration and pending checks.
+ * @param guard - admission factory and its synchronous pre-start recheck.
+ * @returns the registering context's effect disposer.
+ */
+registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void
 
 /**
  * Join progressing descendants without cancelling them. Idle descendants whose

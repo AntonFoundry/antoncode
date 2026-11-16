@@ -57,6 +57,7 @@ import type {
   SubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
+  SubagentActivationGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
   SubagentRunEndInfo,
@@ -90,6 +91,7 @@ export type {
   SubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
+  SubagentActivationGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
   SubagentResult,
@@ -208,6 +210,7 @@ export class SubagentRuntime extends TypertRemoteService {
   })
   static inject = ['workingDirectory', 'sessionProjections']
   private providers = new Map<string, SubagentProvider>()
+  private readonly activationGuards = new Set<SubagentActivationGuard>()
   private manager: SubagentManager | undefined
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
@@ -279,7 +282,14 @@ export class SubagentRuntime extends TypertRemoteService {
    * @returns identities, execution result, and exact-activation disposal. A reserved
    * childId requires a local backend and guarantees an accepted messageId.
    */
-  async startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation> {
+  async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation> {
+    const spec: SubagentActivationSpec = {
+      ...input,
+      request: {
+        ...input.request,
+        ...input.request.agentOptions === undefined ? {} : { agentOptions: { ...input.request.agentOptions } },
+      },
+    }
     const provider = this.expectProvider(spec.provider)
     if (spec.childId !== undefined && provider.prepareContinuable === undefined) {
       throw new SubagentError('reserved child ids require a local backend', 'UNSUPPORTED_CAPABILITY')
@@ -291,9 +301,44 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new SubagentError('subagent creation requires the exact live parent agent', 'UNAUTHORIZED')
     }
     if (spec.request.outputSchema !== undefined) assertObjectJsonSchema(spec.request.outputSchema)
+    const rechecks = new Map<SubagentActivationGuard, (child?: Agent) => void>()
+    const admit = (child?: Agent): void => {
+      for (const guard of this.activationGuards) {
+        if (!rechecks.has(guard)) rechecks.set(guard, guard(spec, provider))
+      }
+      if (this.providers.get(spec.provider) !== provider) {
+        throw new SubagentError(`subagent provider "${spec.provider}" changed during startup; retry the delegation`, 'UNKNOWN_PROVIDER')
+      }
+      for (const recheck of rechecks.values()) recheck(child)
+    }
+    admit()
     return provider.prepareContinuable === undefined
-      ? manager.startExternal(spec)
-      : manager.startLocal(spec)
+      ? manager.startExternal(spec, admit)
+      : manager.startLocal(spec, admit)
+  }
+
+  /**
+   * Register synchronous admission for every startActivation caller, including workflows.
+   * Each guard captures operation-local inputs and returns a recheck run before
+   * execution after asynchronous setup. Rejections propagate to the caller and
+   * release partially created resources. Removal affects subsequent starts.
+   * @param owner - plugin context owning the registration and pending checks.
+   * @param guard - admission factory and its synchronous pre-start recheck.
+   * @returns the registering context's effect disposer.
+   */
+  registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous guard removal; Cordis also exposes an awaitable disposer.
+    return owner.effect(() => {
+      const owned: SubagentActivationGuard = (spec, provider) => {
+        const recheck = guard(spec, provider)
+        return (child) => {
+          owner.fiber.assertActive()
+          recheck(child)
+        }
+      }
+      this.activationGuards.add(owned)
+      return () => { this.activationGuards.delete(owned) }
+    }, 'subagents.registerActivationGuard()')
   }
 
   /**

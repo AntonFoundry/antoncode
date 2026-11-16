@@ -6,6 +6,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import * as spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { STRUCTURED_OUTPUT_TOOL } from '@deepseek-ai/dsh-subagent'
+import SubagentModelSelectionConfig from '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import PtcWorkflowEngine from '../src/index.ts'
 import { mountPtcRuntime } from './setup.ts'
@@ -27,6 +28,28 @@ async function setup(script: Script) {
 }
 
 describe('dsh-workflow-ptc over the real in-process stack', () => {
+  it('applies runtime activation admission to workflow children before starting them', async () => {
+    const { ctx, parent } = await setup([])
+    const starts = vi.fn()
+    const prepare = vi.spyOn(ctx.subagents.getProvider('spawn')!, 'prepareContinuable')
+    ctx.on('subagent/start', starts)
+    await ctx.plugin(SubagentModelSelectionConfig, {
+      enabled: true, allowedModels: [{ provider: 'mock', model: 'mock' }],
+    })
+    const run = ctx.workflowEngine.start({
+      meta: { name: 'route-admission', description: 'runtime admission rejects workflow starts' },
+      script: 'return await agent(\'blocked task\', { provider: \'unapproved\', model: \'model\' })',
+      parent,
+    })
+    const result = await run.result
+    expect(result.stopReason).toBe('error')
+    expect(result.error).toContain('child LLM route "unapproved/model" is not allowed for this Session')
+    expect(prepare).not.toHaveBeenCalled()
+    expect(starts).not.toHaveBeenCalled()
+    expect(ctx.agents.list()).toEqual([parent])
+    await run.dispose()
+  })
+
   it('runs a two-stage workflow: a plain child, then a schema child through the structured runtime', async () => {
     const { ctx, parent } = await setup([
       textResponse('the file list is a.ts'),

@@ -4,6 +4,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SubagentModelSelectionConfig from '../src/model-selection-settings.ts'
 
 const ALLOWED_MODELS = [{ provider: 'alpha', model: 'fast-model' }]
@@ -34,6 +35,52 @@ async function setup() {
 }
 
 describe('SubagentModelSelectionConfig activation', () => {
+  it('installs admission before publishing a parent whose policy registration was delayed', async () => {
+    const { ctx, fiber, release } = await setup()
+    await ctx.plugin(SubagentRuntime)
+    const creation = ctx.agents.create({ sessionId: SessionId('delayed-policy-parent') })
+    release.resolve(undefined)
+    await fiber
+    const { agent: parent } = await creation
+    const start = vi.fn()
+    ctx.subagents.registerProvider({
+      name: 'opaque', inheritsParentContext: false,
+      capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
+      start,
+    })
+    await expect(ctx.subagents.startActivation({
+      provider: 'opaque', label: 'opaque task', delivery: 'caller',
+      signal: new AbortController().signal,
+      request: { parent, prompt: [{ type: 'text', text: 'task' }] },
+    })).rejects.toThrow('does not expose an effective provider and model')
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('creates Agents without subagents and enforces policy after runtime mount and remount', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: ALLOWED_MODELS })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('before-subagents') })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const runtime = await ctx.plugin(SubagentRuntime)
+      const start = vi.fn()
+      ctx.subagents.registerProvider({
+        name: 'opaque', inheritsParentContext: false,
+        capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
+        start,
+      })
+      await expect(ctx.subagents.startActivation({
+        provider: 'opaque', label: 'opaque task', delivery: 'caller',
+        signal: new AbortController().signal,
+        request: { parent, prompt: [{ type: 'text', text: 'task' }] },
+      })).rejects.toThrow('does not expose an effective provider and model')
+      expect(start).not.toHaveBeenCalled()
+      await runtime.dispose()
+    }
+  })
+
   it('records the policy for an Agent announced while registration is pending', async () => {
     const { ctx, fiber, release, announcing } = await setup()
     const creation = ctx.agents.create({ sessionId: SessionId('during-policy-activation') })
