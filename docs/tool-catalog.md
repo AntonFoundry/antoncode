@@ -2743,7 +2743,7 @@ Workflow: plan first, then encode the plan as a todo tree, then execute it one n
 2. Write the tree: convert the plan into this tool's `todos` argument. Nest child tasks under a parent when they are its concrete phases or subtasks — up to three levels (task, child, grandchild); never deeper, and keep simple work flat rather than nesting for its own sake.
 3. Execute sequentially: keep exactly one branch of work `in_progress`, finish it, mark it `completed`, and move to the next. Update statuses in real time — mark a node completed the moment it is done, never batch completions.
 
-Persistence: the tree OUTLIVES the turn — the user sees it between and across messages, so it is the standing plan, not a per-turn scratchpad. At the start of any new user request that involves multi-step work, plan first (plan_write for non-trivial work), then write the tree (rewriting or extending the standing one) before any other tool call. When later phases or follow-ups remain, leave them `pending` on the tree rather than reporting everything completed; an all-settled tree is only correct when the whole request is genuinely finished.
+Persistence: the tree OUTLIVES the turn. For every follow-up, retain all existing tasks in their original hierarchy and order, including finished tasks; update statuses as needed. Add related work under its existing parent when depth permits, or append a separate top-level task. Do not flatten, rename, move, or remove existing nodes just because a new request arrives. At the start of multi-step work, plan first (plan_write for non-trivial work), then write the extended tree before other tool calls. Only set replace_existing when the user explicitly requests removal, renaming, or restructuring of existing tasks. Leave later phases and follow-ups pending until finished.
 
 Delegation: every agent session owns its own tree. As the orchestrator, keep the top-level nodes here; when you delegate one node to a subagent, that node stays on your tree until its subtree reports back, and the subagent tracks its own finer-grained subtree in its own session rather than rewriting yours.
 
@@ -2755,6 +2755,10 @@ Parallelism: mark every node being actively worked `in_progress` — several at 
 {
   "type": "object",
   "properties": {
+    "replace_existing": {
+      "type": "boolean",
+      "description": "Set true only when the user explicitly requests removing, renaming, or restructuring existing tasks; otherwise preserve every existing task and its position."
+    },
     "todos": {
       "type": "array",
       "description": "The COMPLETE task tree, replacing any previous tree. Up to three levels: a top-level task nests children, which may themselves nest grandchildren.",

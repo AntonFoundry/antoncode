@@ -76,7 +76,7 @@ Workflow: plan first, then encode the plan as a todo tree, then execute it one n
 2. Write the tree: convert the plan into this tool's \`todos\` argument. Nest child tasks under a parent when they are its concrete phases or subtasks — up to three levels (task, child, grandchild); never deeper, and keep simple work flat rather than nesting for its own sake.
 3. Execute sequentially: keep exactly one branch of work \`in_progress\`, finish it, mark it \`completed\`, and move to the next. Update statuses in real time — mark a node completed the moment it is done, never batch completions.
 
-Persistence: the tree OUTLIVES the turn — the user sees it between and across messages, so it is the standing plan, not a per-turn scratchpad. At the start of any new user request that involves multi-step work, plan first (plan_write for non-trivial work), then write the tree (rewriting or extending the standing one) before any other tool call. When later phases or follow-ups remain, leave them \`pending\` on the tree rather than reporting everything completed; an all-settled tree is only correct when the whole request is genuinely finished.`
+Persistence: the tree OUTLIVES the turn. For every follow-up, retain all existing tasks in their original hierarchy and order, including finished tasks; update statuses as needed. Add related work under its existing parent when depth permits, or append a separate top-level task. Do not flatten, rename, move, or remove existing nodes just because a new request arrives. At the start of multi-step work, plan first (plan_write for non-trivial work), then write the extended tree before other tool calls. Only set replace_existing when the user explicitly requests removal, renaming, or restructuring of existing tasks. Leave later phases and follow-ups pending until finished.`
 
 const DESCRIPTION_DELEGATION =
   '\n\nDelegation: every agent session owns its own tree. As the orchestrator, keep the top-level '
@@ -182,6 +182,17 @@ function flat(todos: readonly TodoItem[]): readonly TodoItem[] {
   return todos.flatMap(todo => [todo, ...flat(todo.children ?? [])])
 }
 
+/** Reject omission, movement, or reordering of existing nodes before replacing a standing tree. */
+function assertPreserved(previous: readonly TodoItem[], next: readonly TodoItem[]): void {
+  for (const [position, node] of previous.entries()) {
+    const retained = next[position]
+    if (retained === undefined || retained.content !== node.content) {
+      throw new Error(`todo_write would remove, rename, move, or reorder existing task ${JSON.stringify(node.content)}; preserve the standing tree and retry. Use replace_existing only if the user explicitly requested restructuring.`)
+    }
+    assertPreserved(node.children ?? [], retained.children ?? [])
+  }
+}
+
 /** Status glyphs for the standing-plan section, checklist style. */
 const SECTION_GLYPH: Record<TodoItem['status'], string> = {
   completed: '[x]',
@@ -210,7 +221,7 @@ export function standingPlanSection(todos: readonly TodoItem[]): string {
     'Standing todo plan (the todo_write tree currently in force — it persists across turns):',
     ...lines,
     '',
-    'When the user asks to continue this plan: keep finished nodes completed, mark the next work in_progress, and extend the tree with todo_write — never replace it with a partial tree. Only a whole new plan replaces it, via one todo_write carrying the complete new tree.',
+    'For every follow-up: preserve existing nodes and their hierarchy, including completed work. Add related work under its parent, or append independent work at the top level. Update statuses as needed. Only use replace_existing when the user explicitly requests removing, renaming, or restructuring existing tasks.',
   ].join('\n')
 }
 
@@ -362,6 +373,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     name: 'todo_write',
     description: describe(allowParallel),
     parameters: {
+      replace_existing: {
+        type: 'boolean',
+        description: 'Set true only when the user explicitly requests removing, renaming, or restructuring existing tasks; otherwise preserve every existing task and its position.',
+      },
       todos: {
         type: 'array',
         required: true,
@@ -496,6 +511,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // The tree is per-agent-session state; a non-agent caller (no owning
         // session) has nowhere to write it. Reject rather than silently no-op.
         throw new Error('todo_write requires an owning agent session')
+      }
+      const current = todosProjection.stateOf(exec.agent.session)
+      if (args.replace_existing !== true && current.mode === 'standing' && current.todos !== null) {
+        assertPreserved(current.todos, todos)
       }
       exec.agent.session.append('todo/tree-write', { todos })
       const count = (status: TodoItem['status']): number => flat(todos).filter(t => t.status === status).length

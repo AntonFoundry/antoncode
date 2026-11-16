@@ -61,7 +61,7 @@ describe('dsh-tool-todo', () => {
     const schema = ctx.tools.schemas().find(s => s.name === 'todo_write')
     expect(schema).toBeDefined()
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props)).toEqual(['todos'])
+    expect(Object.keys(props)).toEqual(['replace_existing', 'todos'])
     const todos = props.todos as {
       type: string
       items?: {
@@ -134,6 +134,45 @@ describe('dsh-tool-todo', () => {
       { content: 'a', status: 'completed' },
       { content: 'b', status: 'in_progress' },
     ])
+  })
+
+  it('preserves a standing hierarchy through a follow-up and rejects flattening or omission', async () => {
+    const ctx = await setup(true)
+    const agent = agentWithSession('follow-up')
+    const initial: TodoItem[] = [{ content: 'project', status: 'in_progress', children: [
+      { content: 'phase', status: 'pending', children: [{ content: 'step', status: 'pending' }] },
+    ] }]
+    expect((await callTodo(ctx, { todos: initial }, { agent })).isError).toBe(false)
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    agent.session.append('turn/start', { turn: 2 })
+    for (const todos of [
+      [{ content: 'new request', status: 'in_progress' }],
+      [{ content: 'project', status: 'pending' }, { content: 'phase', status: 'pending' }, { content: 'step', status: 'pending' }],
+      [],
+    ]) {
+      const result = await callTodo(ctx, { todos }, { agent })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('preserve the standing tree')
+      expect(agent.session.snapshotEvents().filter(e => e.type === 'todo/tree-write')).toHaveLength(1)
+    }
+    const extended: TodoItem[] = [{ content: 'project', status: 'pending', children: [
+      { content: 'phase', status: 'pending', children: [
+        { content: 'step', status: 'completed' }, { content: 'related work', status: 'pending' },
+      ] },
+    ] }, { content: 'independent request', status: 'in_progress' }]
+    expect((await callTodo(ctx, { todos: extended }, { agent })).isError).toBe(false)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'todo/tree-write')?.data.todos).toEqual(extended)
+  })
+
+  it('permits an explicit replacement after a rejected reorder or rename', async () => {
+    const ctx = await setup(true)
+    const agent = agentWithSession('replan')
+    const initial = [{ content: 'a', status: 'pending' }, { content: 'b', status: 'pending' }]
+    expect((await callTodo(ctx, { todos: initial }, { agent })).isError).toBe(false)
+    expect((await callTodo(ctx, { todos: [...initial].reverse() }, { agent })).isError).toBe(true)
+    expect((await callTodo(ctx, { todos: [{ content: 'renamed', status: 'pending' }] }, { agent })).isError).toBe(true)
+    expect((await callTodo(ctx, { replace_existing: true, todos: [] }, { agent })).isError).toBe(false)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'todo/tree-write')?.data.todos).toEqual([])
   })
 
   it('stores a nested three-level tree and counts across every level', async () => {

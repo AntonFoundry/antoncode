@@ -15,7 +15,8 @@ Source: [`packages/todo/tool-todo/src/types.ts`](../../packages/todo/tool-todo/s
  * optional `priority`, and optional nested `children` — up to three levels
  * (top-level task, child, grandchild), enforced at the tool-JSON boundary and
  * by the owning package invariant, not by this type. The tree is replaced
- * wholesale on every write (last-write-wins), so nodes need no stable identity.
+ * wholesale on every write (last-write-wins). Live tool updates identify nodes
+ * by their unique content to guard the existing hierarchy.
  */
 interface TodoItem {
   /** What this task is — a short imperative line shown in the UI. */

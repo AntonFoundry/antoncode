@@ -158,7 +158,7 @@ describe('standing-plan prompt section', () => {
     },
   ])('separates continuation instructions from the $label checklist', ({ todos, types }) => {
     const text = ToolTodo.standingPlanSection(todos)
-    expect(text).toContain('\n\nWhen the user asks to continue this plan:')
+    expect(text).toContain('\n\nFor every follow-up:')
     const ast = fromMarkdown(text)
     expect(ast.children.map(node => node.type)).toEqual(types)
     const continuation = ast.children.at(-1)
@@ -168,7 +168,7 @@ describe('standing-plan prompt section', () => {
     const instructions = continuation.children[0]
     expect(instructions?.type).toBe('text')
     if (instructions?.type !== 'text') throw new Error('expected continuation text')
-    expect(instructions.value).toMatch(/^When the user asks to continue this plan:/)
+    expect(instructions.value).toMatch(/^For every follow-up:/)
     if (todos.length > 0) {
       expect(ast.children[1]).toMatchObject({ type: 'list', children: [{ type: 'listItem' }] })
     }
@@ -210,7 +210,7 @@ describe('standing-plan prompt section', () => {
     expect(section?.text).toContain('- [x] Phase 1: tiles')
     expect(section?.text).toContain('- [x] Phase 2: control')
     expect(section?.text).toContain('- [ ] Phase 3: ptys')
-    expect(section?.text).toContain('never replace it with a partial tree')
+    expect(section?.text).toContain('preserve existing nodes and their hierarchy')
   })
 
   it('renders nothing before the first write', async () => {

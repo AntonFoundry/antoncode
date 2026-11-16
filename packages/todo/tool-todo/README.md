@@ -49,7 +49,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### What each call does
 
-The agent sends the ENTIRE tree on every update; the new tree replaces the previous one, so there are no partial updates or per-node edits. Each node is a short task description, a status of `pending`, `in_progress`, `completed`, or `cancelled`, an optional `priority` of `high`, `medium`, or `low`, and optional `children` — up to three levels (task, child, grandchild). A successful update returns the new counts over the whole tree — `Updated todo tree: <pending> pending, <inProgress> in progress, <completed> completed, <cancelled> cancelled.` — and the UI shows the new plan. Corrupted entries are repaired before validation: object keys are trimmed, a bare string becomes a `pending` node, entries without usable content are dropped, an unknown status becomes `pending`, an unknown priority is omitted, and nesting below the third level is ignored. Updates fail visibly when a task description is duplicated anywhere in the tree, when a non-empty tree has no salvageable entry, or — when parallel work is disabled — when more than one node in the tree is marked in progress.
+The agent sends the ENTIRE tree on every update; the new tree replaces the previous one, so there are no partial updates or per-node edits. Ordinary updates must retain all existing nodes at their original positions and may append tasks at any existing level, change statuses and priorities, or add children within the depth limit. Removing, renaming, moving, reordering, or clearing tasks requires `replace_existing: true`, which the agent is instructed to use only at the user's explicit request; the tool cannot verify that intent. Each node is a short task description, a status of `pending`, `in_progress`, `completed`, or `cancelled`, an optional `priority` of `high`, `medium`, or `low`, and optional `children` — up to three levels (task, child, grandchild). A successful update returns the new counts over the whole tree — `Updated todo tree: <pending> pending, <inProgress> in progress, <completed> completed, <cancelled> cancelled.` — and the UI shows the new plan. Corrupted entries are repaired before validation: object keys are trimmed, a bare string becomes a `pending` node, entries without usable content are dropped, an unknown status becomes `pending`, an unknown priority is omitted, and nesting below the third level is ignored. Updates fail visibly when a task description is duplicated anywhere in the tree, when a non-empty tree has no salvageable entry, or — when parallel work is disabled — when more than one node in the tree is marked in progress.
 
 Historical flat `todo/write` records retain their released per-turn lifetime: the next `turn/start` clears them, and they do not become a standing prompt. Current tool calls write required `todo/tree-write` records instead; older readers that do not know this event refuse the Session before replay rather than dropping subtasks or misreading cancellation.
 
@@ -125,7 +125,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-The model sees the generated [`todo_write` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-todo): an object with one required `todos` array of nodes `{ content, status, priority?, children? }` nested up to three levels, where `status` is `pending`, `in_progress`, `completed`, or `cancelled`; each level also accepts a bare string. The tool description carries the plan-first workflow (record non-trivial plans with `plan_write` first), persistence, delegation, and node-lifecycle rules; its parallelism clause follows `allowParallelInProgress`.
+The model sees the generated [`todo_write` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-todo): an object with optional `replace_existing` and a required `todos` array of nodes `{ content, status, priority?, children? }` nested up to three levels, where `status` is `pending`, `in_progress`, `completed`, or `cancelled`; each level also accepts a bare string. The tool description carries the plan-first workflow (record non-trivial plans with `plan_write` first), persistence, delegation, and node-lifecycle rules; its parallelism clause follows `allowParallelInProgress`.
 
 #### Token effect
 
@@ -139,7 +139,7 @@ Prefix-stable while the definition and visibility are unchanged. Plugin lifecycl
 
 #### What the model sees
 
-Each assistant tool call retains the entire replacement tree in its arguments. Success returns exactly `Updated todo tree: <pending> pending, <inProgress> in progress, <completed> completed, <cancelled> cancelled.` Stable failures are `Error: invalid todos: duplicate content "<content>"`, `Error: invalid todos: no salvageable entries — every node was malformed`, `Error: todo_write requires an owning agent session`, and — only where the deployment set `allowParallelInProgress: false` — `Error: invalid todos: at most one task may be in_progress across the whole tree (got <n>)`. The latest tree also reaches every request through the `todo:standing-plan` system-prompt section.
+Each assistant tool call retains the entire replacement tree in its arguments. Success returns exactly `Updated todo tree: <pending> pending, <inProgress> in progress, <completed> completed, <cancelled> cancelled.` Stable failures are `Error: invalid todos: duplicate content "<content>"`, `Error: invalid todos: no salvageable entries — every node was malformed`, `Error: todo_write requires an owning agent session`, and — only where the deployment set `allowParallelInProgress: false` — `Error: invalid todos: at most one task may be in_progress across the whole tree (got <n>)`. A write that would lose or reposition an existing task fails with `todo_write would remove, rename, move, or reorder existing task ...`; retry with the complete standing tree, or set `replace_existing` for an explicitly requested restructuring. The latest tree also reaches every request through the `todo:standing-plan` system-prompt section.
 
 #### Token effect
 
@@ -157,7 +157,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 These limits define when the tool is a poor fit. They are current package constraints, not a task backlog.
 
 - **Single-owner scope only** — the list belongs to the one calling agent session; subagent, shared, and swarm scopes are a deliberate cut, and a non-agent caller is rejected.
-- **Nodes carry no stable identity** — `content`, four-state `status`, optional `priority`, and up to two nested levels; whole-tree replacement needs no id or active-form fields.
+- **Nodes have no separate identifier** — preservation matches globally unique task content, so renaming requires an explicit replacement.
 - **Whole-tree replacement is the only operation** — no partial updates, no read-back tool, and no per-node edits; the model must resend the entire tree each call.
 
 <a id="dev-note"></a>
