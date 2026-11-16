@@ -440,14 +440,15 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
 
 /**
  * Resolve the `auto` child-model route for one delegation task: the best
- * datasheet entry among providers whose credential resolves, scored against
- * the task text. `undefined` = no eligible researched route (caller falls
- * back to parent inheritance).
+ * datasheet entry among registered providers not marked `authConfigured: false`,
+ * scored against the task text. Metadata does not establish authentication or
+ * model readiness. Without an LLM service or eligible route, return `undefined`
+ * so the caller can apply its fallback policy. No credentials are read.
  * @param taskText - the delegation task text scored against datasheet entries.
  * @param allowedRoutes - exact approved routes eligible for selection.
  * @returns the child provider/model options, or `undefined` when no researched route is eligible.
  */
-async resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
+resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
 ```
 
 Types: [AgentOptions](core.md)

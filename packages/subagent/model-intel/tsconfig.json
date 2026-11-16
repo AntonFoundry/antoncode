@@ -24,7 +24,7 @@
       "path": "../../core/scope"
     },
     {
-      "path": "../../credentials/credentials"
+      "path": "../../llm/llm"
     },
     {
       "path": "../../util/home-paths"

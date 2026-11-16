@@ -2,21 +2,19 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
+import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmProviderInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ModelIntelService from '../src/index.ts'
 
-class TestCredentials extends CredentialProvider {
-  override resolve(_ref: CredentialRef): Promise<ResolvedCredential> { return Promise.resolve({ value: 'test', source: 'memory' }) }
-  override describe(_ref: CredentialRef): Promise<CredentialInfo> { throw new Error('not used') }
-  override set(_ref: CredentialRef, _value: string): Promise<void> { throw new Error('not used') }
-  override unset(_ref: CredentialRef): Promise<void> { throw new Error('not used') }
-  override readRecord(_key: CredentialKey): Promise<CredentialRecord | undefined> { throw new Error('not used') }
-  override describeRecord(_key: CredentialKey): Promise<CredentialRecordInfo> { throw new Error('not used') }
-  override listRecords(): Promise<[]> { throw new Error('not used') }
-  override modifyRecord(_key: CredentialKey, _mutate: (current: CredentialRecord | undefined) => Promise<CredentialRecord | undefined>): Promise<CredentialRecord | undefined> { throw new Error('not used') }
-  override deleteRecord(_key: CredentialKey): Promise<void> { throw new Error('not used') }
+class MetadataAdapter extends LlmAdapter {
+  constructor(private readonly authConfigured?: boolean) { super() }
+  override providerInfo(id: string): LlmProviderInfo {
+    return { id, name: id, ...this.authConfigured === undefined ? {} : { authConfigured: this.authConfigured } }
+  }
+  stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+    throw new Error('auto routing must not make model calls')
+  }
 }
 
 const config = { enabled: true, researchIntervalHours: 1, checkIntervalMinutes: 5, researchRoute: 'example/model' }
@@ -27,7 +25,8 @@ describe('model intelligence research availability', () => {
   it('ignores invalid numeric scores when ranking approved routes', async () => {
     const ctx = new Context()
     try {
-      await ctx.plugin(TestCredentials)
+      await ctx.plugin(LlmRuntime)
+      ctx.get('llm')!.registerAdapter(['openai'], new MetadataAdapter())
       await ctx.plugin(ModelIntelService, config)
       const service = ctx.get('model-intel')!
       service.injectDatasheet({ fetchedAt: '', entries: [
@@ -37,6 +36,55 @@ describe('model intelligence research availability', () => {
       expect(await service.resolveAutoRoute('code', [
         { provider: 'openai', model: 'invalid' }, { provider: 'openai', model: 'valid' },
       ])).toEqual({ provider: 'openai', model: 'valid' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each([true, undefined])('ranks approved adapter routes without claiming auth readiness (%s)', async (authConfigured) => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      const llm = ctx.get('llm')!
+      llm.registerAdapter(['subscription-route'], new MetadataAdapter(authConfigured))
+      llm.registerAdapter(['unconfigured'], new MetadataAdapter(false))
+      await ctx.plugin(ModelIntelService, config)
+      const service = ctx.get('model-intel')!
+      service.injectDatasheet({ fetchedAt: '', entries: [
+        { provider: 'unregistered', model: 'best', coding: 100 },
+        { provider: 'unconfigured', model: 'best', coding: 99 },
+        { provider: 'subscription-route', model: 'not-approved', coding: 98 },
+        { provider: 'subscription-route', model: 'approved', coding: 40 },
+      ] })
+      expect(await service.resolveAutoRoute('implement code', [
+        { provider: 'unregistered', model: 'best' },
+        { provider: 'unconfigured', model: 'best' },
+        { provider: 'subscription-route', model: 'approved' },
+      ])).toEqual({ provider: 'subscription-route', model: 'approved' })
+      expect(await service.resolveAutoRoute('implement code', [])).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('returns no route without LLM metadata and observes adapter registration changes', async () => {
+    const ctx = new Context()
+    const route = { provider: 'custom-login', model: 'model' }
+    try {
+      await ctx.plugin(ModelIntelService, config)
+      const service = ctx.get('model-intel')!
+      service.injectDatasheet({ fetchedAt: '', entries: [{ ...route, coding: 80 }] })
+      expect(await service.resolveAutoRoute('code', [route])).toBeUndefined()
+      await ctx.plugin(LlmRuntime)
+      const llm = ctx.get('llm')!
+      expect(await service.resolveAutoRoute('code', [route])).toBeUndefined()
+      const dispose = llm.registerAdapter([route.provider], new MetadataAdapter(false))
+      expect(await service.resolveAutoRoute('code', [route])).toBeUndefined()
+      dispose()
+      const disposeConfigured = llm.registerAdapter([route.provider], new MetadataAdapter(true))
+      expect(await service.resolveAutoRoute('code', [route])).toEqual(route)
+      disposeConfigured()
+      expect(await service.resolveAutoRoute('code', [route])).toBeUndefined()
     } finally {
       await ctx.fiber.dispose()
     }

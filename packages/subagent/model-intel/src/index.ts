@@ -4,19 +4,17 @@
  * `$DSH_HOME/model-intel.json`; no background research or model call runs.
  *
  * `resolveAutoRoute` answers the subagent tool's `auto` selection: datasheet
- * entries scored against the delegation's task text, restricted to providers
- * whose credential actually resolves — a provider without a usable key is
- * skipped, never guessed at.
+ * entries scored against the delegation's task text, restricted to registered
+ * providers not explicitly marked unconfigured by their adapter. Selection is
+ * advisory: authentication and model availability remain dispatch-time checks.
  * @module @deepseek-ai/dsh-model-intel
  */
 
-import { readFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
-import { parse as parseYaml } from 'yaml'
-import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type {} from '@deepseek-ai/dsh-llm'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 
 declare module '@deepseek-ai/cordis' {
@@ -59,21 +57,6 @@ const AXIS_KEYWORDS: Record<TaskAxis, readonly string[]> = {
 /** Default axis weights; the winning axis gets 2x over the rest. */
 const AXIS_WEIGHTS: Record<TaskAxis, number> = { reasoning: 1, coding: 1, agentic: 1, speed: 0.5 }
 
-/** Credential-reference defaults for natively-mounted provider families. */
-const NATIVE_PROVIDER_CREDENTIALS: Record<string, string> = {
-  'deepseek-official': 'DEEPSEEK_API_KEY',
-  'deepseek': 'DEEPSEEK_API_KEY',
-  'openai': 'OPENAI_API_KEY',
-  'anthropic': 'ANTHROPIC_API_KEY',
-  'openrouter': 'OPENROUTER_API_KEY',
-  'openrouter-free': 'OPENROUTER_FREE_API_KEY',
-  'zai': 'ZAI_API_KEY',
-  'kimi-coding': 'KIMI_CODING_API_KEY',
-  'qwen-token-plan': 'QWEN_TOKEN_PLAN_API_KEY',
-  'qwen-token-plan-individual': 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
-  'codex': 'CODEX_API_KEY',
-}
-
 /** Resolver settings; historical research settings are accepted but have no effect. */
 export interface Config {
   /** Whether the resolver may select a route. */
@@ -102,9 +85,6 @@ export interface ResolvedConfig {
   researchRoute: string
 }
 
-/** Three hours: how long a credential-resolution verdict stays cached. */
-const CREDENTIAL_CACHE_MS = 3 * 60 * 60_000
-
 /** Cached model-intelligence datasheet and approved-route resolver. */
 export class ModelIntelService extends Service {
   static Config: z<Config> = z.object({
@@ -118,7 +98,6 @@ export class ModelIntelService extends Service {
   /** Current datasheet snapshot; test-visible via {@link injectDatasheet}. */
   current: ModelIntelDatasheet = { fetchedAt: '', entries: [] }
   private datasheetMtimeMs = 0
-  private credentialVerdicts = new Map<string, { ok: boolean; at: number }>()
 
   constructor(ctx: Context, config: ResolvedConfig) {
     super(ctx, 'model-intel')
@@ -150,20 +129,24 @@ export class ModelIntelService extends Service {
 
   /**
    * Resolve the `auto` child-model route for one delegation task: the best
-   * datasheet entry among providers whose credential resolves, scored against
-   * the task text. `undefined` = no eligible researched route (caller falls
-   * back to parent inheritance).
+   * datasheet entry among registered providers not marked `authConfigured: false`,
+   * scored against the task text. Metadata does not establish authentication or
+   * model readiness. Without an LLM service or eligible route, return `undefined`
+   * so the caller can apply its fallback policy. No credentials are read.
    * @param taskText - the delegation task text scored against datasheet entries.
    * @param allowedRoutes - exact approved routes eligible for selection.
    * @returns the child provider/model options, or `undefined` when no researched route is eligible.
    */
-  async resolveAutoRoute(
+  resolveAutoRoute(
     taskText: string,
     allowedRoutes: readonly { provider: string; model: string }[],
   ): Promise<AgentOptions | undefined> {
-    if (!this.config.enabled) return undefined
+    if (!this.config.enabled) return Promise.resolve(undefined)
     const entries = this.current.entries
-    if (entries.length === 0) return undefined
+    if (entries.length === 0) return Promise.resolve(undefined)
+    const llm = this.ctx.get('llm')
+    if (llm === undefined) return Promise.resolve(undefined)
+    const providers = llm.listProviders()
     const task = taskText.toLowerCase()
     const axisScores = TASK_AXES.map(axis => ({
       axis,
@@ -174,7 +157,8 @@ export class ModelIntelService extends Service {
     let best: { entry: ModelIntelEntry; score: number } | undefined
     for (const entry of entries) {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
-      if (!(await this.providerHasCredential(entry.provider))) continue
+      const provider = providers.find(provider => provider.id === entry.provider)
+      if (provider === undefined || provider.authConfigured === false) continue
       const axisOf = (axis: TaskAxis): number => {
         const score = entry[axis]
         return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : 0
@@ -185,7 +169,7 @@ export class ModelIntelService extends Service {
       if (score > (best?.score ?? -1)) best = { entry, score }
     }
     const winner = best?.entry
-    return winner === undefined ? undefined : { provider: winner.provider, model: winner.model }
+    return Promise.resolve(winner === undefined ? undefined : { provider: winner.provider, model: winner.model })
   }
 
   /** Re-read the persisted datasheet when its mtime moved. */
@@ -205,56 +189,6 @@ export class ModelIntelService extends Service {
       this.datasheetMtimeMs = mtime
     } catch {
       // An absent or unreadable datasheet leaves the current snapshot unchanged.
-    }
-  }
-
-  /** Whether one provider currently has a usable credential (cached verdict). */
-  private async providerHasCredential(provider: string): Promise<boolean> {
-    const cached = this.credentialVerdicts.get(provider)
-    if (cached !== undefined && Date.now() - cached.at < CREDENTIAL_CACHE_MS) return cached.ok
-    const ref = this.credentialRefFor(provider)
-    let ok = false
-    if (ref !== undefined) {
-      try {
-        const credentials = this.ctx.get('credentials')
-        const resolved = credentials !== undefined ? await credentials.resolve(ref as CredentialRef) : undefined
-        ok = resolved !== undefined && resolved.value.length > 0
-      } catch {
-        ok = false
-      }
-    }
-    this.credentialVerdicts.set(provider, { ok, at: Date.now() })
-    return ok
-  }
-
-  /** The credential reference one provider resolves through, when known. */
-  private credentialRefFor(provider: string): string | undefined {
-    for (const section of ['llm-pi-ai', 'llm-models-dev', 'llm-openai', 'llm-codex', 'llm-antigravity']) {
-      const profile = this.settingsSection(`${section}.providers`)?.[provider]
-      if (profile !== undefined && typeof profile === 'object') {
-        const named = (profile as Record<string, unknown>).apiKeyEnv
-        if (typeof named === 'string' && named.length > 0) return named
-        // A profile with no reference derives `<ROUTE>_API_KEY` (the Models
-        // page's rule); an adapter that authenticates otherwise still skips —
-        // keyless providers are excluded from auto by design.
-        return `${provider.toUpperCase().replace(/-/g, '_')}_API_KEY`
-      }
-    }
-    return NATIVE_PROVIDER_CREDENTIALS[provider]
-  }
-
-  /** One settings.yaml section, read straight from the managed document. */
-  private settingsSection(path: string): Record<string, unknown> | undefined {
-    try {
-      const doc = parseYaml(readFileSync(dshHomePath('settings.yaml'), 'utf8')) as Record<string, unknown>
-      let node: unknown = doc
-      for (const segment of path.split('.')) {
-        if (node === undefined || node === null || typeof node !== 'object') return undefined
-        node = (node as Record<string, unknown>)[segment]
-      }
-      return typeof node === 'object' && node !== null ? node as Record<string, unknown> : undefined
-    } catch {
-      return undefined
     }
   }
 }

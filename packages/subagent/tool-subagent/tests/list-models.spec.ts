@@ -8,8 +8,7 @@ import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-direc
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import ModelIntelService from '@deepseek-ai/dsh-model-intel'
-import { MemoryCredentials } from './memory-credentials.ts'
-import {
+import LlmRuntime, {
   ToolCallId,
   LlmAdapter,
   ReasoningEffortId,
@@ -397,7 +396,8 @@ describe('list_subagent_models', () => {
 
   it('restricts automatic research selection to approved exact routes', async () => {
     const ctx = ownContext(new Context())
-    await ctx.plugin(MemoryCredentials, { OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: 'test-key' })
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['openai', 'anthropic'], new CatalogAdapter())
     await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
     const intel = ctx.get('model-intel')!
     intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [

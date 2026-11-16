@@ -1,5 +1,5 @@
 ---
-description: "Load advisory model-strength data and select credential-backed approved child routes."
+description: "Load advisory model-strength data and select adapter-eligible approved child routes."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English
 
 ## Summary
 
-Choose a credential-backed child route using an existing advisory model-strength datasheet. The service loads `$DSH_HOME/model-intel.json` at startup and makes no web requests or model calls. Research and automatic refresh are unavailable, so the data may be outdated.
+Choose an adapter-eligible child route using an existing advisory model-strength datasheet. The service loads `$DSH_HOME/model-intel.json` at startup and makes no web requests or model calls. Research and automatic refresh are unavailable, so the data may be outdated.
 
 ## Configuration
 
@@ -24,7 +24,7 @@ To update the data, prepare a JSON object with `fetchedAt` (an ISO-8601 timestam
 
 ## Auto routing
 
-A delegation tool configured with `childModel: auto` (or a per-session `childModelBySession` value of `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x). Only exact routes approved for the Session are eligible; providers whose credential does not resolve are skipped. If no eligible entry or approval exists, the caller falls back to configured or parent defaults; an active Session policy still rejects a fallback outside its approved routes.
+A delegation tool configured with `childModel: auto` (or a per-session `childModelBySession` value of `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x). Only exact routes approved for the Session are eligible; providers must have a registered adapter in the optional LLM service and must not report `authConfigured: false`. If the LLM service is absent, no route is selected. `true` or omitted authentication metadata permits advisory ranking but does not establish working authentication, model availability, or readiness; the caller and adapter still own dispatch-time validation. The resolver never reads credentials, settings.yaml, or environment keys. If no eligible entry or approval exists, the caller falls back to configured or parent defaults; an active Session policy still rejects a fallback outside its approved routes.
 
 ## Model Experience
 
@@ -45,7 +45,7 @@ Route selection can change which provider handles a child; the resolver itself d
 ## Known Limitations and Deferred Work
 
 - The service neither refreshes the datasheet nor offers a research trigger. Existing datasheets can become stale; establishing auditable model-call logging is required before research can resume.
-- Credential verdicts cache for three hours; a key added mid-window is picked up on the next check rather than instantly.
+- Provider availability uses the current `listProviders()` registration metadata on each resolution; adapters may retain authentication metadata until re-registration. No authentication probe or model-catalog lookup runs.
 - Datasheet scores have no cross-source verification or confidence weighting and must not be treated as authoritative.
 
 ### Dev Note
