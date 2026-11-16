@@ -15,7 +15,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SandboxPolicyService, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -54,9 +54,10 @@ async function setup(script: Script) {
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
-  ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
+  const adapter = new MockAdapter(script)
+  ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
-  return { ctx, parent }
+  return { ctx, parent, adapter }
 }
 
 function startSpec(parent: Agent, provider = 'spawn') {
@@ -155,6 +156,47 @@ describe('continuable policy inheritance', () => {
       { data: { preset: seedPreset } },
       { data: { preset } },
     ])
+  })
+
+  it.each([true, false])('uses explicit fresh fork selection before admission (explicit=%s)', { timeout: 20_000 }, async (explicit) => {
+    const { ctx, parent, adapter } = await setup([textResponse('parent turn'), textResponse('forked child')])
+    const efforts = { efforts: [
+      { id: ReasoningEffortId('low'), name: 'Low' },
+      { id: ReasoningEffortId('high'), name: 'High' },
+    ] }
+    const selected = new MockAdapter([textResponse('forked child')], efforts)
+    ctx.llm.registerAdapter(['selected'], selected)
+    parent.followup(createUserMessage({ content: [{ type: 'text', text: 'parent work' }], source: { kind: 'user' } }))
+    await parent.whenIdle()
+    const chosen = { provider: 'selected', model: 'target', reasoningEffort: ReasoningEffortId('high') }
+    const allowed = [{ provider: 'mock', model: 'mock' }, { provider: 'selected', model: 'target' }]
+    const admission = vi.fn((_spec, _provider) => (child?: Agent) => {
+      if (child === undefined) return
+      const current = child.model.current()
+      expect(allowed.some(route => route.provider === current?.provider && route.model === current.model)).toBe(true)
+      expect(current).toMatchObject(explicit ? chosen : { provider: 'mock', model: 'mock' })
+    })
+    ctx.subagents.registerActivationGuard(ctx, admission)
+    const started = await ctx.subagents.startActivation({
+      ...startSpec(parent, 'fork'), delivery: 'parent',
+      request: { ...startSpec(parent, 'fork').request, ...(explicit ? { agentOptions: chosen } : {}) },
+    })
+    await waitNoActivation(ctx, started.childId)
+    const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
+    const ownSelections = loaded.events.filter(event => event.type === 'model/selection' && event.seq >= loaded.inheritedEventCount)
+    if (explicit) {
+      expect(ownSelections).toMatchObject([{ data: chosen }])
+      expect(selected.requests).toHaveLength(1)
+      expect(selected.requests[0]).toMatchObject(chosen)
+      expect(loaded.events.findIndex(event => event.type === 'model/selection' && event.seq >= loaded.inheritedEventCount))
+        .toBeLessThan(loaded.events.findIndex(event => event.type === 'user/message' && event.seq >= loaded.inheritedEventCount))
+    } else {
+      expect(ownSelections).toEqual([])
+      expect(selected.requests).toHaveLength(0)
+      expect(adapter.requests.some(request => request.sessionId === started.childId
+        && request.provider === 'mock' && request.model === 'mock')).toBe(true)
+    }
+    expect(admission).toHaveBeenCalled()
   })
 
   it('seeds the parent sandbox override and pins approval to never', { timeout: 20_000 }, async () => {

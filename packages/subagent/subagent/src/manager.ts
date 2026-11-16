@@ -96,6 +96,8 @@ type MaterializeInputs = MaterializeBase & (
       delegatedPolicies: DelegatedPolicyOverrides
       /** Child-owned composition record appended after the inherited marker. */
       descriptor: SubagentDescriptorData
+      /** Explicit fresh selection that must override seeded model history. */
+      modelSelection?: { provider: string; model: string; reasoningEffort?: NonNullable<AgentOptions['reasoningEffort']> }
     }
     agentOptions: AgentOptions
     composition: ChildComposition
@@ -452,6 +454,14 @@ export class SubagentManager {
             inheritedEventCount,
             delegatedPolicies,
             descriptor,
+            ...seed !== undefined && (request.agentOptions?.provider !== undefined || request.agentOptions?.model !== undefined
+              || request.agentOptions?.reasoningEffort !== undefined) && agentProvider !== undefined && agentModel !== undefined
+              ? { modelSelection: {
+                provider: agentProvider,
+                model: agentModel,
+                ...agentReasoningEffort === undefined ? {} : { reasoningEffort: agentReasoningEffort },
+              } }
+              : {},
           },
           agentOptions,
           composition: { agentPreset: request.agentPreset },
@@ -905,6 +915,7 @@ export class SubagentManager {
           await workingDirectory.set(child, create.cwd, inputs.signal)
         }
         if (inputs.composition.agentPreset === undefined) await applyChildComposition(childCtx, parent, inputs.composition)
+        if (create?.modelSelection !== undefined) child.model.select(create.modelSelection)
         if (inputs.outputSchema !== undefined) {
           structured = attachStructuredRuntime(childCtx, inputs.outputSchema, () =>
             this.resident.get(childId)?.ownedChildren.size === 0
