@@ -540,6 +540,8 @@ describe('SubagentModelSelectionConfig', () => {
 
       expect(subagentModelSelectionPolicy(policy, failing.session)).toBeUndefined()
       expect(subagentModelSelectionPolicy(policy, healthy.session)).toEqual(ALLOWED_MODELS)
+      expect(() => ctx.subagentModelSelection.routesFor(failing)).toThrow('not available')
+      expect(ctx.subagentModelSelection.routesFor(healthy)).toEqual(ALLOWED_MODELS)
       expect(warn).toHaveBeenCalledWith(
         'subagent model selection policy was not recorded in session "append-fails": Error: append rejected',
       )

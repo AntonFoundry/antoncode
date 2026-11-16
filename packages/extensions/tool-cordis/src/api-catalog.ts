@@ -2269,15 +2269,26 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Cached model-intelligence datasheet and approved-route resolver.',
     methods: [
       {
+        signature: 'readonly identity: symbol = Symbol(\'model-intel\')',
+        description: 'Process-local identity, stable through Context proxies and distinct after replacement.',
+        parameters: [],
+      },
+      {
         signature: 'current: ModelIntelDatasheet = { fetchedAt: \'\', entries: [] }',
         description: 'Current datasheet snapshot; test-visible via injectDatasheet.',
         parameters: [],
       },
       {
         signature: 'getDatasheet(): ModelIntelDatasheet',
-        description: 'The datasheet loaded at startup, or the explicitly injected replacement.',
+        description: 'Merge fresh research-only routes after the manual datasheet. A manual route wins in full. The shared date is conservative across all included entries.',
         parameters: [],
-        returns: 'the current in-memory datasheet snapshot.',
+        returns: 'the current merged advisory snapshot.',
+      },
+      {
+        signature: 'researchReadLimits(): { maxBytes: number; maxSources: number; maxEntries: number; maxSourceAgeHours: number }',
+        description: 'Read the configured validation bounds for a research sidecar.',
+        parameters: [],
+        returns: 'detached byte, source, entry and source-age limits.',
       },
       {
         signature: 'injectDatasheet(datasheet: ModelIntelDatasheet): void',
@@ -2289,6 +2300,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve the `auto` child-model route for one delegation task: the best datasheet entry among registered providers not marked `authConfigured: false`, scored against the task text. Metadata does not establish authentication or model readiness. Without an LLM service or eligible route, return `undefined` so the caller can apply its fallback policy. No credentials are read.',
         parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }, { name: 'allowedRoutes', description: 'exact approved routes eligible for selection.' }],
         returns: 'the child provider/model options, or `undefined` when no researched route is eligible.',
+      },
+      {
+        signature: 'async refreshResearchSidecar(): Promise<void>',
+        description: 'Reload the bounded research sidecar after an explicit refresh. A failed or invalid reload leaves the prior research and the manual sheet unchanged. A newer reload supersedes an older in-flight reload, even if the newer one fails.',
+        parameters: [],
+        returns: 'after the validated sidecar replaces the current research snapshot.',
+        throws: ['when the sidecar is missing, unreadable, oversized, invalid, stale, or superseded.'],
       },
     ],
   },
@@ -3785,7 +3803,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     key: 'subagentModelSelection',
     summary: 'Host settings owner that keeps every live Agent Session\'s recorded authorization equal to the current Settings.',
     description: 'Host settings owner that keeps every live Agent Session\'s recorded authorization equal to the current Settings. It records on Agent publication (fresh, resumed, seeded, and child Sessions alike) before the first model request, where invalid Settings reject publication. On activation and after each Settings edit it records for every live Agent; invalid Settings then revoke live authorizations, and a Session whose append fails is logged and skipped.',
-    methods: [],
+    methods: [
+      {
+        signature: 'routesFor(agent: Agent): readonly AllowedModelRoute[] | undefined',
+        description: 'Read the current, durably reconciled authorization for an exact live Agent.',
+        parameters: [{ name: 'agent', description: 'live Agent whose Session owns the authorization.' }],
+        returns: 'detached approved routes, or undefined when selection is disabled.',
+        throws: ['when Settings or the Session decision is invalid, stale, or unavailable.'],
+      },
+    ],
   },
   {
     key: 'subagents',
@@ -5816,6 +5842,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentStatus',
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
+  },
+  {
+    name: 'AllowedModelRoute',
+    declaration: 'export interface AllowedModelRoute {\n    readonly provider: string;\n    readonly model: string;\n}',
   },
   {
     name: 'AnalyticsPreset',

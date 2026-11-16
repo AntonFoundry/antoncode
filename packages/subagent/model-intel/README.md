@@ -9,7 +9,7 @@ English
 
 ## Summary
 
-Choose an adapter-eligible child route using an existing advisory model-strength datasheet. The service loads `$DSH_HOME/model-intel.json` at startup and makes no web requests or model calls. Research and automatic refresh are unavailable, so the data may be outdated.
+Choose an adapter-eligible child route using advisory model-strength data. At startup the service loads `$DSH_HOME/model-intel.json` and an optional validated `$DSH_HOME/model-intel-research.json` sidecar. It makes no web requests or model calls itself. The separate [explicit-source refresh plugin](../tool-subagent/README.md#refresh-capability-evidence) can create a research Session when configured; automatic acquisition is unavailable.
 
 ## Configuration
 
@@ -19,12 +19,22 @@ Choose an adapter-eligible child route using an existing advisory model-strength
 | `researchIntervalHours` | `168` | Retained for configuration compatibility; no research runs. |
 | `checkIntervalMinutes` | `30` | Retained for configuration compatibility; no research runs. |
 | `researchRoute` | `''` | Retained for configuration compatibility; no research model is called. |
+| `researchMaxSourceAgeHours` | `168` | Maximum age of every sidecar source in hours. |
+| `researchMaxSidecarBytes` | `1000000` | Maximum sidecar size in bytes. |
+| `researchMaxSources` | `32` | Maximum number of sidecar sources. |
+| `researchMaxEntries` | `128` | Maximum number of sidecar route assessments. |
 
 To update the data, prepare a JSON object with `fetchedAt` (an ISO-8601 timestamp) and `entries` (objects containing exact `provider` and `model` ids and optional 0–100 `reasoning`, `coding`, `agentic`, and `speed` scores). Back up the existing file, replace `$DSH_HOME/model-intel.json` with the reviewed data, and restart the service to load it. Do not put credentials in the datasheet.
 
+## Research sidecar
+
+The optional version-1 sidecar carries its research Session ID, researcher route, generation timestamp, dated source URLs, and assessments citing those URLs. The loader rejects the complete sidecar on invalid fields, missing or duplicate routes, unknown citations, invalid scores, future timestamps, stale sources, or configured size/count limits. Manual routes win in full over matching research routes. Fresh sidecar-only routes follow manual entries; expiry is checked on every read. Because discovery exposes one sheet date, the merged date is the oldest included manual date or cited source date, or unknown when the manual date is unknown.
+
+The optional [refresh plugin](../tool-subagent/README.md#refresh-capability-evidence) checks `researchReadLimits()` and calls `refreshResearchSidecar()` after committing the fixed sidecar path. Explicit reload failures throw and preserve the previous snapshot; a newer reload supersedes an older in-flight reload even if the newer reload fails. Startup treats a missing or invalid optional sidecar as unavailable. The sidecar is not monitored for external changes. Neither the refresh plugin nor this loader automatically fetches evidence or schedules research.
+
 ## Auto routing
 
-A delegation tool configured with `childModel: auto` (or a per-session `childModelBySession` value of `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x). Only exact routes approved for the Session are eligible; providers must have a registered adapter in the optional LLM service and must not report `authConfigured: false`. If the LLM service is absent, no route is selected. `true` or omitted authentication metadata permits advisory ranking but does not establish working authentication, model availability, or readiness; the caller and adapter still own dispatch-time validation. The resolver never reads credentials, settings.yaml, or environment keys. If no eligible entry or approval exists, the caller falls back to configured or parent defaults; an active Session policy still rejects a fallback outside its approved routes.
+A delegation tool configured with `childModel: auto` (or a per-session `childModelBySession` value of `auto`) asks this service. Datasheet entries are scored against the delegation's task text (keyword axes: reasoning / coding / agentic / speed, dominant axis weighted 2x). A candidate without a valid score for the dominant task axis is not ranked; for text with no matched axis it needs a valid coding or agentic score. Only exact routes approved for the Session are eligible; providers must have a registered adapter in the optional LLM service and must not report `authConfigured: false`. If the LLM service is absent, no route is selected. `true` or omitted authentication metadata permits advisory ranking but does not establish working authentication, model availability, or readiness; the caller and adapter still own dispatch-time validation. The resolver never reads credentials, settings.yaml, or environment keys. If no eligible entry or approval exists, the caller falls back to configured or parent defaults; an active Session policy still rejects a fallback outside its approved routes.
 
 ## Model Experience
 
@@ -44,7 +54,7 @@ Route selection can change which provider handles a child; the resolver itself d
 
 ## Known Limitations and Deferred Work
 
-- The service neither refreshes the datasheet nor offers a research trigger. Existing datasheets can become stale; establishing auditable model-call logging is required before research can resume.
+- Research requires the optional explicit-source refresh plugin or another authorized host integration. There is no scheduler or automatic evidence acquisition, and existing data can become stale.
 - Provider availability uses the current `listProviders()` registration metadata on each resolution; adapters may retain authentication metadata until re-registration. No authentication probe or model-catalog lookup runs.
 - Datasheet scores have no cross-source verification or confidence weighting and must not be treated as authoritative.
 

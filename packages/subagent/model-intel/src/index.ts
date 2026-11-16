@@ -10,7 +10,9 @@
  * @module @deepseek-ai/dsh-model-intel
  */
 
-import { readFile, stat } from 'node:fs/promises'
+import { open, readFile, stat } from 'node:fs/promises'
+import { parseResearchEntries, prepareResearchInput } from './research-data.ts'
+import type { ResearchLimits, ResearchedEntry, ResearchSource } from './research-data.ts'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -65,6 +67,14 @@ export interface Config {
   researchIntervalHours?: number
   /** Retained for configuration compatibility; no research is scheduled. */
   checkIntervalMinutes?: number
+  /** Maximum age in hours for every source cited by a research sidecar. */
+  researchMaxSourceAgeHours?: number
+  /** Maximum UTF-8 bytes read from a research sidecar. */
+  researchMaxSidecarBytes?: number
+  /** Maximum source documents accepted in a research sidecar. */
+  researchMaxSources?: number
+  /** Maximum assessed routes accepted in a research sidecar. */
+  researchMaxEntries?: number
   /** Retained for configuration compatibility; no research model is called. */
   researchRoute?: string
 }
@@ -81,6 +91,14 @@ export interface ResolvedConfig {
   researchIntervalHours: number
   /** Historical setting; no research is scheduled. */
   checkIntervalMinutes: number
+  /** Maximum age in hours for every source cited by a research sidecar. */
+  researchMaxSourceAgeHours: number
+  /** Maximum UTF-8 bytes read from a research sidecar. */
+  researchMaxSidecarBytes: number
+  /** Maximum source documents accepted in a research sidecar. */
+  researchMaxSources: number
+  /** Maximum assessed routes accepted in a research sidecar. */
+  researchMaxEntries: number
   /** Historical setting; no research model is called. */
   researchRoute: string
 }
@@ -91,13 +109,21 @@ export class ModelIntelService extends Service {
     enabled: z.boolean().default(true),
     researchIntervalHours: z.number().min(1).max(2160).default(168),
     checkIntervalMinutes: z.number().min(5).max(1440).default(30),
+    researchMaxSourceAgeHours: z.number().step(1).min(1).max(2160).default(168),
+    researchMaxSidecarBytes: z.number().step(1).min(1).max(10_000_000).default(1_000_000),
+    researchMaxSources: z.number().step(1).min(1).max(256).default(32),
+    researchMaxEntries: z.number().step(1).min(1).max(512).default(128),
     researchRoute: z.string().default(''),
   })
 
+  /** Process-local identity, stable through Context proxies and distinct after replacement. */
+  readonly identity: symbol = Symbol('model-intel')
   private readonly config: ResolvedConfig
   /** Current datasheet snapshot; test-visible via {@link injectDatasheet}. */
   current: ModelIntelDatasheet = { fetchedAt: '', entries: [] }
   private datasheetMtimeMs = 0
+  private research: { entries: ResearchedEntry[]; oldestSource: number; generatedAt: number } | undefined
+  private researchReloadRevision = 0
 
   constructor(ctx: Context, config: ResolvedConfig) {
     super(ctx, 'model-intel')
@@ -107,15 +133,44 @@ export class ModelIntelService extends Service {
   /** Load the existing datasheet on mount without starting research. */
   async [Service.init](): Promise<void> {
     await this.reloadDatasheet()
+    try {
+      await this.refreshResearchSidecar()
+    } catch {
+      // A missing, unreadable, or invalid optional sidecar adds no research.
+    }
     this.ctx.fiber.assertActive()
   }
 
   /**
-   * The datasheet loaded at startup, or the explicitly injected replacement.
-   * @returns the current in-memory datasheet snapshot.
+   * Merge fresh research-only routes after the manual datasheet. A manual route
+   * wins in full. The shared date is conservative across all included entries.
+   * @returns the current merged advisory snapshot.
    */
   getDatasheet(): ModelIntelDatasheet {
-    return this.current
+    const research = this.research
+    const now = Date.now()
+    if (research === undefined || research.generatedAt > now || research.oldestSource > now
+      || now - research.oldestSource > this.config.researchMaxSourceAgeHours * 3_600_000) return this.current
+    const routes = new Set(this.current.entries.map(entry => JSON.stringify([entry.provider, entry.model])))
+    const added = research.entries.filter(entry => !routes.has(JSON.stringify([entry.provider, entry.model])))
+    if (added.length === 0) return this.current
+    const manualTime = this.current.entries.length === 0 ? Infinity : Date.parse(this.current.fetchedAt)
+    const oldest = Number.isFinite(manualTime) ? Math.min(manualTime, research.oldestSource) : this.current.entries.length === 0
+      ? research.oldestSource : NaN
+    return { fetchedAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : '', entries: [...this.current.entries, ...added] }
+  }
+
+  /**
+   * Read the configured validation bounds for a research sidecar.
+   * @returns detached byte, source, entry and source-age limits.
+   */
+  researchReadLimits(): { maxBytes: number; maxSources: number; maxEntries: number; maxSourceAgeHours: number } {
+    return {
+      maxBytes: this.config.researchMaxSidecarBytes,
+      maxSources: this.config.researchMaxSources,
+      maxEntries: this.config.researchMaxEntries,
+      maxSourceAgeHours: this.config.researchMaxSourceAgeHours,
+    }
   }
 
   /**
@@ -142,7 +197,7 @@ export class ModelIntelService extends Service {
     allowedRoutes: readonly { provider: string; model: string }[],
   ): Promise<AgentOptions | undefined> {
     if (!this.config.enabled) return Promise.resolve(undefined)
-    const entries = this.current.entries
+    const entries = this.getDatasheet().entries
     if (entries.length === 0) return Promise.resolve(undefined)
     const llm = this.ctx.get('llm')
     if (llm === undefined) return Promise.resolve(undefined)
@@ -159,17 +214,89 @@ export class ModelIntelService extends Service {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       const provider = providers.find(provider => provider.id === entry.provider)
       if (provider === undefined || provider.authConfigured === false) continue
-      const axisOf = (axis: TaskAxis): number => {
+      const axisOf = (axis: TaskAxis): number | undefined => {
         const score = entry[axis]
-        return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : 0
+        return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : undefined
       }
+      if (dominant !== undefined && axisOf(dominant.axis) === undefined) continue
+      if (dominant === undefined && axisOf('agentic') === undefined && axisOf('coding') === undefined) continue
       const score = dominant === undefined
-        ? axisOf('agentic') * 2 + axisOf('coding')
-        : axisScores.reduce((sum, { axis, weight }) => sum + weight * axisOf(axis) * (axis === dominant.axis ? 2 : 0.5), 0)
+        ? (axisOf('agentic') ?? 0) * 2 + (axisOf('coding') ?? 0)
+        : axisScores.reduce((sum, { axis, weight }) => sum + weight * (axisOf(axis) ?? 0) * (axis === dominant.axis ? 2 : 0.5), 0)
       if (score > (best?.score ?? -1)) best = { entry, score }
     }
     const winner = best?.entry
     return Promise.resolve(winner === undefined ? undefined : { provider: winner.provider, model: winner.model })
+  }
+
+  /**
+   * Reload the bounded research sidecar after an explicit refresh. A failed or
+   * invalid reload leaves the prior research and the manual sheet unchanged.
+   * A newer reload supersedes an older in-flight reload, even if the newer one fails.
+   * @returns after the validated sidecar replaces the current research snapshot.
+   * @throws when the sidecar is missing, unreadable, oversized, invalid, stale, or superseded.
+   */
+  async refreshResearchSidecar(): Promise<void> {
+    const revision = ++this.researchReloadRevision
+    const maxBytes = this.config.researchMaxSidecarBytes
+    const maxAge = this.config.researchMaxSourceAgeHours
+    {
+      const handle = await open(dshHomePath('model-intel-research.json'), 'r')
+      let parsed: unknown
+      try {
+        const buffer = Buffer.alloc(maxBytes + 1)
+        let length = 0
+        while (length < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null)
+          if (bytesRead === 0) break
+          length += bytesRead
+        }
+        if (length > maxBytes) throw new Error('Research sidecar exceeds configured byte limit')
+        parsed = JSON.parse(buffer.subarray(0, length).toString('utf8'))
+      } finally {
+        await handle.close()
+      }
+      if (!isRecord(parsed) || Object.keys(parsed).some(key => !['version', 'fetchedAt', 'sessionId', 'researchRoute', 'sources', 'entries'].includes(key))
+        || parsed.version !== 1 || typeof parsed.fetchedAt !== 'string'
+        || typeof parsed.sessionId !== 'string' || parsed.sessionId.trim().length === 0
+        || !isRecord(parsed.researchRoute) || Object.keys(parsed.researchRoute).some(key => key !== 'provider' && key !== 'model')
+        || typeof parsed.researchRoute.provider !== 'string' || parsed.researchRoute.provider.trim() !== parsed.researchRoute.provider
+        || parsed.researchRoute.provider.length === 0 || typeof parsed.researchRoute.model !== 'string'
+        || parsed.researchRoute.model.trim() !== parsed.researchRoute.model || parsed.researchRoute.model.length === 0
+        || !Array.isArray(parsed.sources) || !Array.isArray(parsed.entries)) throw new Error('Invalid research sidecar')
+      const generatedAt = Date.parse(parsed.fetchedAt)
+      const now = Date.now()
+      if (!Number.isFinite(generatedAt) || generatedAt > now || parsed.sources.length === 0
+        || parsed.sources.length > this.config.researchMaxSources || parsed.entries.length > this.config.researchMaxEntries) {
+        throw new Error('Research sidecar has invalid timestamp or item count')
+      }
+      const sources: ResearchSource[] = parsed.sources.map((source: unknown) => {
+        if (!isRecord(source) || Object.keys(source).some(key => key !== 'url' && key !== 'fetchedAt')
+          || typeof source.url !== 'string' || typeof source.fetchedAt !== 'string') throw new Error('Invalid research source')
+        return { url: source.url, fetchedAt: source.fetchedAt, text: 'recorded source' }
+      })
+      const entries = parsed.entries
+      const routes = entries.map((entry: unknown) => {
+        if (!isRecord(entry) || typeof entry.provider !== 'string' || !entry.provider.trim() || entry.provider.trim() !== entry.provider
+          || typeof entry.model !== 'string' || !entry.model.trim() || entry.model.trim() !== entry.model) throw new Error('Invalid research route')
+        return { provider: entry.provider, model: entry.model }
+      })
+      const limits: ResearchLimits = {
+        timeoutMs: 1, maxSteps: 1, maxOutputTokens: 1, maxInputBytes: maxBytes * 2,
+        maxOutputBytes: maxBytes, maxSources: this.config.researchMaxSources,
+        maxEntries: this.config.researchMaxEntries, maxSourceAgeHours: maxAge,
+      }
+      const checked = prepareResearchInput(sources, routes, limits, now)
+      const validated = parseResearchEntries({ entries }, checked.routes, checked.sources, limits)
+      const sourceDates = new Map(checked.sources.map(source => [source.url, Date.parse(source.fetchedAt)]))
+      const timestamps = validated.flatMap(entry => entry.sources.map(url => sourceDates.get(url) ?? NaN))
+      if (timestamps.some(time => !Number.isFinite(time) || time > generatedAt)) throw new Error('Invalid research source timestamp')
+      const oldestSource = timestamps.reduce((oldest, time) => Math.min(oldest, time), Infinity)
+      if (!Number.isFinite(oldestSource)) throw new Error('Research sidecar has no cited sources')
+      this.ctx.fiber.assertActive()
+      if (revision !== this.researchReloadRevision) throw new Error('Research sidecar reload was superseded')
+      this.research = { entries: validated, oldestSource, generatedAt }
+    }
   }
 
   /** Re-read the persisted datasheet when its mtime moved. */
@@ -191,6 +318,10 @@ export class ModelIntelService extends Service {
       // An absent or unreadable datasheet leaves the current snapshot unchanged.
     }
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 export default ModelIntelService

@@ -4,6 +4,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 // Type-only: the Loader's `loader/volatile-update` event, which reports Settings edits to the running fiber.
@@ -63,6 +64,8 @@ function sameRoutes(
  */
 export class SubagentModelSelectionConfig extends Service {
   static inject = ['sessionProjections', 'agents']
+  private policy: ProjectionHandle<AllowedModelRoute[] | null> | undefined
+  private readonly unreconciled = new WeakSet<Session>()
 
   static Config = z.object({
     enabled: z.boolean().default(false).volatile(),
@@ -75,7 +78,7 @@ export class SubagentModelSelectionConfig extends Service {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
-    const unreconciled = new WeakSet<Session>()
+    const unreconciled = this.unreconciled
     const policyReady = ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
     const admissionReady = policyReady.then(async (policy) => {
       ctx.fiber.assertActive()
@@ -117,6 +120,8 @@ export class SubagentModelSelectionConfig extends Service {
     })
     const policy = await admissionReady
     ctx.fiber.assertActive()
+    this.policy = policy
+    ctx.effect(() => () => { this.policy = undefined }, 'subagentModelSelection.policy')
     const recordLive = (): void => {
       let desired: AllowedModelRoute[] | undefined
       let valid = true
@@ -141,6 +146,23 @@ export class SubagentModelSelectionConfig extends Service {
     }
     ctx.on('loader/volatile-update', recordLive)
     recordLive()
+  }
+
+  /**
+   * Read the current, durably reconciled authorization for an exact live Agent.
+   * @param agent - live Agent whose Session owns the authorization.
+   * @returns detached approved routes, or undefined when selection is disabled.
+   * @throws when Settings or the Session decision is invalid, stale, or unavailable.
+   */
+  routesFor(agent: Agent): readonly AllowedModelRoute[] | undefined {
+    this.ctx.fiber.assertActive()
+    if (this.ctx.agents.get(agent.id) !== agent || this.policy === undefined || this.unreconciled.has(agent.session)) {
+      throw new Error('subagent model-selection authorization is not available for this Agent')
+    }
+    const desired = this.authorizedRoutes()
+    const recorded = subagentModelSelectionPolicy(this.policy, agent.session)
+    if (!sameRoutes(recorded, desired)) throw new Error('subagent model-selection authorization is not reconciled for this Session')
+    return recorded
   }
 
   /**

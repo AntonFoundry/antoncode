@@ -49,6 +49,9 @@
     },
     {
       "path": "../model-intel"
+    },
+    {
+      "path": "../../interaction/user-approval"
     }
   ]
 }

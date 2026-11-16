@@ -3209,7 +3209,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-model-intel`
 
-- `source`: [`packages/subagent/model-intel/src/index.ts:94`](../packages/subagent/model-intel/src/index.ts)
+- `source`: [`packages/subagent/model-intel/src/index.ts:87`](../packages/subagent/model-intel/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3224,6 +3224,14 @@ export interface ResolvedConfig {
   researchIntervalHours: number
   /** Historical setting; no research is scheduled. */
   checkIntervalMinutes: number
+  /** Maximum age in hours for every source cited by a research sidecar. */
+  researchMaxSourceAgeHours: number
+  /** Maximum UTF-8 bytes read from a research sidecar. */
+  researchMaxSidecarBytes: number
+  /** Maximum source documents accepted in a research sidecar. */
+  researchMaxSources: number
+  /** Maximum assessed routes accepted in a research sidecar. */
+  researchMaxEntries: number
   /** Historical setting; no research model is called. */
   researchRoute: string
 }

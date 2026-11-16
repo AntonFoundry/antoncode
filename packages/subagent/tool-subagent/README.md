@@ -87,6 +87,14 @@ The settings owner also registers central runtime admission using the same proje
 
 A call supplies `provider` and `model` together, or supplies only an effort when configured, parent, or provider-owned defaults provide the route. Static `provider.agentRouteDefaults`, when present, form the provider/model baseline; tool configuration and model fields overlay it before route-aware effort merging and exact-route preflight. Providers without these defaults use compatible values from the parent's latest logged request, then the parent's creation options before its first request, while retaining the configured `maxTokens`. Changing the route without an explicit effort clears the inherited route-owned effort, so the selected model resolves its default. The live LLM adapter validates the effective route before child creation. Catalog membership remains advisory, so a model can use an unlisted id when its adapter accepts it.
 
+### Refresh capability evidence
+
+The separate `@deepseek-ai/dsh-tool-subagent/model-intel-refresh` plugin is disabled by default. When explicitly enabled with a research provider, model, and limits, it registers `refresh_model_capabilities`. The caller supplies non-secret source text, source URLs, and collection times; the tool does not fetch documents. The caller's Session records tool arguments before approval, and the approval prompt records the complete source text, URL, and digest. The complete prompt must fit 8192 UTF-8 bytes; larger requests fail before asking.
+
+The plugin requires `enabled: true`, exact `provider` and `model`, and positive `timeoutMs`, `maxSteps`, `maxOutputTokens`, `maxInputBytes`, `maxOutputBytes`, `maxSources`, `maxEntries`, and `maxSourceAgeHours`. Its output, count, and source-age limits must not exceed the model-intel reader's configured limits. The built-in profiles do not mount this plugin.
+
+The exact calling Agent must have an active, reconciled approved-model list containing the configured research route. Each operation requires an `allowed-once` decision from the composed approval service; its configured answerer may be automated, so approval does not necessarily mean a human granted it. Rejection, an unavailable answerer, stale settings, cancellation, or removed authorization prevents research. An approved operation sends the source text to the model and records a separate research Session; it can incur model costs. The operation saves a separate sidecar and reports whether it loaded successfully. A cross-process lock refuses concurrent refreshes on the same host; shared homes across hosts or PID namespaces are unsupported. Research estimates are advisory, not verified benchmark results. See [model intelligence](../model-intel/README.md) for sidecar behavior and freshness.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -143,6 +151,20 @@ Read these pages when the package-level contract is not enough; they move from t
 
 <a id="model-experience"></a>
 ## Model Experience
+
+### Explicit capability research
+
+#### What the model sees
+
+When the optional refresh plugin is enabled, `refresh_model_capabilities` accepts explicitly supplied source documents and returns a saved-and-loaded or saved-but-not-loaded result. The separate research Session sees the supplied documents and a bounded assessment submission tool.
+
+#### Token effect
+
+Each approved research operation uses the configured research route for up to `maxSteps` requests, bounded by the configured per-request output tokens and byte limits. Source text and approval details also enter the calling Session's history.
+
+#### KV Cache effect
+
+The optional tool schema remains stable while its configuration is unchanged. Research uses a separate Session and does not inherit the calling Session's prompt cache.
 
 ### Tool schema
 

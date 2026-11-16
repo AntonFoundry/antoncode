@@ -426,10 +426,17 @@ Cached model-intelligence datasheet and approved-route resolver.
 
 ```ts cordis-catalog
 /**
- * The datasheet loaded at startup, or the explicitly injected replacement.
- * @returns the current in-memory datasheet snapshot.
+ * Merge fresh research-only routes after the manual datasheet. A manual route
+ * wins in full. The shared date is conservative across all included entries.
+ * @returns the current merged advisory snapshot.
  */
 getDatasheet(): ModelIntelDatasheet
+
+/**
+ * Read the configured validation bounds for a research sidecar.
+ * @returns detached byte, source, entry and source-age limits.
+ */
+researchReadLimits(): { maxBytes: number; maxSources: number; maxEntries: number; maxSourceAgeHours: number }
 
 /**
  * Replace the in-memory datasheet wholesale. Test and invariant seam: the
@@ -449,6 +456,15 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
  * @returns the child provider/model options, or `undefined` when no researched route is eligible.
  */
 resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
+
+/**
+ * Reload the bounded research sidecar after an explicit refresh. A failed or
+ * invalid reload leaves the prior research and the manual sheet unchanged.
+ * A newer reload supersedes an older in-flight reload, even if the newer one fails.
+ * @returns after the validated sidecar replaces the current research snapshot.
+ * @throws when the sidecar is missing, unreadable, oversized, invalid, stale, or superseded.
+ */
+async refreshResearchSidecar(): Promise<void>
 ```
 
 Types: [AgentOptions](core.md)
@@ -460,6 +476,18 @@ Source: [`packages/subagent/model-intel/src/index.ts`](../../packages/subagent/m
 ### `ctx.subagentModelSelection` — `SubagentModelSelectionConfig`
 
 Host settings owner that keeps every live Agent Session's recorded authorization equal to the current Settings. It records on Agent publication (fresh, resumed, seeded, and child Sessions alike) before the first model request, where invalid Settings reject publication. On activation and after each Settings edit it records for every live Agent; invalid Settings then revoke live authorizations, and a Session whose append fails is logged and skipped.
+
+```ts cordis-catalog
+/**
+ * Read the current, durably reconciled authorization for an exact live Agent.
+ * @param agent - live Agent whose Session owns the authorization.
+ * @returns detached approved routes, or undefined when selection is disabled.
+ * @throws when Settings or the Session decision is invalid, stale, or unavailable.
+ */
+routesFor(agent: Agent): readonly AllowedModelRoute[] | undefined
+```
+
+Types: [Agent](core.md)
 
 Source: [`packages/subagent/tool-subagent/src/model-selection-settings.ts`](../../packages/subagent/tool-subagent/src/model-selection-settings.ts)
 
