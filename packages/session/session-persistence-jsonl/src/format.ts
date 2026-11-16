@@ -497,8 +497,17 @@ export class SessionLogScanner {
     }
 
     if (this.issue !== undefined) {
-      if (typeof decoded === 'object' && decoded !== null
-        && (decoded as { type?: unknown }).type === 'turn/end') throw this.issue
+      if (typeof decoded === 'object' && decoded !== null) {
+        const row = decoded as { type?: unknown; ignorable?: unknown }
+        if (row.type === 'turn/end') throw this.issue
+        // Future event envelopes may differ from today's; refuse unknown required types before recovery.
+        if (!Array.isArray(decoded) && typeof row.type === 'string'
+          && !KNOWN_SESSION_EVENT_TYPES.has(row.type) && row.ignorable !== true) {
+          throw new SessionFormatUnsupportedError(
+            `session "${this.meta.id}" contains event type "${row.type}" unknown to this harness and not marked ignorable; refusing to interpret the log — it was likely written by a newer harness`,
+          )
+        }
+      }
       return
     }
     try {
