@@ -9,7 +9,7 @@
  * @module @deepseek-ai/dsh-subagent/types
  */
 
-import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
@@ -53,6 +53,16 @@ export interface SubagentActivationSpec {
  * @returns a synchronous admission recheck; its optional Agent is the materialized local child.
  */
 export type SubagentActivationGuard = (spec: SubagentActivationSpec, provider: SubagentProvider) => (child?: Agent) => void
+
+/**
+ * Capture a model switch policy check after lineage authorization. The returned
+ * check runs immediately and before recording, including after asynchronous preflight.
+ * @param parent - exact live direct parent, or undefined when unavailable.
+ * @param child - exact live target Agent.
+ * @param selection - requested provider, model, and optional effort.
+ * @returns a synchronous policy recheck.
+ */
+export type SubagentModelSwitchGuard = (parent: Agent | undefined, child: Agent, selection: Readonly<ModelSelection>) => () => void
 
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 export interface SubagentActivation {

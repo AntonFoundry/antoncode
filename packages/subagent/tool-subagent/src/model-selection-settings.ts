@@ -83,6 +83,19 @@ export class SubagentModelSelectionConfig extends Service {
     const admissionReady = policyReady.then(async (policy) => {
       ctx.fiber.assertActive()
       await ctx.inject(['subagents'], (guardCtx) => {
+        guardCtx.subagents.registerModelSwitchGuard(guardCtx, (parent, _child, selection) => {
+          const initial = parent === undefined ? this.authorizedRoutes() : this.routesFor(parent)
+          return () => {
+            if (parent === undefined) {
+              if (initial === undefined && this.authorizedRoutes() === undefined) return
+              throw new Error('cannot authorize child model switch without its live direct parent')
+            }
+            const routes = this.routesFor(parent)
+            if (routes === undefined && initial === undefined) return
+            if (routes?.some(route => route.provider === selection.provider && route.model === selection.model)) return
+            throw new Error(`child LLM route "${selection.provider}/${selection.model}" is not allowed for this Session`)
+          }
+        })
         guardCtx.subagents.registerActivationGuard(guardCtx, (spec, provider) => {
           const session = spec.request.parent.session
           const initiallyAuthorized = subagentModelSelectionPolicy(policy, session) !== undefined

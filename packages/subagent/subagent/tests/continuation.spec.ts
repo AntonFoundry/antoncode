@@ -4179,6 +4179,91 @@ describe('SubagentRuntime.selectModel', () => {
     return { childId: started.childId, child }
   }
 
+  it('rejects a guard installed during policy evaluation', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const { ctx, parent } = await setupWith(new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }]))
+    const { childId, child } = await startLive(ctx, parent)
+    let removeLate: (() => void) | undefined
+    const remove = ctx.subagents.registerModelSwitchGuard(ctx, () => () => {
+      removeLate ??= ctx.subagents.registerModelSwitchGuard(ctx, () => () => { throw new Error('late guard') })
+    })
+    expect(() => { ctx.subagents.selectModel(childId, replacement, { kind: 'ancestor', agent: parent }) }).toThrow('policy changed during evaluation')
+    expect(child.session.snapshotEvents().some(event => event.type === 'model/selection')).toBe(false)
+    remove()
+    removeLate?.()
+    release.resolve(undefined)
+    await waitNoActivation(ctx, childId)
+  })
+
+  it('fences removed guards and enrolls newly registered guards before commit', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const { ctx, parent } = await setupWith(new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }]))
+    const { childId, child } = await startLive(ctx, parent)
+    const remove = ctx.subagents.registerModelSwitchGuard(ctx, () => () => {})
+    const stale = ctx.subagents.beginModelSwitch(childId, replacement, { kind: 'ancestor', agent: parent })
+    remove()
+    expect(() => { stale() }).toThrow('policy was removed')
+    expect(() => { stale() }).toThrow('already consumed')
+    const pending = ctx.subagents.beginModelSwitch(childId, replacement, { kind: 'ancestor', agent: parent })
+    const owner = await ctx.plugin({ name: 'new-switch-guard', inject: ['subagents'], apply(inner: Context) {
+      inner.subagents.registerModelSwitchGuard(inner, () => () => { throw new Error('new policy denied') })
+    } })
+    expect(() => { pending() }).toThrow('new policy denied')
+    expect(child.session.snapshotEvents().some(event => event.type === 'model/selection')).toBe(false)
+    await owner.dispose()
+    release.resolve(undefined)
+    await waitNoActivation(ctx, childId)
+  })
+
+  it('consumes a captured switch at most once', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const { ctx, parent } = await setupWith(new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }]))
+    const { childId } = await startLive(ctx, parent)
+    const commit = ctx.subagents.beginModelSwitch(childId, replacement, { kind: 'ancestor', agent: parent })
+    commit()
+    expect(() => { commit() }).toThrow('already consumed')
+    release.resolve(undefined)
+    await waitNoActivation(ctx, childId)
+  })
+
+  it('freezes the selected route before evaluating guards', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const { ctx, parent } = await setupWith(new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }]))
+    const { childId, child } = await startLive(ctx, parent)
+    const selection = { ...replacement }
+    const owner = await ctx.plugin({ name: 'switch-mutation-test', inject: ['subagents'], apply(inner: Context) {
+      inner.subagents.registerModelSwitchGuard(inner, (_parent, _child, value) => {
+        selection.model = 'changed'
+        expect(Object.isFrozen(value)).toBe(true)
+        return () => {}
+      })
+    } })
+    ctx.subagents.selectModel(childId, selection, { kind: 'ancestor', agent: parent })
+    expect(child.model.current()).toEqual(replacement)
+    await owner.dispose()
+    release.resolve(undefined)
+    await waitNoActivation(ctx, childId)
+  })
+
+  it('disposes switch guards with their owning fiber', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    const { childId, child } = await startLive(ctx, parent)
+    const seen = vi.fn(() => () => { throw new Error('switch denied') })
+    const owner = await ctx.plugin({ name: 'switch-guard-test', inject: ['subagents'], apply(inner: Context) {
+      inner.subagents.registerModelSwitchGuard(inner, seen)
+    } })
+    expect(() => { ctx.subagents.selectModel(childId, replacement, { kind: 'ancestor', agent: parent }) }).toThrow('switch denied')
+    expect(seen).toHaveBeenCalledWith(parent, child, replacement)
+    expect(child.session.snapshotEvents().some(event => event.type === 'model/selection')).toBe(false)
+    await owner.dispose()
+    ctx.subagents.selectModel(childId, replacement, { kind: 'ancestor', agent: parent })
+    expect(child.model.current()).toEqual(replacement)
+    release.resolve(undefined)
+    await waitNoActivation(ctx, childId)
+  })
+
   it('records the replacement route as the live child\'s next selection', async () => {
     const release = Promise.withResolvers<undefined>()
     const adapter = new GatedAdapter([{ chunks: textResponse('first turn'), gate: release.promise }])

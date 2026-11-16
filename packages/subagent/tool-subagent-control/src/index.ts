@@ -178,10 +178,11 @@ export function apply(ctx: Context): void {
           ? {}
           : { reasoningEffort: ReasoningEffortId(args.reasoning_effort) },
       }
+      const commit = ctx.subagents.beginModelSwitch(brandString<SessionId>(args.agent_id), selection, { kind: 'ancestor', agent: caller })
       await ctx.llm.resolveCallConfig(selection, exec.signal)
-      // The service authorizes the exact live caller against the target's
-      // recorded lineage; the tool adds no authority of its own.
-      ctx.subagents.selectModel(brandString<SessionId>(args.agent_id), selection, { kind: 'ancestor', agent: caller })
+      exec.signal.throwIfAborted()
+      ctx.fiber.assertActive()
+      commit()
       return { applied: true }
     },
   }))

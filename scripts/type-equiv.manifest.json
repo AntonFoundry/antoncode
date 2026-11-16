@@ -2499,6 +2499,11 @@
     },
     {
       "doc": "docs/subsystems/subagent.md",
+      "symbol": "SubagentModelSwitchGuard",
+      "source": "packages/subagent/subagent/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/subagent.md",
       "symbol": "SubagentActivation",
       "source": "packages/subagent/subagent/src/types.ts"
     },

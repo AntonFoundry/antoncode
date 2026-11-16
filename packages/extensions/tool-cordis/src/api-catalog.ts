@@ -3849,6 +3849,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the registering context\'s effect disposer.',
       },
       {
+        signature: 'registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void',
+        description: 'Register an effect-owned synchronous check for child model switches.',
+        parameters: [{ name: 'owner', description: 'context owning the check and its disposal.' }, { name: 'guard', description: 'check invoked after lineage validation and before selection.' }],
+        returns: 'the effect disposer.',
+      },
+      {
         signature: 'async waitForChildren(parent: Agent): Promise<boolean>',
         description: 'Join progressing descendants without cancelling them. Idle descendants whose inboxes require a later wake stay resident and do not delay host completion.',
         parameters: [{ name: 'parent', description: 'the exact parent whose descendant work is observed.' }],
@@ -3872,6 +3878,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Replace one live child\'s model route for its next model step. The choice is recorded as the child\'s own `model/selection` event, so it also governs a later cold resume of that child. Unlike interrupt, a missing live target is an error, not a no-op; selecting a non-live child\'s route is not supported.',
         parameters: [{ name: 'targetSessionId', description: 'durable id of the live child whose route changes.' }, { name: 'selection', description: 'complete provider, model, and optional reasoning effort.' }, { name: 'authority', description: 'the exact live ancestor Agent.' }],
         throws: ['{SubagentError} `NOT_LIVE` when no Agent is published under the id.', '{SubagentError} `UNAUTHORIZED` when the caller is stale, targets itself, or is not a live ancestor of the target.'],
+      },
+      {
+        signature: 'beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void',
+        description: 'Capture live lineage and policy before asynchronous model preflight.',
+        parameters: [{ name: 'targetSessionId', description: 'live target child.' }, { name: 'selection', description: 'requested complete route.' }, { name: 'authority', description: 'exact live ancestor.' }],
+        returns: 'a synchronous recheck and selection commit.',
       },
       {
         signature: 'async drainDescendants(parents: readonly Agent[]): Promise<void>',
@@ -9542,6 +9554,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SubagentListEntry = SubagentCatalogRow & {\n    readonly kind: \'child\';\n    readonly hasChildren: boolean;\n} | {\n    readonly kind: \'diagnostic\';\n    readonly id: SessionId;\n    readonly reason: \'corrupt\' | \'unsupported\' | \'unavailable\';\n};',
   },
   {
+    name: 'SubagentModelSwitchGuard',
+    declaration: 'export type SubagentModelSwitchGuard = (parent: Agent | undefined, child: Agent, selection: Readonly<ModelSelection>) => () => void;',
+  },
+  {
     name: 'SubagentOutcomeProjection',
     declaration: 'export interface SubagentOutcomeProjection {\n    stopReason: string;\n    error?: string;\n    seq: number;\n}',
   },
@@ -9583,7 +9599,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentCatalogEntry[]>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    @Remote(\'prompt\')\n    async prompt(request: SubagentPromp /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSendMessageOptions',

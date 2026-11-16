@@ -27,6 +27,9 @@
       "path": "../subagent"
     },
     {
+      "path": "../tool-subagent"
+    },
+    {
       "path": "../../core/agent"
     }
   ]

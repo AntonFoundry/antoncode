@@ -117,6 +117,31 @@ async function capturePolicy(ctx: Context) {
 }
 
 describe('SubagentModelSelectionConfig', () => {
+  it('guards switches against the exact direct parent policy and permits disabled selection', async () => {
+    const ctx = await boot(false)
+    const settings = selectionConfigs.get(ctx)!
+    const parent = (await ctx.agents.create({ sessionId: SessionId('switch-parent') })).agent
+    const direct = (await ctx.agents.create({ sessionId: SessionId('switch-direct'), meta: { parentSession: parent.id, origin: 'subagent' } })).agent
+    const child = (await ctx.agents.create({ sessionId: SessionId('switch-child'), meta: { parentSession: direct.id, origin: 'subagent' } })).agent
+    await settings.update({ enabled: true, allowedModels: ALLOWED_MODELS })
+    const authority = { kind: 'ancestor' as const, agent: parent }
+    const select = (model: string) => { ctx.subagents.selectModel(child.id, { provider: 'alpha', model }, authority) }
+    expect(() => { select('other-model') }).toThrow('not allowed for this Session')
+    expect(child.session.snapshotEvents().filter(event => event.type === 'model/selection')).toHaveLength(0)
+    select('fast-model')
+    expect(child.model.current()).toMatchObject({ provider: 'alpha', model: 'fast-model' })
+    const append = vi.spyOn(direct.session, 'append').mockImplementation(() => { throw new Error('storage failed') })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    await settings.update({ enabled: true, allowedModels: OTHER_MODELS })
+    append.mockRestore()
+    expect(warn).toHaveBeenCalled()
+    expect(() => { select('other-model') }).toThrow('authorization is not available')
+    ctx.emit('loader/volatile-update', [['allowedModels']])
+    select('other-model')
+    expect(child.model.current()).toMatchObject({ provider: 'alpha', model: 'other-model' })
+    await settings.update({ enabled: false, allowedModels: [] })
+    expect(() => { select('unlisted') }).not.toThrow()
+  })
   it('uses the composed default without a settings provider', async () => {
     const ctx = ownContext(new Context())
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })

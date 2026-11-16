@@ -58,6 +58,7 @@ import type {
   SubagentActivation,
   SubagentActivationSpec,
   SubagentActivationGuard,
+  SubagentModelSwitchGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
   SubagentRunEndInfo,
@@ -92,6 +93,7 @@ export type {
   SubagentActivation,
   SubagentActivationSpec,
   SubagentActivationGuard,
+  SubagentModelSwitchGuard,
   SubagentInterruptAuthority,
   SubagentProvider,
   SubagentResult,
@@ -212,6 +214,7 @@ export class SubagentRuntime extends TypertRemoteService {
   private providers = new Map<string, SubagentProvider>()
   private readonly activationGuards = new Set<SubagentActivationGuard>()
   private manager: SubagentManager | undefined
+  private readonly modelSwitchGuards = new Set<SubagentModelSwitchGuard>()
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
    * keys its carrier by this exact service instance, whose own context filter
@@ -342,6 +345,31 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Register an effect-owned synchronous check for child model switches.
+   * @param owner - context owning the check and its disposal.
+   * @param guard - check invoked after lineage validation and before selection.
+   * @returns the effect disposer.
+   */
+  registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- removal is synchronous; the fiber also exposes an awaitable disposer.
+    return owner.effect(() => {
+      let active = true
+      const owned: SubagentModelSwitchGuard = (parent, child, selection) => {
+        owner.fiber.assertActive()
+        if (!active) throw new Error('model switch policy was removed')
+        const check = guard(parent, child, selection)
+        return () => {
+          owner.fiber.assertActive()
+          if (!active) throw new Error('model switch policy was removed')
+          check()
+        }
+      }
+      this.modelSwitchGuards.add(owned)
+      return () => { active = false; this.modelSwitchGuards.delete(owned) }
+    }, 'subagents.registerModelSwitchGuard()')
+  }
+
+  /**
    * Join progressing descendants without cancelling them. Idle descendants whose
    * inboxes require a later wake stay resident and do not delay host completion.
    * @param parent - the exact parent whose descendant work is observed.
@@ -432,6 +460,17 @@ export class SubagentRuntime extends TypertRemoteService {
    *   itself, or is not a live ancestor of the target.
    */
   selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void {
+    this.beginModelSwitch(targetSessionId, selection, authority)()
+  }
+
+  /**
+   * Capture live lineage and policy before asynchronous model preflight.
+   * @param targetSessionId - live target child.
+   * @param selection - requested complete route.
+   * @param authority - exact live ancestor.
+   * @returns a synchronous recheck and selection commit.
+   */
+  beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void {
     const agents = this.ctx.get('agents')
     const caller = authority.agent
     if (agents?.get(caller.id) !== caller) {
@@ -451,10 +490,13 @@ export class SubagentRuntime extends TypertRemoteService {
       )
     }
     const visited = new Set<SessionId>([target.id])
+    const lineage: Agent[] = [target]
     let parentId = target.session.header.parentSession
     while (parentId !== undefined && parentId !== caller.id && !visited.has(parentId)) {
       visited.add(parentId)
-      parentId = agents.get(parentId)?.session.header.parentSession
+      const ancestor = agents.get(parentId)
+      if (ancestor !== undefined) lineage.push(ancestor)
+      parentId = ancestor?.session.header.parentSession
     }
     if (parentId !== caller.id) {
       throw new SubagentError(
@@ -462,7 +504,34 @@ export class SubagentRuntime extends TypertRemoteService {
         'UNAUTHORIZED',
       )
     }
-    target.model.select(selection)
+    const directParentId = target.session.header.parentSession
+    const directParent = directParentId === undefined ? undefined : agents.get(directParentId)
+    const selected = Object.freeze({ ...selection })
+    const initialGuards = [...this.modelSwitchGuards]
+    const checks = new Map<SubagentModelSwitchGuard, () => void>()
+    const check = (): void => {
+      for (const guard of [...new Set([...initialGuards, ...this.modelSwitchGuards])]) {
+        if (!checks.has(guard)) checks.set(guard, guard(directParent, target, selected))
+      }
+      for (const verify of checks.values()) verify()
+      if ([...this.modelSwitchGuards].some(guard => !checks.has(guard))) {
+        throw new Error('model switch policy changed during evaluation')
+      }
+      this.ctx.fiber.assertActive()
+      const currentAgents = this.ctx.get('agents')
+      if (currentAgents?.get(caller.id) !== caller || lineage.some(agent => currentAgents.get(agent.id) !== agent)
+        || (directParentId !== undefined && currentAgents.get(directParentId) !== directParent)) {
+        throw new SubagentError('model switch authority changed during policy evaluation', 'UNAUTHORIZED')
+      }
+    }
+    check()
+    let consumed = false
+    return () => {
+      if (consumed) throw new Error('model switch admission was already consumed')
+      consumed = true
+      check()
+      target.model.select(selected)
+    }
   }
 
   /**

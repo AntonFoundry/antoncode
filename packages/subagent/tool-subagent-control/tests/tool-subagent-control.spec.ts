@@ -18,6 +18,8 @@ import type { GenerateOptions, LlmModelReasoningInfo, LlmResolvedModelInfo, Stre
 import { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as tool from '../src/index.ts'
+import SubagentModelSelectionConfig from '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import { parkParent } from './park-parent.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 import { loadStoredSession } from '../../subagent/tests/persistence-helpers.ts'
@@ -605,6 +607,90 @@ describe('dsh-tool-subagent-control set_agent_model', () => {
       model: 'replacement',
       reasoningEffort: 'low',
     })
+    await waitNoActivation(ctx, started.childId)
+  })
+
+  it.each(['revoked', 'cancelled'] as const)('does not commit a switch when preflight is %s', async (outcome) => {
+    const release = Promise.withResolvers<undefined>()
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('first turn'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    const settings = await liveConfig(ctx, SubagentModelSelectionConfig)
+    await settings.update({ enabled: true, allowedModels: [{ provider: 'mock', model: 'mock' }, { provider: 'alternate', model: 'replacement' }] })
+    ctx.llm.registerAdapter(['alternate'], adapter)
+    const started = await ctx.subagents.startActivation({
+      delivery: 'parent', provider: 'spawn', label: 'long work',
+      request: { prompt: [{ type: 'text', text: 'long work' }], parent }, signal: testToolSignal,
+    })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)!
+    const resolve = adapter.resolveModel.bind(adapter)
+    vi.spyOn(adapter, 'resolveModel').mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await proceed.promise
+      return resolve(...args)
+    })
+    const controller = new AbortController()
+    const pending = callTool(ctx, 'set_agent_model', { agent_id: started.childId, provider: 'alternate', model: 'replacement' }, parent, controller.signal)
+    await entered.promise
+    if (outcome === 'revoked') await settings.update({ enabled: false, allowedModels: [] })
+    else controller.abort(new Error('cancelled'))
+    proceed.resolve(undefined)
+    expect((await pending).isError).toBe(true)
+    expect(child.session.snapshotEvents().filter(event => event.type === 'model/selection')).toHaveLength(0)
+    release.resolve(undefined)
+    await waitNoActivation(ctx, started.childId)
+  })
+
+  it('does not dispatch an unapproved model after a rejected switch', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('first turn'), gate: release.promise },
+      { chunks: textResponse('continued') },
+    ], { efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }] })
+    const { ctx, parent } = await setupWith(adapter)
+    await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: [{ provider: 'mock', model: 'mock' }] })
+    ctx.llm.registerAdapter(['alternate'], adapter)
+    const started = await ctx.subagents.startActivation({
+      delivery: 'parent', provider: 'spawn', label: 'long work',
+      request: { prompt: [{ type: 'text', text: 'long work' }], parent }, signal: testToolSignal,
+    })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)!
+    const result = await callTool(ctx, 'set_agent_model', {
+      agent_id: started.childId, provider: 'alternate', model: 'replacement', reasoning_effort: 'low',
+    }, parent)
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('not allowed for this Session')
+    expect(child.session.snapshotEvents().filter(event => event.type === 'model/selection')).toHaveLength(0)
+    expect((await callTool(ctx, 'send_message', { agent_id: started.childId, message: 'continue' }, parent)).isError).toBe(false)
+    release.resolve(undefined)
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) }, { timeout: 5_000 })
+    expect(adapter.requests[1]).toMatchObject({ provider: 'mock', model: 'mock' })
+    await waitNoActivation(ctx, started.childId)
+  })
+
+  it('rejects an unrelated caller before resolving the requested model', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('first turn'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    ctx.llm.registerAdapter(['alternate'], adapter)
+    const started = await ctx.subagents.startActivation({
+      delivery: 'parent', provider: 'spawn', label: 'long work',
+      request: { prompt: [{ type: 'text', text: 'long work' }], parent }, signal: testToolSignal,
+    })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)!
+    const stranger = await ctx.agentLoop.create(SessionId('switch-stranger'), { provider: 'mock', model: 'mock' })
+    const lookup = vi.spyOn(adapter, 'resolveModel')
+    const result = await callTool(ctx, 'set_agent_model', {
+      agent_id: started.childId, provider: 'alternate', model: 'replacement',
+    }, stranger)
+    expect(result.isError).toBe(true)
+    expect(lookup).not.toHaveBeenCalled()
+    expect(child.session.snapshotEvents().filter(event => event.type === 'model/selection')).toHaveLength(0)
+    release.resolve(undefined)
     await waitNoActivation(ctx, started.childId)
   })
 

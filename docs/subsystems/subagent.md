@@ -58,6 +58,18 @@ type SubagentActivationGuard = (spec: SubagentActivationSpec, provider: Subagent
 ```
 
 ```ts type-equiv
+/**
+ * Capture a model switch policy check after lineage authorization. The returned
+ * check runs immediately and before recording, including after asynchronous preflight.
+ * @param parent - exact live direct parent, or undefined when unavailable.
+ * @param child - exact live target Agent.
+ * @param selection - requested provider, model, and optional effort.
+ * @returns a synchronous policy recheck.
+ */
+type SubagentModelSwitchGuard = (parent: Agent | undefined, child: Agent, selection: Readonly<ModelSelection>) => () => void
+```
+
+```ts type-equiv
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 interface SubagentActivation {
   /** Stable identity of the child. */
@@ -540,6 +552,14 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
 registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void
 
 /**
+ * Register an effect-owned synchronous check for child model switches.
+ * @param owner - context owning the check and its disposal.
+ * @param guard - check invoked after lineage validation and before selection.
+ * @returns the effect disposer.
+ */
+registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void
+
+/**
  * Join progressing descendants without cancelling them. Idle descendants whose
  * inboxes require a later wake stay resident and do not delay host completion.
  * @param parent - the exact parent whose descendant work is observed.
@@ -594,6 +614,15 @@ interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): vo
  *   itself, or is not a live ancestor of the target.
  */
 selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void
+
+/**
+ * Capture live lineage and policy before asynchronous model preflight.
+ * @param targetSessionId - live target child.
+ * @param selection - requested complete route.
+ * @param authority - exact live ancestor.
+ * @returns a synchronous recheck and selection commit.
+ */
+beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void
 
 /**
  * Close subagent admission below exact live parent Agents, stop only their
