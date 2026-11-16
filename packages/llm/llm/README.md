@@ -29,6 +29,8 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 
 Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter; the service has no provider wire code. Its only configuration is the live-catalog cadence described below.
 
+`stream(options, checkRoute)` and a prepared call's `stream(options, checkRoute)` accept an optional synchronous, process-local route check. It receives a frozen provider/model pair before the `llm/stream` waterfall and again immediately before adapter handoff, after preparation. A thrown denial propagates rather than becoming a provider failure chunk. The capability is not serialized or added to the request; omitted checks retain existing behavior. A middleware that short-circuits the waterfall or starts an independent nested call owns that call and its authorization. Adapter handoff does not cancel provider I/O already started, and an adapter may perform further asynchronous work after handoff.
+
 ### Live model catalogs and the refresh cadence
 
 An adapter's own catalog is a build artifact: it is accurate on the packaging date and drifts as the vendor publishes and retires models. A provider route therefore registers a **catalog source** with `ctx.llm.registerModelCatalog(route, upstream, fetchModels)`, and the service refreshes every registered upstream on `catalogRefreshMs` (default one hour), plus one deferred refresh shortly after the first source registers.

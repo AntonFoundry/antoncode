@@ -50,6 +50,52 @@ interface AgentHandle {
 
 `AgentFactory` is the creation interface behind the registry: the loop registers its factory via `ctx.agents.setFactory()`, so consumers use `ctx.agents` without depending on the concrete loop package. A runtime child creator sets `options.parentAgent`; the registry passes the options and caller Context to the factory without deriving one from the other. The exact `create`/`resume` signatures and rollback contracts are in the [generated section](#ctxagents--agentregistry) below.
 
+## Request-route admission
+
+A route policy factory captures the exact live request Agent and its runtime owner. Consumers invoke the captured check for each proposed route and at their dispatch cutoff; capturing a check does not intercept requests. An unpublished Agent setup can register a marker that requires a named guard if the key is known at publication; the registry can also add and query requirements on an exact live Agent entry. Published requirements survive the policy owner's reload or disabling until that entry detaches. Factories, checks, and final verifiers are synchronous and must not mutate the supplied or runtime state. `AgentRouteDeniedError` identifies a rejected route candidate; other errors can indicate unavailable authorization or lifecycle failures.
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
+```ts type-equiv
+/**
+ * Process-local synchronous admission for an exact candidate request route.
+ * Throwing rejects the route; this capability must not be persisted or sent over a wire.
+ * @param route - exact provider and model proposed for the request.
+ */
+type AgentRequestRouteAdmission = (route: Readonly<Pick<ModelSelection, 'provider' | 'model'>>) => void
+```
+
+Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index.ts)
+
+```ts type-equiv
+/**
+ * Capture one Agent's operation-local route policy before asynchronous work.
+ * Factories, checks, and optional final verifiers must be synchronous and must
+ * not mutate policy, registry topology, Agent state, or the supplied route.
+ * @param agent - exact live request-owning Agent.
+ * @param parent - exact live runtime owner, or undefined for a runtime root.
+ * @returns a route check that may return a pure final verifier; throwing denies admission.
+ */
+type AgentRequestRouteGuard = (
+  agent: Agent, parent: Agent | undefined,
+) => (route: Readonly<Pick<ModelSelection, 'provider' | 'model'>>) => (() => void) | void
+```
+
+```ts type-equiv
+/** A policy rejected one candidate route; authorization failures use other errors. */
+class AgentRouteDeniedError extends Error {
+  readonly code = 'AGENT_ROUTE_DENIED'
+
+  /**
+   * @param message - actionable denial without confidential policy data.
+   */
+  constructor(message: string) {
+    super(message)
+    this.name = 'AgentRouteDeniedError'
+  }
+}
+```
+
 ## The agent handle
 
 `Agent` is the surface every plugin (UI, hooks, orchestrators) programs against; `ctx.agents.get(id)` returns it, and the [initiator scope](#initiating-agent) carries it. The concrete implementation is package-internal to dsh-agent-loop; nothing outside the loop depends on it. The unified `send` method exposes target and wakeup routing directly; `followup`, `steer`, and `inject` are fixed-preset aliases.
@@ -379,7 +425,7 @@ Pre-step decisions use the same identified `UserMessage` type as durable user-ro
 
 Source: [`packages/core/agent/src/types.ts`](../../packages/core/agent/src/types.ts)
 
-`agent/model-selection` resolves the effective route before route-aware tool and prompt admission. Its payload carries `agent`, `turn`, `step`, `requestedSelection: Readonly<ModelSelection>`, `messages: readonly UserMessage[]`, and `signal`; its fallback returns `requestedSelection`. `messages` is an immutable clone of claimed user input not yet admitted to the durable surface; alternate-fit policies must include it alongside retained history. The candidate comes from the current Session choice, which can be the last-used route. A listener returns the effective selection without changing `AgentModel` selection precedence. Cancellation prevents admission after the waterfall settles.
+`agent/model-selection` resolves the effective route before route-aware tool and prompt admission. Its payload carries `agent`, `turn`, `step`, `requestedSelection: Readonly<ModelSelection>`, `messages: readonly UserMessage[]`, `signal`, and an optional process-local `admitRoute` check; its fallback returns `requestedSelection`. `messages` is an immutable clone of claimed user input not yet admitted to the durable surface; alternate-fit policies must include it alongside retained history. The candidate comes from the current Session choice, which can be the last-used route. A listener returns the effective selection without changing `AgentModel` selection precedence. Cancellation prevents admission after the waterfall settles.
 
 `agent/pre-step` receives one payload carrying the exclusive claimed batch (`messages`), the proposed step's coordinates (`turn`, `step`), the effective `modelSelection`, and the current turn's cancellation `signal`. The initial proposal runs inside an open turn before any step; a tool continuation may submit an empty claimed batch between steps:
 
@@ -398,6 +444,8 @@ type PreStepDecision =
 ```
 
 `agent/request-error` handles a failed model-request attempt before its step closes, or an exact `LlmError` with code `MODEL_UNAVAILABLE` thrown by `llm.prepareCall()` before input admission. Its `provider`, `model`, and `modelSelection` identify the failed route and effective effort; a precommit rejection has no resolved adapter defaults. Required `pendingMessages: readonly UserMessage[]` contains an immutable accepted-but-not-admitted batch for first-attempt preparation failure and is empty for streamed failures. Alternate-fit policies must include that batch alongside durable history.
+
+The emitter can supply `admitRoute` on `agent/model-selection`, `agent/request-prepared`, and `agent/request-error`; absence adds no admission check. The capability is process-local and must not be persisted or sent over a wire. Recovery and selection policies can check a candidate before acting on it.
 
 Listeners can repair durable state or await policy work while the turn's signal is still live. A handling listener returns `{ kind: 'retry' }` to reuse the selection and assembly, or `{ kind: 'retry-route', selection }` to use another complete selection, without calling `next()`; the default `undefined` leaves the failure terminal. A route retry reassembles target tools and prompt, binds a fresh prepared call, and applies ordinary capability checks and request logging without repeating `agent/pre-step` or user admission. A precommit route retry keeps first admission pending and commits accepted users once on the target. The unavailable route creates neither a request header nor an `assistant/attempt`, because no dispatch occurred; the recovery policy logs its failover fact. Only that `prepareCall()` failure enters recovery: middleware failures and other preparation errors, including authentication and context failures, remain terminal. Neither retry action records a manual model choice.
 
@@ -855,6 +903,57 @@ enter(agent: Agent, owner: Agent | undefined): () => void
 async announce(agent: Agent, source: SessionStartSource, signal?: AbortSignal): Promise<void>
 
 /**
+ * Register an effect-owned request-route policy factory. Disposing a captured
+ * registration invalidates pending checks, while later checks capture new registrations.
+ * @param owner - context owning this registration.
+ * @param guard - synchronous policy factory; see {@link AgentRequestRouteGuard}.
+ * @param key - optional unique provider key for entries requiring this guard.
+ * @returns the effect disposer.
+ */
+registerRequestRouteGuard(owner: Context, guard: AgentRequestRouteGuard, key?: string): () => void
+
+/**
+ * Mark an unpublished Agent to require a named route policy if that key has
+ * been registered in this registry by publication time. The marker is scoped
+ * to the supplied Agent context and removed on disposal; the published entry's
+ * requirement persists until that entry detaches, including across policy reload.
+ * @param owner - Agent setup context owning the unpublished marker.
+ * @param agent - exact unpublished Agent instance.
+ * @param key - unique nonempty policy-provider key.
+ * @returns the effect disposer.
+ */
+requireRequestRouteGuardIfKnown(owner: Context, agent: Agent, key: string): () => void
+
+/**
+ * Check whether one exact live Agent entry requires a named policy.
+ * @param agent - exact live Agent whose requirement is queried.
+ * @param key - policy-provider key.
+ * @returns true only when the entry carries this requirement.
+ * @throws if the Agent is not the exact live registry entry.
+ */
+hasRequiredRequestRouteGuard(agent: Agent, key: string): boolean
+
+/**
+ * Require one named route policy for an exact live Agent entry. Requirements are
+ * idempotent and survive policy owner reload or disabling until this entry detaches.
+ * A replacement Agent with the same id starts with no inherited requirements.
+ * @param agent - exact live Agent whose entry requires the policy.
+ * @param key - unique nonempty policy-provider key.
+ */
+requireRequestRouteGuard(agent: Agent, key: string): void
+
+/**
+ * Capture route admission for an exact registered Agent before an asynchronous
+ * request attempt. Runtime roots have no parent; a detached runtime owner fails
+ * closed rather than turning its child into a root. Checks must be invoked on
+ * every proposed route and again at each consumer's final dispatch cutoff.
+ * This capability does not itself intercept requests or enforce any policy.
+ * @param agent - exact live Agent whose operation is admitted.
+ * @returns a synchronous route check; throw prevents the caller's operation.
+ */
+captureRequestRouteAdmission(agent: Agent): AgentRequestRouteAdmission
+
+/**
  * Look up a live agent.
  * @param id - the shared agent/session id to look up.
  * @returns the agent, or undefined when no live agent has that id.
@@ -1070,12 +1169,13 @@ Resolve an effective model before admitting route-dependent tools and prompt sec
  * @param payload.turn - the turn containing the proposed step.
  * @param payload.step - the proposed step number.
  * @param payload.requestedSelection - current model candidate, which may be the last-used route.
+ * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
  * @param payload.messages - immutable claimed user input not yet admitted to the durable surface.
  * @param payload.signal - the turn abort signal.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/model-selection'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>
+'agent/model-selection'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>
 ```
 
 Types: [Scoped](scope.md) · [UserMessage](session.md)
@@ -1139,11 +1239,12 @@ Handle one failed model-request attempt before the loop retries or closes its st
  * empty after admission or when no input is pending.
  * @param payload.failure - serializable facts normalized at the final adapter boundary.
  * @param payload.retryPolicy - the policy of the adapter registration that served the failed request.
+ * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
  * @param payload.signal - the turn abort signal.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
+'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
 ```
 
 Types: [LlmFailure](llm-streaming.md) · [ResolvedRetryPolicy](llm-streaming.md) · [Scoped](scope.md) · [UserMessage](session.md)
@@ -1166,6 +1267,7 @@ Run preflight after route and header logging, before messages are frozen. Listen
  * @param payload.provider - resolved provider route.
  * @param payload.model - resolved provider model id.
  * @param payload.contextWindow - adapter-reported capacity, when available.
+ * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
  * @param payload.messages - derived messages for the pending request.
  * @param payload.routeRecovery - true for an automatic route alternative; listeners must not compact admitted input.
  * Absent permits ordinary preflight surface changes.
@@ -1173,7 +1275,7 @@ Run preflight after route and header logging, before messages are frozen. Listen
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode serial
  */
-'agent/request-prepared'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true }): Promise<void>
+'agent/request-prepared'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true; admitRoute?: AgentRequestRouteAdmission }): Promise<void>
 ```
 
 Types: [Message](llm-streaming.md) · [Scoped](scope.md)

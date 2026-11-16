@@ -14,6 +14,14 @@ import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepse
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
 import type { Agent, InboxTarget, ModelSelection } from './types.ts'
 export type { Agent } from './types.ts'
+
+/**
+ * Process-local synchronous admission for an exact candidate request route.
+ * Throwing rejects the route; this capability must not be persisted or sent over a wire.
+ * @param route - exact provider and model proposed for the request.
+ */
+export type AgentRequestRouteAdmission = (route: Readonly<Pick<ModelSelection, 'provider' | 'model'>>) => void
+
 import type {} from '@deepseek-ai/dsh-system-prompt'
 declare module '@deepseek-ai/dsh-system-prompt' {
   interface AssembleContext {
@@ -394,6 +402,7 @@ declare module '@deepseek-ai/cordis' {
      * @param payload.provider - resolved provider route.
      * @param payload.model - resolved provider model id.
      * @param payload.contextWindow - adapter-reported capacity, when available.
+     * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
      * @param payload.messages - derived messages for the pending request.
      * @param payload.routeRecovery - true for an automatic route alternative; listeners must not compact admitted input.
      * Absent permits ordinary preflight surface changes.
@@ -401,7 +410,7 @@ declare module '@deepseek-ai/cordis' {
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode serial
      */
-    'agent/request-prepared'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true }): Promise<void>
+    'agent/request-prepared'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true; admitRoute?: AgentRequestRouteAdmission }): Promise<void>
     /**
      * Resolve an effective model before admitting route-dependent tools and prompt sections.
      * Does not record a manual model choice. The fallback returns the requested candidate unchanged.
@@ -409,12 +418,13 @@ declare module '@deepseek-ai/cordis' {
      * @param payload.turn - the turn containing the proposed step.
      * @param payload.step - the proposed step number.
      * @param payload.requestedSelection - current model candidate, which may be the last-used route.
+     * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
      * @param payload.messages - immutable claimed user input not yet admitted to the durable surface.
      * @param payload.signal - the turn abort signal.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/model-selection'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>
+    'agent/model-selection'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>
     /**
      * Handle one failed model-request attempt before the loop retries or closes
      * its step. A listener returns `{ kind: 'retry' }` to repeat the effective route,
@@ -439,11 +449,12 @@ declare module '@deepseek-ai/cordis' {
      * empty after admission or when no input is pending.
      * @param payload.failure - serializable facts normalized at the final adapter boundary.
      * @param payload.retryPolicy - the policy of the adapter registration that served the failed request.
+     * @param payload.admitRoute - process-local route admission, when provided by the emitter; absence adds no admission check.
      * @param payload.signal - the turn abort signal.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
+    'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
     /**
      * Process-local assistant-stream publication. Chunk frames are transient;
      * the loop appends one final v2 `assistant/message` or `assistant/attempt`

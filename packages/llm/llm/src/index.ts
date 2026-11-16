@@ -174,6 +174,9 @@ export function assertUsableApiKey(raw: string, pkg: string, ref: string): strin
   )
 }
 
+/** Synchronous process-local authorization of an exact model route. Throw to deny dispatch. */
+export type LlmRouteCheck = (route: Readonly<{ provider: string; model: string }>) => void
+
 /** One model call whose config and adapter registration were resolved together. */
 export interface PreparedLlmCall {
   /** Detached, deep-frozen config with any adapter-owned default materialized. */
@@ -195,9 +198,10 @@ export interface PreparedLlmCall {
    * preparation. The request's call-config fields must match {@link config};
    * reuse or mismatch fails with `INVALID_PREPARED_CALL`.
    * @param options - fully assembled request carrying the prepared config.
+   * @param checkRoute - optional process-local authorization before middleware and adapter handoff.
    * @returns the chunk stream, including the `llm/stream` waterfall.
    */
-  stream(options: GenerateOptions): AsyncIterable<StreamChunk>
+  stream(options: GenerateOptions, checkRoute?: LlmRouteCheck): AsyncIterable<StreamChunk>
 }
 
 /** One adapter-owned model-resolution generation bound to its eventual stream call. */
@@ -1138,7 +1142,7 @@ export class LlmRuntime extends TypertRemoteService {
         : { inputModalities: Object.freeze([...modelInfo.inputModalities]) },
       ...modelInfo.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: modelInfo.systemPromptUpdate },
       ...modelInfo.toolUpdate === undefined ? {} : { toolUpdate: modelInfo.toolUpdate },
-      stream: (options: GenerateOptions): AsyncIterable<StreamChunk> => {
+      stream: (options: GenerateOptions, checkRoute?: LlmRouteCheck): AsyncIterable<StreamChunk> => {
         if (dispatched) {
           throw new LlmError('a prepared LLM call can only be dispatched once', 'INVALID_PREPARED_CALL')
         }
@@ -1154,7 +1158,7 @@ export class LlmRuntime extends TypertRemoteService {
           config: resolvedConfig,
           modelInfo,
           dispatch: options => adapterCall.stream(options),
-        })
+        }, checkRoute)
       },
     })
   }
@@ -1210,8 +1214,11 @@ export class LlmRuntime extends TypertRemoteService {
   private async * adapterStream(
     options: GenerateOptions,
     prepared?: PreparedDispatch,
+    checkRoute?: LlmRouteCheck,
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
+    let handoff: (() => AsyncIterator<StreamChunk>) | undefined
+    let handoffRoute = Object.freeze({ provider: options.provider, model: options.model })
     try {
       const registration = prepared?.registration ?? this.registration(options.provider)
       const adapter = registration.adapter
@@ -1261,8 +1268,23 @@ export class LlmRuntime extends TypertRemoteService {
         }
         if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions)
       }
-      const stream = dispatch(this.forAdapter(projectedOptions, adapter))
-      iterator = stream[Symbol.asyncIterator]()
+      let adapterOptions = this.forAdapter(projectedOptions, adapter)
+      if (checkRoute !== undefined) {
+        handoffRoute = Object.freeze({ provider: adapterOptions.provider, model: adapterOptions.model })
+        adapterOptions = Object.freeze({ ...adapterOptions, provider: handoffRoute.provider, model: handoffRoute.model })
+      }
+      handoff = () => dispatch(adapterOptions)[Symbol.asyncIterator]()
+    } catch (error: unknown) {
+      yield adapterFailureChunk(error, options.signal)
+      return
+    }
+    if (checkRoute !== undefined) {
+      options.signal?.throwIfAborted()
+      checkRoute(handoffRoute)
+      options.signal?.throwIfAborted()
+    }
+    try {
+      iterator = handoff()
     } catch (error: unknown) {
       yield adapterFailureChunk(error, options.signal)
       return
@@ -1307,21 +1329,37 @@ export class LlmRuntime extends TypertRemoteService {
    * finish chunks; middleware, nested-call, cleanup, and consumer failures
    * remain thrown.
    * @param options - the full request; `options.provider` selects the adapter.
+   * @param checkRoute - optional process-local authorization before middleware and adapter handoff.
    * @returns the chunk stream, possibly wrapped by `llm/stream` listeners.
    */
-  stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    return this.streamWithRegistration(options)
+  stream(options: GenerateOptions, checkRoute?: LlmRouteCheck): AsyncIterable<StreamChunk> {
+    return this.streamWithRegistration(options, undefined, checkRoute)
   }
 
   private streamWithRegistration(
     options: GenerateOptions,
     prepared?: PreparedDispatch,
+    checkRoute?: LlmRouteCheck,
   ): AsyncIterable<StreamChunk> {
+    if (checkRoute !== undefined) {
+      options.signal?.throwIfAborted()
+      const route = Object.freeze({ provider: options.provider, model: options.model })
+      checkRoute(route)
+      options.signal?.throwIfAborted()
+      if (options.provider !== route.provider || options.model !== route.model) {
+        throw new Error('LLM route changed during authorization')
+      }
+      const providerDescriptor = Object.getOwnPropertyDescriptor(options, 'provider')
+      const modelDescriptor = Object.getOwnPropertyDescriptor(options, 'model')
+      if (!Object.isFrozen(options) || providerDescriptor?.value !== route.provider || modelDescriptor?.value !== route.model) {
+        options = Object.freeze({ ...options, provider: route.provider, model: route.model })
+      }
+    }
     return this.ctx.waterfall(
       this,
       'llm/stream',
       options,
-      () => this.adapterStream(options, prepared),
+      () => this.adapterStream(options, prepared, checkRoute),
     )
   }
 }

@@ -14,8 +14,8 @@ import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { installTurnArchiveAdmission } from './archive-admission.ts'
-import type { Agent, TurnBoundaryProjection } from './types.ts'
-import type { AgentOptions, SessionStartSource } from './runtime-types.ts'
+import type { Agent, ModelSelection, TurnBoundaryProjection } from './types.ts'
+import type { AgentOptions, AgentRequestRouteAdmission, SessionStartSource } from './runtime-types.ts'
 import { turnBoundaryProjectionDefinition } from './projection.ts'
 
 export * from './runtime-types.ts'
@@ -221,10 +221,38 @@ interface AgentEntry {
   /** Runtime creator-agent ownership; independent of durable session lineage. */
   readonly owner: Agent | undefined
   readonly carrier: Scoped<Agent>
+  /** Required provider keys survive provider reload for this entry only. */
+  readonly requiredRouteGuards: Set<string>
+  routeRequirementsRevision: number
   announced: boolean
   announcing: boolean
   detachRequested: boolean
 }
+
+/** A policy rejected one candidate route; authorization failures use other errors. */
+export class AgentRouteDeniedError extends Error {
+  readonly code = 'AGENT_ROUTE_DENIED'
+
+  /**
+   * @param message - actionable denial without confidential policy data.
+   */
+  constructor(message: string) {
+    super(message)
+    this.name = 'AgentRouteDeniedError'
+  }
+}
+
+/**
+ * Capture one Agent's operation-local route policy before asynchronous work.
+ * Factories, checks, and optional final verifiers must be synchronous and must
+ * not mutate policy, registry topology, Agent state, or the supplied route.
+ * @param agent - exact live request-owning Agent.
+ * @param parent - exact live runtime owner, or undefined for a runtime root.
+ * @returns a route check that may return a pure final verifier; throwing denies admission.
+ */
+export type AgentRequestRouteGuard = (
+  agent: Agent, parent: Agent | undefined,
+) => (route: Readonly<Pick<ModelSelection, 'provider' | 'model'>>) => (() => void) | void
 
 /** One tracked boundary plus its inherited nesting chain. */
 interface InitiatorRun {
@@ -254,6 +282,11 @@ export class AgentRegistry extends Service {
 
   private turnBoundaryProjectionHandle!: ProjectionHandle<TurnBoundaryProjection>
   private store = new Map<SessionId, AgentEntry>()
+  private readonly requestRouteGuards = new Set<AgentRequestRouteGuard>()
+  private readonly namedRequestRouteGuards = new Map<string, AgentRequestRouteGuard>()
+  private readonly knownRequestRouteGuardKeys = new Set<string>()
+  private readonly pendingRequestRouteGuards = new WeakMap<Agent, Set<string>>()
+  private requestRouteGuardRevision = 0
   private factory: FactorySlot | undefined
   private readonly initiators = new AsyncLocalStorage<Agent | undefined>()
   private readonly initiatorRuns = new AsyncLocalStorage<InitiatorRun>()
@@ -495,6 +528,10 @@ export class AgentRegistry extends Service {
       agent,
       owner,
       carrier,
+      requiredRouteGuards: new Set(
+        [...this.pendingRequestRouteGuards.get(agent) ?? []].filter(key => this.knownRequestRouteGuardKeys.has(key)),
+      ),
+      routeRequirementsRevision: 0,
       announced: false,
       announcing: false,
       detachRequested: false,
@@ -580,6 +617,172 @@ export class AgentRegistry extends Service {
     } finally {
       entry.announcing = false
       if (entry.detachRequested) this.detachEntered(entry)
+    }
+  }
+
+  /**
+   * Register an effect-owned request-route policy factory. Disposing a captured
+   * registration invalidates pending checks, while later checks capture new registrations.
+   * @param owner - context owning this registration.
+   * @param guard - synchronous policy factory; see {@link AgentRequestRouteGuard}.
+   * @param key - optional unique provider key for entries requiring this guard.
+   * @returns the effect disposer.
+   */
+  registerRequestRouteGuard(owner: Context, guard: AgentRequestRouteGuard, key?: string): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- the synchronous disposer is also awaitable.
+    return owner.effect(() => {
+      if (key !== undefined && (key.trim().length === 0 || this.namedRequestRouteGuards.has(key))) {
+        throw new Error('request-route policy key is empty or already registered')
+      }
+      let active = true
+      const owned: AgentRequestRouteGuard = (agent, parent) => {
+        owner.fiber.assertActive()
+        if (!active) throw new Error('agent request-route policy was removed')
+        const check = guard(agent, parent)
+        return (route) => {
+          owner.fiber.assertActive()
+          if (!active) throw new Error('agent request-route policy was removed')
+          const verify = check(route)
+          if (verify === undefined) return
+          return () => {
+            owner.fiber.assertActive()
+            if (!active) throw new Error('agent request-route policy was removed')
+            verify()
+          }
+        }
+      }
+      this.requestRouteGuards.add(owned)
+      if (key !== undefined) {
+        this.namedRequestRouteGuards.set(key, owned)
+        this.knownRequestRouteGuardKeys.add(key)
+      }
+      this.requestRouteGuardRevision++
+      return () => {
+        active = false
+        this.requestRouteGuards.delete(owned)
+        if (key !== undefined && this.namedRequestRouteGuards.get(key) === owned) this.namedRequestRouteGuards.delete(key)
+        this.requestRouteGuardRevision++
+      }
+    }, 'agents.registerRequestRouteGuard()')
+  }
+
+  /**
+   * Mark an unpublished Agent to require a named route policy if that key has
+   * been registered in this registry by publication time. The marker is scoped
+   * to the supplied Agent context and removed on disposal; the published entry's
+   * requirement persists until that entry detaches, including across policy reload.
+   * @param owner - Agent setup context owning the unpublished marker.
+   * @param agent - exact unpublished Agent instance.
+   * @param key - unique nonempty policy-provider key.
+   * @returns the effect disposer.
+   */
+  requireRequestRouteGuardIfKnown(owner: Context, agent: Agent, key: string): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup is also awaitable.
+    return owner.effect(() => {
+      this.ctx.fiber.assertActive()
+      if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
+      if (key.trim().length === 0) throw new Error('request-route policy key is empty')
+      if (this.store.get(agent.id)?.agent === agent) throw new Error('request-route marker requires an unpublished Agent')
+      const keys = this.pendingRequestRouteGuards.get(agent) ?? new Set<string>()
+      if (keys.has(key)) throw new Error('request-route marker already exists for this Agent')
+      keys.add(key)
+      this.pendingRequestRouteGuards.set(agent, keys)
+      return () => {
+        keys.delete(key)
+        if (keys.size === 0) this.pendingRequestRouteGuards.delete(agent)
+      }
+    }, 'agents.requireRequestRouteGuardIfKnown()')
+  }
+
+  /**
+   * Check whether one exact live Agent entry requires a named policy.
+   * @param agent - exact live Agent whose requirement is queried.
+   * @param key - policy-provider key.
+   * @returns true only when the entry carries this requirement.
+   * @throws if the Agent is not the exact live registry entry.
+   */
+  hasRequiredRequestRouteGuard(agent: Agent, key: string): boolean {
+    const entry = this.store.get(agent.id)
+    if (entry?.agent !== agent) throw new Error('request-route requirement needs the exact live Agent')
+    return entry.requiredRouteGuards.has(key)
+  }
+
+  /**
+   * Require one named route policy for an exact live Agent entry. Requirements are
+   * idempotent and survive policy owner reload or disabling until this entry detaches.
+   * A replacement Agent with the same id starts with no inherited requirements.
+   * @param agent - exact live Agent whose entry requires the policy.
+   * @param key - unique nonempty policy-provider key.
+   */
+  requireRequestRouteGuard(agent: Agent, key: string): void {
+    this.ctx.fiber.assertActive()
+    if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
+    const entry = this.store.get(agent.id)
+    if (entry?.agent !== agent) throw new Error('request-route requirement needs the exact live Agent')
+    if (key.trim().length === 0) throw new Error('request-route policy key is empty')
+    if (!entry.requiredRouteGuards.has(key)) {
+      entry.requiredRouteGuards.add(key)
+      entry.routeRequirementsRevision++
+    }
+  }
+
+  /**
+   * Capture route admission for an exact registered Agent before an asynchronous
+   * request attempt. Runtime roots have no parent; a detached runtime owner fails
+   * closed rather than turning its child into a root. Checks must be invoked on
+   * every proposed route and again at each consumer's final dispatch cutoff.
+   * This capability does not itself intercept requests or enforce any policy.
+   * @param agent - exact live Agent whose operation is admitted.
+   * @returns a synchronous route check; throw prevents the caller's operation.
+   */
+  captureRequestRouteAdmission(agent: Agent): AgentRequestRouteAdmission {
+    this.ctx.fiber.assertActive()
+    if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
+    const entry = this.store.get(agent.id)
+    if (entry?.agent !== agent) throw new Error('request-route admission requires the exact live Agent')
+    const parent = entry.owner
+    const parentEntry = parent === undefined ? undefined : this.store.get(parent.id)
+    const assertIdentity = (): void => {
+      this.ctx.fiber.assertActive()
+      if (this.initiatorState !== 'active') throw new Error('agent request-route admission is unavailable during teardown')
+      if (this.store.get(agent.id) !== entry
+        || (parent !== undefined && (parentEntry?.agent !== parent || this.store.get(parent.id) !== parentEntry))) {
+        throw new Error('request-route admission Agent or runtime owner is no longer live')
+      }
+    }
+    assertIdentity()
+    const checks = new Map<AgentRequestRouteGuard, ReturnType<AgentRequestRouteGuard>>()
+    const capture = (): void => {
+      const revision = this.requestRouteGuardRevision
+      const requirementsRevision = entry.routeRequirementsRevision
+      for (const key of entry.requiredRouteGuards) {
+        if (!this.namedRequestRouteGuards.has(key)) throw new Error(`required request-route policy "${key}" is unavailable`)
+      }
+      for (const guard of [...this.requestRouteGuards]) {
+        if (!checks.has(guard)) checks.set(guard, guard(agent, parent))
+      }
+      if (revision !== this.requestRouteGuardRevision || requirementsRevision !== entry.routeRequirementsRevision) {
+        throw new Error('request-route policy changed during evaluation')
+      }
+    }
+    capture()
+    assertIdentity()
+    return (route) => {
+      assertIdentity()
+      const selected = Object.freeze({ provider: route.provider, model: route.model })
+      capture()
+      const revision = this.requestRouteGuardRevision
+      const requirementsRevision = entry.routeRequirementsRevision
+      const verifiers: Array<() => void> = []
+      for (const check of checks.values()) {
+        const verify = check(selected)
+        if (verify !== undefined) verifiers.push(verify)
+      }
+      for (const verify of verifiers) verify()
+      if (revision !== this.requestRouteGuardRevision || requirementsRevision !== entry.routeRequirementsRevision) {
+        throw new Error('request-route policy changed during evaluation')
+      }
+      assertIdentity()
     }
   }
 

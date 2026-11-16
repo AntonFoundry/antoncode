@@ -433,6 +433,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['if `agent` is not the exact live registry entry for its id, or its creation announcement already began (including a reentrant call from a creation listener).'],
       },
       {
+        signature: 'registerRequestRouteGuard(owner: Context, guard: AgentRequestRouteGuard, key?: string): () => void',
+        description: 'Register an effect-owned request-route policy factory. Disposing a captured registration invalidates pending checks, while later checks capture new registrations.',
+        parameters: [{ name: 'owner', description: 'context owning this registration.' }, { name: 'guard', description: 'synchronous policy factory; see {@link AgentRequestRouteGuard}.' }, { name: 'key', description: 'optional unique provider key for entries requiring this guard.' }],
+        returns: 'the effect disposer.',
+      },
+      {
+        signature: 'requireRequestRouteGuardIfKnown(owner: Context, agent: Agent, key: string): () => void',
+        description: 'Mark an unpublished Agent to require a named route policy if that key has been registered in this registry by publication time. The marker is scoped to the supplied Agent context and removed on disposal; the published entry\'s requirement persists until that entry detaches, including across policy reload.',
+        parameters: [{ name: 'owner', description: 'Agent setup context owning the unpublished marker.' }, { name: 'agent', description: 'exact unpublished Agent instance.' }, { name: 'key', description: 'unique nonempty policy-provider key.' }],
+        returns: 'the effect disposer.',
+      },
+      {
+        signature: 'hasRequiredRequestRouteGuard(agent: Agent, key: string): boolean',
+        description: 'Check whether one exact live Agent entry requires a named policy.',
+        parameters: [{ name: 'agent', description: 'exact live Agent whose requirement is queried.' }, { name: 'key', description: 'policy-provider key.' }],
+        returns: 'true only when the entry carries this requirement.',
+        throws: ['if the Agent is not the exact live registry entry.'],
+      },
+      {
+        signature: 'requireRequestRouteGuard(agent: Agent, key: string): void',
+        description: 'Require one named route policy for an exact live Agent entry. Requirements are idempotent and survive policy owner reload or disabling until this entry detaches. A replacement Agent with the same id starts with no inherited requirements.',
+        parameters: [{ name: 'agent', description: 'exact live Agent whose entry requires the policy.' }, { name: 'key', description: 'unique nonempty policy-provider key.' }],
+      },
+      {
+        signature: 'captureRequestRouteAdmission(agent: Agent): AgentRequestRouteAdmission',
+        description: 'Capture route admission for an exact registered Agent before an asynchronous request attempt. Runtime roots have no parent; a detached runtime owner fails closed rather than turning its child into a root. Checks must be invoked on every proposed route and again at each consumer\'s final dispatch cutoff. This capability does not itself intercept requests or enforce any policy.',
+        parameters: [{ name: 'agent', description: 'exact live Agent whose operation is admitted.' }],
+        returns: 'a synchronous route check; throw prevents the caller\'s operation.',
+      },
+      {
         signature: 'get(id: SessionId): Agent | undefined',
         description: 'Look up a live agent.',
         parameters: [{ name: 'id', description: 'the shared agent/session id to look up.' }],
@@ -2199,9 +2229,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a prepared config and its registration-bound stream entry point.',
       },
       {
-        signature: 'stream(options: GenerateOptions): AsyncIterable<StreamChunk>',
+        signature: 'stream(options: GenerateOptions, checkRoute?: LlmRouteCheck): AsyncIterable<StreamChunk>',
         description: 'Stream one model call as raw chunks (token-level deltas). Replay state is retained only when the same adapter instance owns its historical provider and the target provider. Final adapter selection remains fixed through asynchronous exact-model resolution and dispatch. Adapter selection, dispatch, and iteration failures become terminal `error` or `aborted` finish chunks; middleware, nested-call, cleanup, and consumer failures remain thrown.',
-        parameters: [{ name: 'options', description: 'the full request; `options.provider` selects the adapter.' }],
+        parameters: [{ name: 'options', description: 'the full request; `options.provider` selects the adapter.' }, { name: 'checkRoute', description: 'optional process-local authorization before middleware and adapter handoff.' }],
         returns: 'the chunk stream, possibly wrapped by `llm/stream` listeners.',
       },
     ],
@@ -5042,7 +5072,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/model-selection',
     mode: 'waterfall',
-    signature: '\'agent/model-selection\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>',
+    signature: '\'agent/model-selection\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; requestedSelection: Readonly<ModelSelection>; messages: readonly UserMessage[]; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>',
     summary: 'Resolve an effective model before admitting route-dependent tools and prompt sections.',
     description: 'Resolve an effective model before admitting route-dependent tools and prompt sections. Does not record a manual model choice. The fallback returns the requested candidate unchanged.',
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -5058,7 +5088,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/request-error',
     mode: 'waterfall',
-    signature: '\'agent/request-error\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>',
+    signature: '\'agent/request-error\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; modelSelection: Readonly<ModelSelection>; pendingMessages: readonly UserMessage[]; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal; admitRoute?: AgentRequestRouteAdmission }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>',
     summary: 'Handle one failed model-request attempt before the loop retries or closes its step.',
     description: 'Handle one failed model-request attempt before the loop retries or closes its step. A listener returns `{ kind: \'retry\' }` to repeat the effective route, or `{ kind: \'retry-route\', selection }` to prepare that route with fresh tool and prompt admission without admitting accepted user input again. Neither action records a manual model choice. Call `next()` to delegate; the default `undefined` leaves the failure terminal. Failed partial output is log-only and its tool calls are never executed. Exact `MODEL_UNAVAILABLE` failures from adapter call preparation also enter recovery before input admission, without a stream attempt or serving retry policy. Other preparation and middleware errors remain terminal. Either action may supply `expiresAt`, an absolute epoch-millisecond deadline retained through later recovery attempts in this step; omission preserves an existing deadline or leaves recovery unbounded. Expiry fails with `RECOVERY_EXPIRED`; user cancellation retains its abort cause.',
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -5066,7 +5096,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/request-prepared',
     mode: 'serial',
-    signature: '\'agent/request-prepared\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true }): Promise<void>',
+    signature: '\'agent/request-prepared\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; model: string; contextWindow?: number; messages: readonly Message[]; signal: AbortSignal; routeRecovery?: true; admitRoute?: AgentRequestRouteAdmission }): Promise<void>',
     summary: 'Run preflight after route and header logging, before messages are frozen.',
     description: 'Run preflight after route and header logging, before messages are frozen. Listeners may update durable state; the loop derives messages again after they settle.',
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s explicit abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -5850,6 +5880,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentPresetRow',
     declaration: 'export interface AgentPresetRow {\n    readonly id: string;\n    readonly isDefault: boolean;\n    readonly name?: string;\n    readonly description?: string;\n    readonly broken?: string;\n}',
+  },
+  {
+    name: 'AgentRequestRouteAdmission',
+    declaration: 'export type AgentRequestRouteAdmission = (route: Readonly<Pick<ModelSelection, \'provider\' | \'model\'>>) => void;',
+  },
+  {
+    name: 'AgentRequestRouteGuard',
+    declaration: 'export type AgentRequestRouteGuard = (agent: Agent, parent: Agent | undefined) => (route: Readonly<Pick<ModelSelection, \'provider\' | \'model\'>>) => (() => void) | void;',
   },
   {
     name: 'AgentResolver',
@@ -7368,6 +7406,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LlmResolvedModelInfo extends LlmModelInfo {\n    context?: LlmModelContext;\n    defaultMaxTokens?: number;\n    reasoning?: LlmModelReasoningInfo;\n    systemPromptUpdate?: SystemPromptUpdate;\n    toolUpdate?: ToolUpdate;\n}',
   },
   {
+    name: 'LlmRouteCheck',
+    declaration: 'export type LlmRouteCheck = (route: Readonly<{\n    provider: string;\n    model: string;\n}>) => void;',
+  },
+  {
     name: 'LlmRuntime',
     declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(conf /* …truncated — full shape in source */',
   },
@@ -7961,7 +8003,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreparedLlmCall',
-    declaration: 'export interface PreparedLlmCall {\n    readonly config: LlmCallConfig;\n    readonly retryPolicy: ResolvedRetryPolicy;\n    readonly context?: LlmModelContext;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly systemPromptUpdate?: SystemPromptUpdate;\n    readonly toolUpdate?: ToolUpdate;\n    readonly adapterDefaults: LlmCallConfigAdapterDefaults;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export interface PreparedLlmCall {\n    readonly config: LlmCallConfig;\n    readonly retryPolicy: ResolvedRetryPolicy;\n    readonly context?: LlmModelContext;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly systemPromptUpdate?: SystemPromptUpdate;\n    readonly toolUpdate?: ToolUpdate;\n    readonly adapterDefaults: LlmCallConfigAdapterDefaults;\n    stream(options: GenerateOptions, checkRoute?: LlmRouteCheck): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedReferencedMessage',
