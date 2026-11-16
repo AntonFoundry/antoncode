@@ -448,8 +448,10 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
 /**
  * Resolve the `auto` child-model route for one delegation task: the best
  * datasheet entry among registered providers not marked `authConfigured: false`,
- * scored against the task text. Metadata does not establish authentication or
- * model readiness. Without an LLM service or eligible route, return `undefined`
+ * ranked solely by its valid dominant matched task-axis score. Unknown scores
+ * are not ranked; unmatched tasks return `undefined`. Ties retain datasheet order.
+ * Metadata does not establish authentication or model readiness.
+ * Without an LLM service or eligible route, return `undefined`
  * so the caller can apply its fallback policy. No credentials are read.
  * @param taskText - the delegation task text scored against datasheet entries.
  * @param allowedRoutes - exact approved routes eligible for selection.

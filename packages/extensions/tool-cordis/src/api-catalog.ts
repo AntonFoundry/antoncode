@@ -2297,7 +2297,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>',
-        description: 'Resolve the `auto` child-model route for one delegation task: the best datasheet entry among registered providers not marked `authConfigured: false`, scored against the task text. Metadata does not establish authentication or model readiness. Without an LLM service or eligible route, return `undefined` so the caller can apply its fallback policy. No credentials are read.',
+        description: 'Resolve the `auto` child-model route for one delegation task: the best datasheet entry among registered providers not marked `authConfigured: false`, ranked solely by its valid dominant matched task-axis score. Unknown scores are not ranked; unmatched tasks return `undefined`. Ties retain datasheet order. Metadata does not establish authentication or model readiness. Without an LLM service or eligible route, return `undefined` so the caller can apply its fallback policy. No credentials are read.',
         parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }, { name: 'allowedRoutes', description: 'exact approved routes eligible for selection.' }],
         returns: 'the child provider/model options, or `undefined` when no researched route is eligible.',
       },

@@ -6,6 +6,7 @@ import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmProviderInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ModelIntelService from '../src/index.ts'
+import type { ModelIntelEntry } from '../src/index.ts'
 
 class MetadataAdapter extends LlmAdapter {
   constructor(private readonly authConfigured?: boolean) { super() }
@@ -22,6 +23,67 @@ const config = { enabled: true, researchIntervalHours: 1, checkIntervalMinutes: 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('model intelligence research availability', () => {
+  it.each<{
+    name: string
+    task: string
+    entries: Omit<ModelIntelEntry, 'provider'>[]
+    winner: string | undefined
+  }>([
+    {
+      name: 'ignores unrelated axes for a coding task', task: 'implement code',
+      entries: [
+        { model: 'dense', coding: 80, reasoning: 100, agentic: 100, speed: 100 },
+        { model: 'specialist', coding: 90 },
+      ], winner: 'specialist',
+    },
+    {
+      name: 'uses only the dominant axis of a mixed task', task: 'review implement code',
+      entries: [
+        { model: 'dense', coding: 80, reasoning: 100, agentic: 100, speed: 100 },
+        { model: 'specialist', coding: 90 },
+      ], winner: 'specialist',
+    },
+    {
+      name: 'breaks equal task-axis hits in axis order', task: 'review code',
+      entries: [{ model: 'coder', coding: 100, reasoning: 20 }, { model: 'reviewer', reasoning: 90 }],
+      winner: 'reviewer',
+    },
+    {
+      name: 'does not replace an unknown dominant score with unrelated scores', task: 'review',
+      entries: [{ model: 'unknown', coding: 100, agentic: 100, speed: 100 }, { model: 'zero', reasoning: 0 }],
+      winner: 'zero',
+    },
+    {
+      name: 'returns no route when all dominant scores are unknown', task: 'review',
+      entries: [{ model: 'unknown' }, { model: 'nonmatching', coding: 100 }], winner: undefined,
+    },
+    {
+      name: 'retains datasheet order for equal scores despite denser evidence', task: 'code',
+      entries: [{ model: 'first', coding: 80 }, { model: 'dense', coding: 80, reasoning: 100, agentic: 100 }],
+      winner: 'first',
+    },
+    {
+      name: 'does not presume an axis for unmatched text', task: 'hello world',
+      entries: [{ model: 'partial', coding: 100 }, { model: 'complete', coding: 90, agentic: 90, reasoning: 90, speed: 90 }],
+      winner: undefined,
+    },
+  ])('$name', async ({ task, entries, winner }) => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      ctx.get('llm')!.registerAdapter(['approved'], new MetadataAdapter())
+      await ctx.plugin(ModelIntelService, config)
+      const service = ctx.get('model-intel')!
+      const routes = entries.map(entry => ({ ...entry, provider: 'approved' }))
+      service.injectDatasheet({ fetchedAt: '', entries: routes })
+      expect(await service.resolveAutoRoute(task, routes)).toEqual(
+        winner === undefined ? undefined : { provider: 'approved', model: winner },
+      )
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('ignores invalid numeric scores when ranking approved routes', async () => {
     const ctx = new Context()
     try {

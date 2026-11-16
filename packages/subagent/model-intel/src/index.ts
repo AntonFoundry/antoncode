@@ -56,7 +56,7 @@ const AXIS_KEYWORDS: Record<TaskAxis, readonly string[]> = {
   speed: ['quick', 'fast', 'summar', 'skim', 'short', 'draft', 'tl;dr'],
 }
 
-/** Default axis weights; the winning axis gets 2x over the rest. */
+/** Keyword-hit weights used only to select the dominant task axis. */
 const AXIS_WEIGHTS: Record<TaskAxis, number> = { reasoning: 1, coding: 1, agentic: 1, speed: 0.5 }
 
 /** Resolver settings; historical research settings are accepted but have no effect. */
@@ -185,8 +185,10 @@ export class ModelIntelService extends Service {
   /**
    * Resolve the `auto` child-model route for one delegation task: the best
    * datasheet entry among registered providers not marked `authConfigured: false`,
-   * scored against the task text. Metadata does not establish authentication or
-   * model readiness. Without an LLM service or eligible route, return `undefined`
+   * ranked solely by its valid dominant matched task-axis score. Unknown scores
+   * are not ranked; unmatched tasks return `undefined`. Ties retain datasheet order.
+   * Metadata does not establish authentication or model readiness.
+   * Without an LLM service or eligible route, return `undefined`
    * so the caller can apply its fallback policy. No credentials are read.
    * @param taskText - the delegation task text scored against datasheet entries.
    * @param allowedRoutes - exact approved routes eligible for selection.
@@ -209,20 +211,14 @@ export class ModelIntelService extends Service {
       hits: AXIS_KEYWORDS[axis].filter(keyword => task.includes(keyword)).length,
     }))
     const dominant = axisScores.filter(a => a.hits > 0).sort((a, b) => b.hits * b.weight - a.hits * a.weight)[0]
+    if (dominant === undefined) return Promise.resolve(undefined)
     let best: { entry: ModelIntelEntry; score: number } | undefined
     for (const entry of entries) {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       const provider = providers.find(provider => provider.id === entry.provider)
       if (provider === undefined || provider.authConfigured === false) continue
-      const axisOf = (axis: TaskAxis): number | undefined => {
-        const score = entry[axis]
-        return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : undefined
-      }
-      if (dominant !== undefined && axisOf(dominant.axis) === undefined) continue
-      if (dominant === undefined && axisOf('agentic') === undefined && axisOf('coding') === undefined) continue
-      const score = dominant === undefined
-        ? (axisOf('agentic') ?? 0) * 2 + (axisOf('coding') ?? 0)
-        : axisScores.reduce((sum, { axis, weight }) => sum + weight * (axisOf(axis) ?? 0) * (axis === dominant.axis ? 2 : 0.5), 0)
+      const score = entry[dominant.axis]
+      if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) continue
       if (score > (best?.score ?? -1)) best = { entry, score }
     }
     const winner = best?.entry
