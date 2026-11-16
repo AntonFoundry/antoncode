@@ -38,18 +38,18 @@ function modelLine(provider: string, model: { id: string; name: string; descript
   return `${provider}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`
 }
 
-/** Render only known adapter capabilities for the resolved exact route. */
+/** Render known metadata for the exact route, resolved from its adapter or live catalog. */
 function modelCapabilities(model: LlmResolvedModelInfo): string {
   const lines: string[] = []
   const context = model.context?.contextWindow
   if (Number.isSafeInteger(context) && context !== undefined && context > 0) lines.push(`Context window: ${context} tokens`)
   const output = model.defaultMaxTokens
-  if (Number.isSafeInteger(output) && output !== undefined && output > 0) lines.push(`Default output cap: ${output} tokens`)
+  if (Number.isSafeInteger(output) && output !== undefined && output > 0) lines.push(`Output token limit (resolved): ${output} tokens`)
   if (model.inputModalities !== undefined) {
     const modalities = ['text', 'image'].filter(value => model.inputModalities?.includes(value as 'text' | 'image'))
     lines.push(`Input modalities: ${modalities.join(', ') || '(none advertised)'}`)
   }
-  return lines.length === 0 ? '' : `\nAdapter metadata:\n${lines.join('\n')}`
+  return lines.length === 0 ? '' : `\nResolved model metadata:\n${lines.join('\n')}`
 }
 
 /** Render bounded advisory research for one authorized exact route. */

@@ -389,7 +389,7 @@ describe('list_subagent_models', () => {
       expect(text(result)).not.toContain('Focused work.')
       expect(text(result)).not.toContain('Reasoning efforts:')
       expect(text(result)).not.toContain('Research:')
-      expect(text(result)).not.toContain('Adapter metadata:')
+      expect(text(result)).not.toContain('Resolved model metadata:')
       expect(text(result)).not.toContain('128000')
     } else {
       expect(text(result)).toContain('alpha/fast — Fast: Focused work.')
@@ -453,7 +453,7 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'alpha', model: 'fast' })
     expect(result.isError).toBe(false)
     expect(text(result)).toBe(
-      'alpha/fast — Fast: Focused work.\nAdapter metadata:\nContext window: 128000 tokens\nDefault output cap: 8192 tokens\nInput modalities: text, image\nResearch: unavailable; do not infer model strength from its name.\nReasoning efforts:\n'
+      'alpha/fast — Fast: Focused work.\nResolved model metadata:\nContext window: 128000 tokens\nOutput token limit (resolved): 8192 tokens\nInput modalities: text, image\nResearch: unavailable; do not infer model strength from its name.\nReasoning efforts:\n'
       + 'low — Low\nhigh (default) — High: Quality first.',
     )
   })
@@ -463,11 +463,11 @@ describe('list_subagent_models', () => {
     ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
     const plain = await call(ctx, { provider: 'alpha', model: 'plain' })
     expect(plain.isError).toBe(false)
-    expect(text(plain)).not.toContain('Adapter metadata:')
+    expect(text(plain)).not.toContain('Resolved model metadata:')
     expect(text(plain)).not.toContain('Context window:')
-    expect(text(plain)).not.toContain('Default output cap:')
+    expect(text(plain)).not.toContain('Output token limit (resolved):')
     expect(text(plain)).not.toContain('Input modalities:')
-    expect(text(await call(ctx, { provider: 'alpha' }))).not.toContain('Adapter metadata:')
+    expect(text(await call(ctx, { provider: 'alpha' }))).not.toContain('Resolved model metadata:')
   })
 
   it('distinguishes an explicitly empty modality list from unknown', async () => {
@@ -488,7 +488,7 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'alpha', model: 'fast' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('not allowed for this Session')
-    expect(text(result)).not.toContain('Adapter metadata:')
+    expect(text(result)).not.toContain('Resolved model metadata:')
     expect(resolve).not.toHaveBeenCalled()
   })
 
