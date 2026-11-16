@@ -279,12 +279,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   /**
    * Merge the live child-route and effort defaults over the configured child
-   * options. A route overrides only the provider and model fields it names.
+   * options. A route overrides only the provider and model fields it names;
+   * changing the effective route clears configured effort unless the live
+   * child effort explicitly replaces it.
    * The optional model-intel and llm services are read per call because they
    * may mount after this plugin.
    */
   const withChildModelDefaults = async (
     configured: AgentOptions | undefined,
+    fallback: AgentOptions,
     parentSessionId: string,
     taskText: string,
     defaults: ChildModelDefaults,
@@ -301,8 +304,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     )
     const effort = config.childReasoningEffort.get()?.trim() ?? ''
     if (route === undefined && effort.length === 0) return configured
+    const baselineProvider = configured?.provider ?? fallback.provider
+    const baselineModel = configured?.model ?? fallback.model
+    const routeChanged = (route?.provider ?? baselineProvider) !== baselineProvider
+      || (route?.model ?? baselineModel) !== baselineModel
+    const { reasoningEffort: _configuredReasoningEffort, ...configuredWithoutReasoning } = configured ?? {}
     return {
-      ...configured,
+      ...routeChanged && effort.length === 0 ? configuredWithoutReasoning : configured,
       ...route,
       ...effort.length === 0 ? {} : { reasoningEffort: ReasoningEffortId(effort) },
     }
@@ -393,7 +401,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const parentOptions = parentAgentOptionsForDelegation(parent)
         const initialRoutes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session)
         const configuredAgentOptions = subagentProvider.capabilities.agentOptions
-          ? await withChildModelDefaults(config.agentOptions, parent.id, args.prompt, defaults, initialRoutes)
+          ? await withChildModelDefaults(
+            config.agentOptions, providerRouteDefaults ?? parentOptions, parent.id, args.prompt, defaults, initialRoutes,
+          )
           : config.agentOptions
         const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
           || hasConfiguredLlmSelection(configuredAgentOptions)

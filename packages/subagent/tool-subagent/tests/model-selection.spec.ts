@@ -386,6 +386,58 @@ describe('dsh-tool-subagent model selection', () => {
     })
   })
 
+  describe.each(['childModel', 'auto'] as const)('%s route defaults', (source) => {
+    it.each([
+      { label: 'changed model', provider: 'openai', model: 'configured-model', oldEffort: 'high', expectedEffort: undefined },
+      { label: 'changed provider', provider: 'alpha', model: 'selected-model', oldEffort: 'high', expectedEffort: undefined },
+      { label: 'same route', provider: 'openai', model: 'selected-model', oldEffort: 'high', expectedEffort: 'high' },
+      { label: 'changed route with unsupported old effort', provider: 'openai', model: 'configured-model', oldEffort: 'max', expectedEffort: undefined },
+      { label: 'same route with unsupported old effort', provider: 'openai', model: 'selected-model', oldEffort: 'max', expectedEffort: 'max' },
+      { label: 'changed route with explicit new effort', provider: 'openai', model: 'configured-model', oldEffort: 'max', newEffort: 'low', expectedEffort: 'low' },
+    ])('$label', async ({ provider, model, oldEffort, newEffort, expectedEffort }) => {
+      const requests: SubagentStartRequest[] = []
+      const ctx = await setup({
+        provider: 'mock', withModelSelection: true,
+        parentAgentOptions: { provider: 'openai', model: 'parent-model' },
+      }, { onStart: (request) => { requests.push(request) } })
+      const parent = modelSelectionSetupAgent(ctx)
+      parent.session.append('subagent/model-selection-policy', {
+        allowedModels: [{ provider: 'openai', model: 'selected-model' }],
+      })
+      ctx.llm.registerAdapter(['openai'], new MockAdapter([], REASONING))
+      if (source === 'auto') {
+        await ctx.plugin(MemoryCredentials, { OPENAI_API_KEY: 'test-key' })
+        await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+        ctx.get('model-intel')!.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+          { provider: 'openai', model: 'selected-model', coding: 100 },
+        ] })
+      }
+      const configured = { provider, model, reasoningEffort: ReasoningEffortId(oldEffort), maxTokens: 321 }
+      await ctx.plugin(tool, {
+        provider: 'mock', toolName: 'route_defaults', agentOptions: configured,
+        childModel: source === 'auto' ? 'auto' : 'openai/selected-model',
+        ...newEffort === undefined ? {} : { childReasoningEffort: newEffort },
+      })
+      const result = await executeToolFixture(ctx, {
+        callId: ToolCallId(`route-defaults-${source}`), name: 'route_defaults',
+        arguments: { description: 'route defaults', prompt: 'code' }, agent: parent,
+        signal: new AbortController().signal,
+      })
+      if (expectedEffort === 'max') {
+        expect(result.isError).toBe(true)
+        expect(text(result)).toContain('does not support reasoning effort "max"')
+        expect(requests).toHaveLength(0)
+      } else {
+        expect(result.isError, text(result)).toBe(false)
+        expect(requests[0]?.agentOptions).toEqual({
+          provider: 'openai', model: 'selected-model', maxTokens: 321,
+          ...expectedEffort === undefined ? {} : { reasoningEffort: expectedEffort },
+        })
+      }
+      expect(configured.reasoningEffort).toBe(oldEffort)
+    })
+  })
+
   it('accepts an effort-only override for a complete configured or provider-owned route', async () => {
     const requests: SubagentStartRequest[] = []
     const ctx = await setup({
