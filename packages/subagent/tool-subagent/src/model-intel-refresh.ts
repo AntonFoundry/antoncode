@@ -75,6 +75,12 @@ export function apply(ctx: Context, config: Config): void {
     name: 'refresh_model_capabilities',
     description: 'Request approval through configured answerers to synthesize supplied non-secret model-capability evidence; an answerer may be automated. Source text appears in the caller and approval logs before the decision. If approved, it is sent to the research model and persisted in a separate Session. No sources are fetched automatically.',
     parameters: {
+      targets: {
+        type: 'array', description: 'Optional exact approved provider/model routes to assess; omit to assess the complete approved list.',
+        items: { type: 'object', additionalProperties: false, properties: {
+          provider: { type: 'string', required: true }, model: { type: 'string', required: true },
+        } },
+      },
       sources: {
         type: 'array', required: true, description: 'Explicit, non-secret source documents and their collection timestamps.',
         items: { type: 'object', additionalProperties: false, properties: {
@@ -101,7 +107,10 @@ export function apply(ctx: Context, config: Config): void {
       if (allowed === undefined || !allowed.some(route => route.provider === config.provider && route.model === config.model)) {
         throw new Error('capability research requires an active approved-model policy containing the research route')
       }
-      const input = prepareResearchInput(args.sources, allowed, limits, Date.now())
+      const input = prepareResearchInput(args.sources, args.targets ?? allowed, limits, Date.now())
+      if (input.routes.some(target => !allowed.some(route => route.provider === target.provider && route.model === target.model))) {
+        throw new Error('capability research targets must be approved for this Session')
+      }
       const sources: ResearchSource[] = input.sources
       const evidence = sources.map(source => `${source.url} (${Buffer.byteLength(source.text)} bytes, SHA-256 ${createHash('sha256').update(source.text).digest('hex')}):\n${source.text}`).join('\n\n')
       const reason = `Allow one research run using ${config.provider}/${config.model} for ${sources.length} supplied documents? `
@@ -109,7 +118,7 @@ export function apply(ctx: Context, config: Config): void {
         + `${limits.maxInputBytes} input bytes and ${limits.maxOutputBytes} output bytes. `
         + 'The caller tool request is already logged; this approval prompt also records the complete source text. '
         + 'If approved, source text will be sent to the research model and persisted in a separate Session. '
-        + `Model calls can incur costs. Sources:\n${evidence}`
+        + `Model calls can incur costs. Target routes: ${JSON.stringify(input.routes)}. Sources:\n${evidence}`
       if (Buffer.byteLength(reason) > 8192) throw new Error('capability research approval details exceed 8192 bytes')
       const outcome = await ctx.approval.request({
         agent, toolName: 'refresh_model_capabilities', callId: exec.callId, signal: exec.signal, reason,
@@ -122,7 +131,7 @@ export function apply(ctx: Context, config: Config): void {
       if (active.owner !== undefined) throw new Error('capability research is already running')
       active.owner = agent
       try {
-        const result = await research.refresh(sources, exec.signal)
+        const result = await research.refresh(sources, exec.signal, input.routes)
         try {
           if (intel.identity !== ctx.get('model-intel')?.identity) throw new Error('model-intel service changed during research')
           await intel.refreshResearchSidecar()

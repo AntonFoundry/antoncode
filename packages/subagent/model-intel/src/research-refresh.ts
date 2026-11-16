@@ -46,20 +46,22 @@ export class CapabilityResearchRefresh {
    * Synthesize supplied evidence once. No retry or acquisition is hidden in this method.
    * @param sources - explicitly supplied documents; content and labels enter ordinary logged user input.
    * @param signal - optional cancellation; omission runs until completion or the configured deadline.
+   * @param targets - exact approved routes to assess; omission assesses the entire approved list as before.
    * @returns the committed sidecar after Agent teardown and the final durability barrier.
    * @throws ResearchError for expected refusals; persistence, lifecycle and filesystem errors propagate without replacement.
    */
-  refresh(sources: readonly ResearchSource[], signal?: AbortSignal): Promise<ResearchDatasheet> {
+  refresh(sources: readonly ResearchSource[], signal?: AbortSignal, targets?: readonly ResearchRoute[]): Promise<ResearchDatasheet> {
     if (!this.options.enabled) return Promise.reject(new ResearchError('DISABLED', 'Capability research is disabled'))
     if (this.closed) return Promise.reject(new ResearchError('CLOSED', 'Capability research is closed'))
     if (this.active !== undefined) return Promise.reject(new ResearchError('BUSY', 'A capability research refresh is already running'))
+    const detachedTargets = targets?.map(({ provider, model }) => ({ provider, model }))
     const controller = new AbortController()
     const relay = (): void => { controller.abort(signal?.reason) }
     signal?.addEventListener('abort', relay, { once: true })
     if (signal?.aborted) relay()
     const timer = setTimeout(() => { controller.abort(new ResearchError('ABORTED', 'Capability research deadline exceeded')) }, this.options.limits.timeoutMs)
     const target = dshHomePath('model-intel-research.json')
-    const promise = withFileLock(target, () => this.run(sources, controller.signal, target), {
+    const promise = withFileLock(target, () => this.run(sources, controller.signal, target, detachedTargets), {
       signal: controller.signal, waitMs: 0,
     }).finally(() => {
       clearTimeout(timer)
@@ -84,11 +86,14 @@ export class CapabilityResearchRefresh {
     }
   }
 
-  private async run(sources: readonly ResearchSource[], signal: AbortSignal, target: string): Promise<ResearchDatasheet> {
+  private async run(
+    sources: readonly ResearchSource[], signal: AbortSignal, target: string, targets?: readonly ResearchRoute[],
+  ): Promise<ResearchDatasheet> {
     signal.throwIfAborted()
     const { limits, route } = this.options
-    const input = prepareResearchInput(sources, this.options.approvedRoutes(), limits, Date.now())
-    this.assertApproved([route], input.routes)
+    const approved = this.options.approvedRoutes()
+    const input = prepareResearchInput(sources, targets ?? approved, limits, Date.now())
+    this.assertApproved([route, ...input.routes], approved)
     const agents = this.ctx.get('agents')
     const sessions = this.ctx.get('sessions')
     const persistence = this.ctx.get('sessionPersistence')
@@ -264,7 +269,7 @@ export class CapabilityResearchRefresh {
       if (handle.agent.session.seq !== finalCount || this.ctx.get('sessionPersistence')?.identity !== persistence.identity) {
         throw new ResearchError('UNAVAILABLE', 'Session persistence changed before sidecar replacement')
       }
-      this.assertApproved([route, ...entries], this.options.approvedRoutes())
+      this.assertApproved([route, ...input.routes], this.options.approvedRoutes())
       prepareResearchInput(input.sources, input.routes, limits, Date.now())
     })
     return document

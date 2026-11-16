@@ -91,6 +91,22 @@ describe('explicit-source capability research', () => {
     await research.close()
   })
 
+  it('detaches explicit target routes before lock acquisition', async () => {
+    const targetRoute = { provider: 'mock', model: 'target' }
+    const adapter = new MockAdapter([toolCallResponse('submit', 'capability_research_submit', {
+      entries: [{ ...targetRoute, coding: 80, sources: [source().url] }],
+    })])
+    const { ctx } = await harness(adapter)
+    const research = new CapabilityResearchRefresh(ctx, {
+      enabled: true, route, limits, approvedRoutes: () => [route, targetRoute],
+    })
+    const targets = [{ ...targetRoute }]
+    const pending = research.refresh([source()], undefined, targets)
+    targets[0]!.model = 'changed'
+    expect((await pending).entries[0]?.model).toBe('target')
+    expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('changed')
+  })
+
   it('delegates unrelated model requests while research verification is installed', async () => {
     const adapter = new MockAdapter([textResponse('unrelated'), toolCallResponse('submit', 'capability_research_submit', result)])
     const { ctx, research } = await harness(adapter)
@@ -159,6 +175,30 @@ describe('explicit-source capability research', () => {
     expect(await readFile(target, 'utf8')).toBe('previous')
     expect((await readdir(root)).filter(name => name.endsWith('.tmp'))).toEqual([])
     await research.close()
+  })
+
+  it.each([2, 3])('rejects a target revoked during request flush %s', async (barrier) => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const { ctx, root } = await harness(adapter)
+    const targetRoute = { provider: 'mock', model: 'target' }
+    let approved = true
+    const research = new CapabilityResearchRefresh(ctx, {
+      enabled: true, route, limits, approvedRoutes: () => approved ? [route, targetRoute] : [route],
+    })
+    const entered = Promise.withResolvers<undefined>()
+    const released = Promise.withResolvers<undefined>()
+    const flush = ctx.sessions.flush.bind(ctx.sessions)
+    let calls = 0
+    vi.spyOn(ctx.sessions, 'flush').mockImplementation(async (session) => {
+      if (++calls === barrier) { entered.resolve(undefined); await released.promise }
+      return await flush(session)
+    })
+    const pending = research.refresh([source()], undefined, [targetRoute])
+    const rejected = expect(pending).rejects.toThrow('Capability research failed')
+    try { await entered.promise; approved = false } finally { released.resolve(undefined) }
+    await rejected
+    expect(adapter.requests).toEqual([])
+    expect(await readdir(root)).not.toContain('model-intel-research.json')
   })
 
   it('cancels and drains the active model on close, leaving the previous file unchanged', async () => {
@@ -302,6 +342,22 @@ describe('explicit-source capability research', () => {
     await expect(research.refresh([source()])).rejects.toMatchObject({ code: 'INPUT' })
     expect(await readFile(join(root, 'model-intel-research.json'), 'utf8')).toBe('previous')
     expect((await readdir(root)).filter(name => name.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('rechecks every target at commit even when the result omitted it', async () => {
+    const targetRoute = { provider: 'mock', model: 'target' }
+    const omitted = { provider: 'mock', model: 'omitted' }
+    const adapter = new MockAdapter([toolCallResponse('submit', 'capability_research_submit', {
+      entries: [{ ...targetRoute, coding: 70, sources: [source().url] }],
+    })])
+    const { ctx, root } = await harness(adapter)
+    let reads = 0
+    const research = new CapabilityResearchRefresh(ctx, {
+      enabled: true, route, limits, approvedRoutes: () => ++reads < 5 ? [route, targetRoute, omitted] : [route, targetRoute],
+    })
+    await writeFile(join(root, 'model-intel-research.json'), 'previous')
+    await expect(research.refresh([source()], undefined, [targetRoute, omitted])).rejects.toMatchObject({ code: 'INPUT' })
+    expect(await readFile(join(root, 'model-intel-research.json'), 'utf8')).toBe('previous')
   })
 
   it('rejects an oversized chunk before retaining it in Session events', async () => {

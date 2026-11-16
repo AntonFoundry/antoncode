@@ -37,7 +37,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function setup(options: { approved?: boolean; outcome?: 'allowed-once' | 'rejected' | 'unavailable' } = {}) {
+async function setup(options: { approved?: boolean; outcome?: 'allowed-once' | 'rejected' | 'unavailable'; routes?: typeof route[]; assessed?: typeof route } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'intel-consumer-'))
   directories.push(root)
   process.env.DSH_HOME = root
@@ -52,10 +52,10 @@ async function setup(options: { approved?: boolean; outcome?: 'allowed-once' | '
   await ctx.plugin(JsonlPersistence, { root: join(root, 'sessions'), compression: 'none' })
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(ApprovalService)
-  await ctx.plugin(SubagentModelSelectionConfig, { enabled: options.approved !== false, allowedModels: [route] })
+  await ctx.plugin(SubagentModelSelectionConfig, { enabled: options.approved !== false, allowedModels: options.routes ?? [route] })
   await ctx.plugin(ModelIntelService)
   const adapter = new MockAdapter([toolCallResponse('assessment', 'capability_research_submit', {
-    entries: [{ ...route, coding: 75, sources: [source.url] }],
+    entries: [{ ...options.assessed ?? route, coding: 75, sources: [source.url] }],
   })])
   ctx.llm.registerAdapter(['mock'], adapter)
   const fiber = await ctx.plugin(refresh, config)
@@ -67,9 +67,9 @@ async function setup(options: { approved?: boolean; outcome?: 'allowed-once' | '
     return Promise.resolve(options.outcome ?? 'allowed-once')
   })
   ctx.on('approval/request', ask)
-  const call = (sources: unknown = [source]) => executeToolFixture(ctx, {
+  const call = (sources: unknown = [source], targets?: unknown) => executeToolFixture(ctx, {
     name: 'refresh_model_capabilities', callId: ToolCallId('refresh-test'),
-    arguments: { sources }, agent, signal: new AbortController().signal,
+    arguments: { sources, ...targets === undefined ? {} : { targets } }, agent, signal: new AbortController().signal,
   })
   return { root, ctx, agent, adapter, fiber, ask, reasons, call }
 }
@@ -93,6 +93,31 @@ describe('approval-gated model capability refresh', () => {
       .filter(event => event.type === 'approval/asked')
     expect(JSON.stringify(audit)).toContain(source.text)
     expect(JSON.parse(await readFile(join(root, 'model-intel-research.json'), 'utf8'))).toMatchObject({ entries: [route] })
+  })
+
+  it('assesses only explicit approved targets from a larger list, independently of the researcher', async () => {
+    const target = { provider: 'mock', model: 'target' }
+    const other = { provider: 'mock', model: 'other' }
+    const { adapter, reasons, call } = await setup({ routes: [route, target, other, { provider: 'mock', model: 'fourth' }], assessed: target })
+    const result = await call([source], [target])
+    expect(result.isError, JSON.stringify(result.content)).toBe(false)
+    expect(reasons[0]).toContain(JSON.stringify([target]))
+    const request = JSON.stringify(adapter.requests[0]?.messages)
+    expect(request).toContain('target')
+    expect(request).not.toContain('fourth')
+    expect(request).not.toContain('"model":"research"')
+  })
+
+  it.each([
+    { name: 'empty', targets: [] },
+    { name: 'duplicate', targets: [route, route] },
+    { name: 'unapproved', targets: [{ provider: 'mock', model: 'outside' }] },
+    { name: 'too many', targets: [route, route, route, route] },
+  ])('rejects $name target lists before approval', async ({ targets }) => {
+    const { ask, adapter, call } = await setup()
+    expect((await call([source], targets)).isError).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+    expect(adapter.requests).toHaveLength(0)
   })
 
   it('reports manually shadowed research without changing manual precedence', async () => {
@@ -151,6 +176,36 @@ describe('approval-gated model capability refresh', () => {
     expect(reasons[0]).toContain('SHA-256')
     expect(reasons[0]).toContain(source.text)
     expect(reasons[0]).not.toContain('changed-after-approval-ask')
+  })
+
+  it('binds target identities across the approval await', async () => {
+    const target = { provider: 'mock', model: 'target' }
+    const { adapter, ask, call, reasons } = await setup({ routes: [route, target], assessed: target })
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<'allowed-once'>()
+    ask.mockImplementation((request) => { reasons.push(request.reason ?? ''); entered.resolve(undefined); return proceed.promise })
+    const targets = [{ ...target }]
+    const pending = call([source], targets)
+    await entered.promise
+    targets[0]!.model = 'changed'
+    proceed.resolve('allowed-once')
+    expect((await pending).isError).toBe(false)
+    expect(reasons[0]).toContain(JSON.stringify([target]))
+    expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('changed')
+  })
+
+  it('rejects a target revoked while approval is pending', async () => {
+    const target = { provider: 'mock', model: 'target' }
+    const { agent, adapter, ask, call } = await setup({ routes: [route, target], assessed: target })
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<'allowed-once'>()
+    ask.mockImplementation(() => { entered.resolve(undefined); return proceed.promise })
+    const pending = call([source], [target])
+    await entered.promise
+    agent.session.append('subagent/model-selection-policy', { allowedModels: [route] })
+    proceed.resolve('allowed-once')
+    expect((await pending).isError).toBe(true)
+    expect(adapter.requests).toHaveLength(0)
   })
 
   it('rejects approval details exceeding the complete display bound', async () => {
