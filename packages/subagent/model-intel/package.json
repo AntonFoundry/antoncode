@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-model-intel",
-  "description": "Weekly-researched model strength datasheet plus the auto child-model resolver",
+  "description": "Advisory model strength datasheet and approved child-model resolver",
   "version": "0.2.2-alpha.2",
   "publishConfig": {
     "access": "public"
@@ -30,25 +30,17 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",
-    "@deepseek-ai/dsh-atomic-write": "workspace:*",
     "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/dsh-jobs": "workspace:*",
-    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@deepseek-ai/cordis": "workspace:~",
-    "yaml": "^2.9.0",
-    "@deepseek-ai/dsh-web": "workspace:*"
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",
-    "@deepseek-ai/dsh-atomic-write": "workspace:*",
     "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/dsh-jobs": "workspace:*",
-    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-web": "workspace:*"
+    "@deepseek-ai/cordis": "workspace:~"
   }
 }

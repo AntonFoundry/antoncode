@@ -3209,7 +3209,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-model-intel`
 
-- `source`: [`packages/subagent/model-intel/src/index.ts:108`](../packages/subagent/model-intel/src/index.ts)
+- `source`: [`packages/subagent/model-intel/src/index.ts:94`](../packages/subagent/model-intel/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3218,13 +3218,13 @@ export interface Config {
  * the declared type by name.
  */
 export interface ResolvedConfig {
-  /** Whether the feature mounts at all. */
+  /** Whether the resolver may select a route. */
   enabled: boolean
-  /** Hours between research passes. */
+  /** Historical setting; no research is scheduled. */
   researchIntervalHours: number
-  /** Minutes between schedule checks. */
+  /** Historical setting; no research is scheduled. */
   checkIntervalMinutes: number
-  /** Provider/model route the research distiller runs on; empty selects the first eligible. */
+  /** Historical setting; no research model is called. */
   researchRoute: string
 }
 ```

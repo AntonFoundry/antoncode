@@ -2,23 +2,12 @@
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "lib/types",
-    "paths": {
-      "@deepseek-ai/dsh-jobs": [
-        "../../jobs/jobs/src/index.ts"
-      ],
-      "@deepseek-ai/dsh-jobs/types": [
-        "../../jobs/jobs/src/types.ts"
-      ]
-    }
+    "outDir": "lib/types"
   },
   "include": [
     "src"
   ],
   "references": [
-    {
-      "path": "../../web/web"
-    },
     {
       "path": "../../../vendor/cosmokit"
     },
@@ -36,12 +25,6 @@
     },
     {
       "path": "../../credentials/credentials"
-    },
-    {
-      "path": "../../llm/llm"
-    },
-    {
-      "path": "../../util/atomic-write"
     },
     {
       "path": "../../util/home-paths"

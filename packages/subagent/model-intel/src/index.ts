@@ -1,16 +1,7 @@
 /**
- * Model-intel: a weekly-researched strength datasheet over the deployment's
- * configured model routes, plus the `auto` child-model resolver built on it.
- *
- * The datasheet lives at `$DSH_HOME/model-intel.json`: one entry per researched
- * route with 0-100 strength axes (reasoning / coding / agentic / speed). The
- * persisted `fetchedAt` marker schedules research at the configured interval
- * across restarts; failed passes retain the previous datasheet.
- *
- * Research fetches public leaderboards through the `web` seam and distills
- * them through one un-attributed LLM call (reasoning off, reply budget
- * proportional to the input — the same discipline the c0ntext dream distiller
- * documented). A failed pass keeps the previous datasheet untouched.
+ * Model intelligence reads a previously prepared strength datasheet and
+ * selects approved child routes for `auto` delegation. The datasheet lives at
+ * `$DSH_HOME/model-intel.json`; no background research or model call runs.
  *
  * `resolveAutoRoute` answers the subagent tool's `auto` selection: datasheet
  * entries scored against the delegation's task text, restricted to providers
@@ -24,12 +15,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
-import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { parse as parseYaml } from 'yaml'
-import { BlockAssembler, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-// Type-only: merges the optional `web` service this plugin reads through
-// ctx.get, so its search and fetch results stay typed.
-import type {} from '@deepseek-ai/dsh-web'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 
@@ -53,7 +39,7 @@ export interface ModelIntelEntry {
 
 /** The persisted datasheet document. */
 export interface ModelIntelDatasheet {
-  /** ISO-8601 of the last successful research pass; also the schedule marker. */
+  /** ISO-8601 timestamp supplied by the datasheet author. */
   fetchedAt: string
   entries: ModelIntelEntry[]
 }
@@ -88,15 +74,15 @@ const NATIVE_PROVIDER_CREDENTIALS: Record<string, string> = {
   'codex': 'CODEX_API_KEY',
 }
 
-/** Optional research schedule and model-route settings; schema defaults produce ResolvedConfig. */
+/** Resolver settings; historical research settings are accepted but have no effect. */
 export interface Config {
-  /** Whether the feature mounts at all; false removes the scheduler and the resolver answers nothing. */
+  /** Whether the resolver may select a route. */
   enabled?: boolean
-  /** Hours between research passes. Defaults to a week. */
+  /** Retained for configuration compatibility; no research is scheduled. */
   researchIntervalHours?: number
-  /** Minutes between schedule checks (cheap; the pass itself is the expensive part). */
+  /** Retained for configuration compatibility; no research is scheduled. */
   checkIntervalMinutes?: number
-  /** Provider/model route the research distiller itself runs on, "provider/model". Empty = first eligible configured provider. */
+  /** Retained for configuration compatibility; no research model is called. */
   researchRoute?: string
 }
 
@@ -106,20 +92,20 @@ export interface Config {
  * the declared type by name.
  */
 export interface ResolvedConfig {
-  /** Whether the feature mounts at all. */
+  /** Whether the resolver may select a route. */
   enabled: boolean
-  /** Hours between research passes. */
+  /** Historical setting; no research is scheduled. */
   researchIntervalHours: number
-  /** Minutes between schedule checks. */
+  /** Historical setting; no research is scheduled. */
   checkIntervalMinutes: number
-  /** Provider/model route the research distiller runs on; empty selects the first eligible. */
+  /** Historical setting; no research model is called. */
   researchRoute: string
 }
 
 /** Three hours: how long a credential-resolution verdict stays cached. */
 const CREDENTIAL_CACHE_MS = 3 * 60 * 60_000
 
-/** The weekly model-intel service: datasheet, resolver, and research scheduler. */
+/** Cached model-intelligence datasheet and approved-route resolver. */
 export class ModelIntelService extends Service {
   static Config: z<Config> = z.object({
     enabled: z.boolean().default(true),
@@ -133,29 +119,20 @@ export class ModelIntelService extends Service {
   current: ModelIntelDatasheet = { fetchedAt: '', entries: [] }
   private datasheetMtimeMs = 0
   private credentialVerdicts = new Map<string, { ok: boolean; at: number }>()
-  private researchInFlight = false
 
   constructor(ctx: Context, config: ResolvedConfig) {
     super(ctx, 'model-intel')
     this.config = config
   }
 
-  /** Load the datasheet on mount and start the schedule check. */
+  /** Load the existing datasheet on mount without starting research. */
   async [Service.init](): Promise<void> {
     await this.reloadDatasheet()
     this.ctx.fiber.assertActive()
-    if (!this.config.enabled) return
-    // Plain Node interval, not the cordis timer service: this package needs no
-    // timer typing beyond the disposal contract, and the host process is not
-    // sandboxed (the runner sandbox is subagent-scoped).
-    this.ctx.effect(() => {
-      const timer = setInterval(() => { void this.checkSchedule() }, this.config.checkIntervalMinutes * 60_000)
-      return () => { clearInterval(timer) }
-    }, 'model-intel.schedule')
   }
 
   /**
-   * The current datasheet (cached; re-read when the file changes under us).
+   * The datasheet loaded at startup, or the explicitly injected replacement.
    * @returns the current in-memory datasheet snapshot.
    */
   getDatasheet(): ModelIntelDatasheet {
@@ -164,8 +141,7 @@ export class ModelIntelService extends Service {
 
   /**
    * Replace the in-memory datasheet wholesale. Test and invariant seam: the
-   * scheduler owns the file, so tests seed the snapshot through this instead
-   * of fighting the persisted document.
+   * caller supplies a complete replacement for the current process.
    * @param datasheet - the snapshot to install as the current datasheet.
    */
   injectDatasheet(datasheet: ModelIntelDatasheet): void {
@@ -199,40 +175,17 @@ export class ModelIntelService extends Service {
     for (const entry of entries) {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       if (!(await this.providerHasCredential(entry.provider))) continue
-      const axisOf = (axis: TaskAxis): number => entry[axis] ?? 0
+      const axisOf = (axis: TaskAxis): number => {
+        const score = entry[axis]
+        return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : 0
+      }
       const score = dominant === undefined
-        ? (entry.agentic ?? 0) * 2 + (entry.coding ?? 0)
+        ? axisOf('agentic') * 2 + axisOf('coding')
         : axisScores.reduce((sum, { axis, weight }) => sum + weight * axisOf(axis) * (axis === dominant.axis ? 2 : 0.5), 0)
       if (score > (best?.score ?? -1)) best = { entry, score }
     }
     const winner = best?.entry
     return winner === undefined ? undefined : { provider: winner.provider, model: winner.model }
-  }
-
-  /**
-   * Run one research pass now (no-op while one is in flight). Exposed for the
-   * scheduled check and for manual triggers.
-   * @param trigger - short label for the pass's cause, carried in the log line.
-   */
-  async researchNow(trigger: string): Promise<void> {
-    if (!this.config.enabled || this.researchInFlight) return
-    this.researchInFlight = true
-    try {
-      const entries = await this.runResearchPass()
-      this.ctx.logger.info(`model-intel: research pass (${trigger}) refreshed the datasheet with ${entries} entries`)
-    } catch (error: unknown) {
-      this.ctx.logger.warn(`model-intel: research pass (${trigger}) failed, previous datasheet kept: ${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      this.researchInFlight = false
-    }
-  }
-
-  /** Cheap schedule check: run a pass when the datasheet is stale. */
-  private async checkSchedule(): Promise<void> {
-    await this.reloadDatasheet()
-    const last = Date.parse(this.current.fetchedAt)
-    if (!Number.isNaN(last) && Date.now() - last < this.config.researchIntervalHours * 3_600_000) return
-    await this.researchNow('scheduled')
   }
 
   /** Re-read the persisted datasheet when its mtime moved. */
@@ -251,7 +204,7 @@ export class ModelIntelService extends Service {
       this.current = { fetchedAt: parsed.fetchedAt, entries }
       this.datasheetMtimeMs = mtime
     } catch {
-      // No datasheet yet: the first successful pass creates it.
+      // An absent or unreadable datasheet leaves the current snapshot unchanged.
     }
   }
 
@@ -303,85 +256,6 @@ export class ModelIntelService extends Service {
     } catch {
       return undefined
     }
-  }
-
-  /** One research pass: search, fetch, distill, persist. Never throws. */
-  private async runResearchPass(): Promise<number> {
-    const sources = await this.gatherSources()
-    const entries = await this.distillEntries(sources)
-    if (entries.length === 0) throw new Error('research produced no entries')
-    const previous = new Map(this.current.entries.map(entry => [`${entry.provider}/${entry.model}`, entry]))
-    const merged = entries.map(entry => ({ ...previous.get(`${entry.provider}/${entry.model}`), ...entry }))
-    const datasheet: ModelIntelDatasheet = { fetchedAt: new Date().toISOString(), entries: merged }
-    await writeFileAtomic(dshHomePath('model-intel.json'), JSON.stringify(datasheet, null, 2), { mode: 0o600 })
-    this.current = datasheet
-    this.datasheetMtimeMs = 0
-    return merged.length
-  }
-
-  /** Search the public leaderboards and fetch the most promising pages. */
-  private async gatherSources(): Promise<string> {
-    const web = this.ctx.get('web')
-    if (web === undefined) return ''
-    const parts: string[] = []
-    for (const query of ['artificial analysis intelligence index top LLM models', 'best coding LLM benchmark leaderboard this month']) {
-      try {
-        const result = await web.search({ query, maxResults: 3 })
-        if (result.content !== undefined) parts.push(result.content)
-        for (const source of result.sources.slice(0, 2)) {
-          const fetched = await web.fetch({ url: source.url }).catch(() => undefined)
-          const body = fetched?.statusCode === 200 && fetched.body.kind === 'text' ? fetched.body.content : undefined
-          if (body !== undefined) parts.push(body.slice(0, 20_000))
-        }
-      } catch {
-        // A dead source degrades the pass; the LLM still sees the others.
-      }
-    }
-    return parts.join('\n\n').slice(0, 60_000)
-  }
-
-  /** Distill fetched source text into datasheet entries via one LLM call. */
-  private async distillEntries(sources: string): Promise<ModelIntelEntry[]> {
-    const route = this.researchRoute()
-    if (route.provider === undefined || route.model === undefined) throw new Error('no research route resolved')
-    const prompt = [
-      'You compile a model-strength datasheet for this deployment\'s model-chooser from the public leaderboard material below.',
-      'For each model the material clearly describes, return one entry with 0-100 strength scores.',
-      'Return JSON only: {"entries":[{"provider":"<route provider>","model":"<model id>","reasoning":0-100,"coding":0-100,"agentic":0-100,"speed":0-100,"notes":"one sentence"}]}',
-      'Only include models you have evidence for in the material. Keep provider ids lowercase (zai, openrouter, anthropic, openai, deepseek, google, ...).',
-      'Material:', sources.slice(0, 40_000) || '(no material fetched — return {"entries":[]})',
-    ].join('\n\n')
-    const assembler = new BlockAssembler()
-    for await (const chunk of this.ctx.llm.stream({
-      provider: route.provider, model: route.model,
-      reasoningEffort: ReasoningEffortId('off'),
-      maxTokens: Math.max(512, Math.min(4000, Math.ceil(prompt.length / 4) + 512)),
-      messages: [createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })],
-    })) assembler.push(chunk)
-    const text = assembler.blocks().flatMap(block => block.type === 'text' ? [block.text] : []).join('').trim().replace(/^```json\s*|\s*```$/g, '')
-    const decoded = JSON.parse(text) as { entries?: unknown[] }
-    if (!Array.isArray(decoded.entries)) return []
-    return decoded.entries
-      .filter((entry): entry is ModelIntelEntry => typeof entry === 'object' && entry !== null
-        && typeof (entry as ModelIntelEntry).provider === 'string' && typeof (entry as ModelIntelEntry).model === 'string')
-      .slice(0, 80)
-  }
-
-  /** The research distiller's own route: config override, else first credentialed configured provider. */
-  private researchRoute(): { provider?: string; model?: string } {
-    const override = this.config.researchRoute.trim()
-    if (override.length > 0) {
-      const slash = override.lastIndexOf('/')
-      return slash > 0 ? { provider: override.slice(0, slash), model: override.slice(slash + 1) } : { model: override }
-    }
-    for (const section of ['llm-pi-ai', 'llm-models-dev', 'llm-openai', 'llm-codex']) {
-      const providers = this.settingsSection(`${section}.providers`) ?? {}
-      for (const provider of Object.keys(providers)) {
-        if (NATIVE_PROVIDER_CREDENTIALS[provider] === undefined && this.credentialRefFor(provider) === undefined) continue
-        return { provider, model: provider === 'zai' ? 'glm-5.3' : 'default' }
-      }
-    }
-    return {}
   }
 }
 

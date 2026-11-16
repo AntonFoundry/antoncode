@@ -409,19 +409,18 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.model-intel` — `ModelIntelService`
 
-The weekly model-intel service: datasheet, resolver, and research scheduler.
+Cached model-intelligence datasheet and approved-route resolver.
 
 ```ts cordis-catalog
 /**
- * The current datasheet (cached; re-read when the file changes under us).
+ * The datasheet loaded at startup, or the explicitly injected replacement.
  * @returns the current in-memory datasheet snapshot.
  */
 getDatasheet(): ModelIntelDatasheet
 
 /**
  * Replace the in-memory datasheet wholesale. Test and invariant seam: the
- * scheduler owns the file, so tests seed the snapshot through this instead
- * of fighting the persisted document.
+ * caller supplies a complete replacement for the current process.
  * @param datasheet - the snapshot to install as the current datasheet.
  */
 injectDatasheet(datasheet: ModelIntelDatasheet): void
@@ -436,13 +435,6 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
  * @returns the child provider/model options, or `undefined` when no researched route is eligible.
  */
 async resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
-
-/**
- * Run one research pass now (no-op while one is in flight). Exposed for the
- * scheduled check and for manual triggers.
- * @param trigger - short label for the pass's cause, carried in the log line.
- */
-async researchNow(trigger: string): Promise<void>
 ```
 
 Types: [AgentOptions](core.md)

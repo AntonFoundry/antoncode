@@ -2265,8 +2265,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'model-intel',
-    summary: 'The weekly model-intel service: datasheet, resolver, and research scheduler.',
-    description: 'The weekly model-intel service: datasheet, resolver, and research scheduler.',
+    summary: 'Cached model-intelligence datasheet and approved-route resolver.',
+    description: 'Cached model-intelligence datasheet and approved-route resolver.',
     methods: [
       {
         signature: 'current: ModelIntelDatasheet = { fetchedAt: \'\', entries: [] }',
@@ -2275,13 +2275,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'getDatasheet(): ModelIntelDatasheet',
-        description: 'The current datasheet (cached; re-read when the file changes under us).',
+        description: 'The datasheet loaded at startup, or the explicitly injected replacement.',
         parameters: [],
         returns: 'the current in-memory datasheet snapshot.',
       },
       {
         signature: 'injectDatasheet(datasheet: ModelIntelDatasheet): void',
-        description: 'Replace the in-memory datasheet wholesale. Test and invariant seam: the scheduler owns the file, so tests seed the snapshot through this instead of fighting the persisted document.',
+        description: 'Replace the in-memory datasheet wholesale. Test and invariant seam: the caller supplies a complete replacement for the current process.',
         parameters: [{ name: 'datasheet', description: 'the snapshot to install as the current datasheet.' }],
       },
       {
@@ -2289,11 +2289,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve the `auto` child-model route for one delegation task: the best datasheet entry among providers whose credential resolves, scored against the task text. `undefined` = no eligible researched route (caller falls back to parent inheritance).',
         parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }, { name: 'allowedRoutes', description: 'exact approved routes eligible for selection.' }],
         returns: 'the child provider/model options, or `undefined` when no researched route is eligible.',
-      },
-      {
-        signature: 'async researchNow(trigger: string): Promise<void>',
-        description: 'Run one research pass now (no-op while one is in flight). Exposed for the scheduled check and for manual triggers.',
-        parameters: [{ name: 'trigger', description: 'short label for the pass\'s cause, carried in the log line.' }],
       },
     ],
   },
