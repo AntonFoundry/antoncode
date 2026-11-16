@@ -49,7 +49,7 @@ When the user describes a repeatable multi-step workflow they want automated —
 Standing todo plan (the todo_write tree currently in force — it persists across turns):
 - [ ] observe the switch
 
-When the user asks to continue this plan: keep finished nodes completed, mark the next work in_progress, and extend the tree with todo_write — never replace it with a partial tree. Only a whole new plan replaces it, via one todo_write carrying the complete new tree.
+For every follow-up: preserve existing nodes and their hierarchy, including completed work. Add related work under its parent, or append independent work at the top level. Update statuses as needed. Only use replace_existing when the user explicitly requests removing, renaming, or restructuring existing tasks.
 
 Check the [exit code: N] marker on every bash result; investigate failures before moving on.
 
