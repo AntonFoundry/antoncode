@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type LlmRuntime from '@deepseek-ai/dsh-llm'
-import type { LlmProviderInfo } from '@deepseek-ai/dsh-llm'
+import type { LlmProviderInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-model-intel'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
@@ -36,6 +36,20 @@ function registeredProvider(
 /** Render one advertised or resolved model. */
 function modelLine(provider: string, model: { id: string; name: string; description?: string }): string {
   return `${provider}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`
+}
+
+/** Render only known adapter capabilities for the resolved exact route. */
+function modelCapabilities(model: LlmResolvedModelInfo): string {
+  const lines: string[] = []
+  const context = model.context?.contextWindow
+  if (Number.isSafeInteger(context) && context !== undefined && context > 0) lines.push(`Context window: ${context} tokens`)
+  const output = model.defaultMaxTokens
+  if (Number.isSafeInteger(output) && output !== undefined && output > 0) lines.push(`Default output cap: ${output} tokens`)
+  if (model.inputModalities !== undefined) {
+    const modalities = ['text', 'image'].filter(value => model.inputModalities?.includes(value as 'text' | 'image'))
+    lines.push(`Input modalities: ${modalities.join(', ') || '(none advertised)'}`)
+  }
+  return lines.length === 0 ? '' : `\nAdapter metadata:\n${lines.join('\n')}`
 }
 
 /** Render bounded advisory research for one authorized exact route. */
@@ -142,7 +156,7 @@ async function listSubagentModels(
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)
   )).join('\n') || '(no advertised reasoning efforts)'
-  return `${modelLine(provider.id, model)}${modelResearch(ctx, provider.id, model.id)}\nReasoning efforts:\n${efforts}`
+  return `${modelLine(provider.id, model)}${modelCapabilities(model)}${modelResearch(ctx, provider.id, model.id)}\nReasoning efforts:\n${efforts}`
 }
 
 /**
