@@ -495,6 +495,18 @@ injectDatasheet(datasheet: ModelIntelDatasheet): void
 resolveAutoRoute( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<AgentOptions | undefined>
 
 /**
+ * Rank exact approved routes using the same advisory score as {@link resolveAutoRoute}.
+ * Duplicate routes appear once at their highest eligible score; ties retain datasheet order.
+ * Results are detached suggestions, not authorization, readiness, or reservations.
+ * Consumers must recheck policy and lifecycle before probing or starting a route.
+ * This method makes no model or network calls.
+ * @param taskText - the delegation task text scored against datasheet entries.
+ * @param allowedRoutes - exact approved routes eligible for selection.
+ * @returns ranked provider/model pairs, or an empty array when none qualify.
+ */
+rankAutoRoutes( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<Array<{ provider: string; model: string }>>
+
+/**
  * Reload the bounded research sidecar after an explicit refresh. A failed or
  * invalid reload leaves the prior research and the manual sheet unchanged.
  * A newer reload supersedes an older in-flight reload, even if the newer one fails.

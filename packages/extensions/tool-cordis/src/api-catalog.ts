@@ -2338,6 +2338,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the child provider/model options, or `undefined` when no researched route is eligible.',
       },
       {
+        signature: 'rankAutoRoutes( taskText: string, allowedRoutes: readonly { provider: string; model: string }[], ): Promise<Array<{ provider: string; model: string }>>',
+        description: 'Rank exact approved routes using the same advisory score as resolveAutoRoute. Duplicate routes appear once at their highest eligible score; ties retain datasheet order. Results are detached suggestions, not authorization, readiness, or reservations. Consumers must recheck policy and lifecycle before probing or starting a route. This method makes no model or network calls.',
+        parameters: [{ name: 'taskText', description: 'the delegation task text scored against datasheet entries.' }, { name: 'allowedRoutes', description: 'exact approved routes eligible for selection.' }],
+        returns: 'ranked provider/model pairs, or an empty array when none qualify.',
+      },
+      {
         signature: 'async refreshResearchSidecar(): Promise<void>',
         description: 'Reload the bounded research sidecar after an explicit refresh. A failed or invalid reload leaves the prior research and the manual sheet unchanged. A newer reload supersedes an older in-flight reload, even if the newer one fails.',
         parameters: [],

@@ -208,11 +208,28 @@ export class ModelIntelService extends Service {
     taskText: string,
     allowedRoutes: readonly { provider: string; model: string }[],
   ): Promise<AgentOptions | undefined> {
-    if (!this.config.enabled) return Promise.resolve(undefined)
+    return this.rankAutoRoutes(taskText, allowedRoutes).then(routes => routes[0])
+  }
+
+  /**
+   * Rank exact approved routes using the same advisory score as {@link resolveAutoRoute}.
+   * Duplicate routes appear once at their highest eligible score; ties retain datasheet order.
+   * Results are detached suggestions, not authorization, readiness, or reservations.
+   * Consumers must recheck policy and lifecycle before probing or starting a route.
+   * This method makes no model or network calls.
+   * @param taskText - the delegation task text scored against datasheet entries.
+   * @param allowedRoutes - exact approved routes eligible for selection.
+   * @returns ranked provider/model pairs, or an empty array when none qualify.
+   */
+  rankAutoRoutes(
+    taskText: string,
+    allowedRoutes: readonly { provider: string; model: string }[],
+  ): Promise<Array<{ provider: string; model: string }>> {
+    if (!this.config.enabled) return Promise.resolve([])
     const entries = this.getDatasheet().entries
-    if (entries.length === 0) return Promise.resolve(undefined)
+    if (entries.length === 0) return Promise.resolve([])
     const llm = this.ctx.get('llm')
-    if (llm === undefined) return Promise.resolve(undefined)
+    if (llm === undefined) return Promise.resolve([])
     const providers = llm.listProviders()
     const task = taskText.toLowerCase()
     const axisScores = TASK_AXES.map(axis => ({
@@ -221,18 +238,26 @@ export class ModelIntelService extends Service {
       hits: AXIS_KEYWORDS[axis].filter(keyword => task.includes(keyword)).length,
     }))
     const dominant = axisScores.filter(a => a.hits > 0).sort((a, b) => b.hits * b.weight - a.hits * a.weight)[0]
-    if (dominant === undefined) return Promise.resolve(undefined)
-    let best: { entry: ModelIntelEntry; score: number } | undefined
+    if (dominant === undefined) return Promise.resolve([])
+    const candidates: Array<{ entry: ModelIntelEntry; score: number }> = []
     for (const entry of entries) {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       const provider = providers.find(provider => provider.id === entry.provider)
       if (provider === undefined || provider.authConfigured === false) continue
       const score = entry[dominant.axis]
       if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) continue
-      if (score > (best?.score ?? -1)) best = { entry, score }
+      candidates.push({ entry, score })
     }
-    const winner = best?.entry
-    return Promise.resolve(winner === undefined ? undefined : { provider: winner.provider, model: winner.model })
+    candidates.sort((a, b) => b.score - a.score)
+    const seen = new Set<string>()
+    const routes: Array<{ provider: string; model: string }> = []
+    for (const { entry } of candidates) {
+      const key = JSON.stringify([entry.provider, entry.model])
+      if (seen.has(key)) continue
+      seen.add(key)
+      routes.push({ provider: entry.provider, model: entry.model })
+    }
+    return Promise.resolve(routes)
   }
 
   /**
