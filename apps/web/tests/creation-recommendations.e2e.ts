@@ -29,9 +29,9 @@ describe('creation recommendation after an explicit wish', () => {
 
   it('shows one card below the answer, lets the user change location, and restores a dismissal', async () => {
     const tripwire = watchConsole(page)
-    await page.setViewportSize({ width: 620, height: 900 })
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await connectFreshWorkspace(page, scaffold.workspaceCwd)
+    await page.setViewportSize({ width: 620, height: 900 })
     const input = page.locator('[data-composer-input]').first()
     const settled = scaffold.whenTurnSettled()
     await input.fill(fixtureUserPrompts(await readFile(fixture, 'utf8'))[0]!)

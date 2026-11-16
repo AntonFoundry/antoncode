@@ -36,6 +36,8 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
       agentPresets: { default: 'ptc' },
+      // The recorded program calls bash directly without a preceding todo plan.
+      directToolCalls: true,
       compareReplaySession: true,
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
     })
@@ -91,7 +93,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
         await panel.locator('dl').first().getByText('Pending', { exact: true }).waitFor()
         expect(await panel.getByRole('button', { name: 'Assistant Message', exact: true }).count()).toBe(0)
         requestStates.push('# Waiting for output', await panel.locator('dl').first().ariaSnapshot())
-        await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+        await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).click()
         start.resolve(undefined)
         const row = page.locator('[data-chat-call-id] [data-state="preparing"]').first()
         await row.waitFor({ state: 'attached', timeout: 30_000 })
@@ -116,7 +118,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
         await request.click()
         await panel.locator('dl').first().getByText('Pending', { exact: true }).waitFor()
         requestStates.push('# Streaming request', await panel.locator('dl').first().ariaSnapshot())
-        await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+        await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).click()
       } finally {
         releasePreparation?.()
       }
@@ -142,7 +144,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
       }
     } finally {
       releasePreparation?.()
-      await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+      await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).click()
     }
   }, 200_000)
 
@@ -201,11 +203,12 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
         await expect.poll(() => page.locator('[data-state="preparing"]').count(), { timeout: 15_000 }).toBe(0)
       }
       const nest = page.locator('[data-subcalls]').first()
-      const frame = page.locator('[style*="grid-template-columns"]').first()
-      expect(await frame.getAttribute('data-rightbar-collapsed')).toBe('true')
+      const openSidebar = page.getByRole('button', { name: 'Open right sidebar', exact: true })
+      await openSidebar.waitFor({ state: 'visible' })
       await expandOwningTurnProcess(page, nest)
       const row = nest.locator('[data-sample="bash"]').first()
       await expect.poll(() => row.getAttribute('data-state')).toBe('ok')
+      if (await row.getAttribute('aria-expanded') === 'true') await row.click()
       await expect.poll(() => row.getAttribute('aria-expanded')).toBe('false')
       await row.click()
       await expect.poll(() => row.getAttribute('aria-expanded')).toBe('true')
@@ -214,7 +217,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
       await terminal.getByText('echo CODE_ROUND_OK', { exact: true }).waitFor()
       await terminal.getByText('CODE_ROUND_OK', { exact: true }).waitFor()
       await expect.poll(() => terminal.locator('[data-state]').getAttribute('data-state')).toBe('done')
-      await expect.poll(() => frame.getAttribute('data-rightbar-collapsed'), { timeout: 5_000 }).toBe('true')
+      expect(await openSidebar.isVisible()).toBe(true)
       const aria = await terminal.ariaSnapshot()
       if (reloaded) expect(aria).toBe(liveTerminalAria)
       else liveTerminalAria = aria
@@ -226,9 +229,10 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
     const row = page.locator('[data-subcalls] [data-sample="bash"]').first()
     await expandOwningTurnProcess(page, row)
     if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
+    await page.getByRole('button', { name: /^Select model, current/ }).waitFor()
     const snapshot = await captureExpandedTurnProcessAria(
       page,
-      '[class*="centerCol"]',
+      '[data-phase="active"]',
       scaffold.workspaceCwd,
     )
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
@@ -290,7 +294,7 @@ describe('web e2e: PTC mode round renders nested sub-calls', () => {
     await expandOwningTurnProcess(page, row)
     if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
     await row.locator('xpath=..').getByText('echo CODE_ROUND_OK', { exact: true }).waitFor()
-    const snapshot = await captureExpandedTurnProcessAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    const snapshot = await captureExpandedTurnProcessAria(page, '[data-phase="active"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(
       fileURLToPath(new URL('../../../snapshots/web/ptc-round/ui-ja.expected.md', import.meta.url)), snapshot, MODE,
     )

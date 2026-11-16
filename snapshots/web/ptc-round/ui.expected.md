@@ -1,14 +1,19 @@
 - banner:
   - navigation "Session hierarchy": "Using ONE run_code program: run"
   - text: PTC mode
+  - button "Expand all tool cards"
   - button "More actions"
   - button "Open right sidebar"
   - tablist:
     - tab "Chat" [selected]
+    - tab "Orchestrator"
+    - tab "Workflows"
     - tab "Trajectory"
+    - tab "Agent Mail"
   - button "More conversation views"
 - text: "Using ONE run_code program: run bash `echo CODE_ROUND_OK`, then read the file missing.txt catching its error in the program. Return an object with both outcomes. Then reply DONE and stop. {{clock}}"
 - button "Copy"
+- button "More message actions"
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
 - button "Ran code, ran commands, read files" [expanded]
@@ -28,11 +33,12 @@
 - button "Bad response"
 - button "Branch into a new conversation"
 - text: {{clock}}
+- button "1 turns 2 steps · {{throughput}} tok/s": 1 turns 2 steps{{throughput}} tok/s
+- button "17.5K tok · Cache hit 52%": 17.5K tokCache hit 52%
+- button "7% of context used": 7% In 17.2K · Out 252
 - textbox "Message or run a task, / commands, @ files or sessions"
 - button "Add files or run commands"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
+- button "\"workspace\" is not a git repository — worktree isolation applies to git repositories": workspace
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message" [disabled]
-- button "1 turns 2 steps · {{throughput}} tok/s": 1 turns 2 steps{{throughput}} tok/s
-- button "17.5K tok · Cache hit 52%": 17.5K tokCache hit 52%
-- button "7% of context used": 7%
