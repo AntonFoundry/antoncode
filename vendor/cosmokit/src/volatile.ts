@@ -38,10 +38,30 @@ function snapshot(value: unknown, ancestors = new Set<object>()): unknown {
  */
 export function createVolatile<T>(value: T): Volatile<T> {
   let current = snapshot(value)
-  return Object.freeze({
+  let revision = 0n
+  const ref = {
     get: () => current,
-    [write]: (value: unknown) => { current = value },
-  }) as Volatile<T>
+    [write]: (value: unknown) => { current = value; revision++ },
+  }
+  Object.defineProperty(ref, 'revision', { value: () => revision })
+  return Object.freeze(ref) as Volatile<T>
+}
+
+/**
+ * Read the owning-write revision of a process-local volatile reference.
+ * Every committed write advances the revision, including writes of an equal value.
+ * Revisions are meaningful only for the same reference; they are not wire values.
+ * @param ref - the reference to inspect.
+ * @returns its nonnegative, unbounded write revision.
+ * @throws if the reference predates revision tracking.
+ */
+export function volatileRevision(ref: Volatile<unknown>): bigint {
+  if (!('revision' in ref) || typeof ref.revision !== 'function') {
+    throw new Error('volatile reference does not support revision tracking')
+  }
+  const revision = ref.revision()
+  if (typeof revision !== 'bigint' || revision < 0n) throw new Error('invalid volatile revision')
+  return revision
 }
 
 /**

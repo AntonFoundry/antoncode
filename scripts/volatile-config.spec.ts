@@ -1,10 +1,47 @@
 /** Schemastery and Cordis config reference behavior through direct and Loader updates. */
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Config } from './volatile-config.fixture.ts'
-import { createVolatile, deepEqual, volatileEntries } from '@deepseek-ai/cosmokit'
+import { createVolatile, deepEqual, updateVolatile, volatileEntries, volatileRevision } from '@deepseek-ai/cosmokit'
 import { redactSecrets } from '../packages/settings/settings/src/redact.ts'
+
+describe('volatile revisions', () => {
+  it('tracks each owning write, including equal values, without changing the enumerable API', () => {
+    const ref = createVolatile(true)
+    const first = volatileRevision(ref)
+    expect(first).toBe(0n)
+    expect(Object.keys(ref)).toEqual(['get'])
+    updateVolatile(ref, createVolatile(false))
+    expect(volatileRevision(ref)).toBe(first + 1n)
+    updateVolatile(ref, createVolatile(true))
+    expect(volatileRevision(ref)).toBe(first + 2n)
+    updateVolatile(ref, createVolatile(true))
+    expect(volatileRevision(ref)).toBe(first + 3n)
+    expect(ref.get()).toBe(true)
+  })
+
+  it('shares revisions between independently loaded module instances', async () => {
+    vi.resetModules()
+    const first = await import('@deepseek-ai/cosmokit')
+    vi.resetModules()
+    const second = await import('@deepseek-ai/cosmokit')
+    expect(first.createVolatile).not.toBe(second.createVolatile)
+    for (const [creator, updater] of [[first, second], [second, first]] as const) {
+      const ref = creator.createVolatile(true)
+      expect(updater.volatileRevision(ref)).toBe(0n)
+      updater.updateVolatile(ref, updater.createVolatile(false))
+      expect(creator.volatileRevision(ref)).toBe(1n)
+      expect(ref.get()).toBe(false)
+    }
+  })
+
+  it('keeps legacy structural references compatible but refuses an unavailable revision', () => {
+    const legacy: Volatile<boolean> = { get: () => true }
+    expect(legacy.get()).toBe(true)
+    expect(() => volatileRevision(legacy)).toThrow('does not support revision tracking')
+  })
+})
 
 describe('volatile schemas', () => {
   it('parses references with defaults and absent values while preserving schema metadata', () => {

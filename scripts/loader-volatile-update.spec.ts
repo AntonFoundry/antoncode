@@ -9,6 +9,7 @@ import Loader, { Group } from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import z from '@deepseek-ai/schemastery'
+import { volatileRevision } from '@deepseek-ai/cosmokit'
 import { Config } from './volatile-config.fixture.ts'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import { boot, reconcileProfilePatches } from '@deepseek-ai/dsh-app-boot'
@@ -40,6 +41,30 @@ async function update(fiber: Fiber, config: unknown): Promise<void> {
 }
 
 describe('volatile Loader updates', () => {
+  it('advances each changed reference even if a prior observer throws', async () => {
+    const ctx = await runtimeContext()
+    const schema = z.object({ enabled: z.boolean().default(true).volatile(), other: z.number().default(1).volatile() })
+    const later = vi.fn()
+    const fiber = await mountEntry(ctx, { Config: schema, apply(owner: Context) {
+      owner.on('loader/volatile-update', () => { throw new Error('observer failure') })
+      owner.on('loader/volatile-update', later)
+    } })
+    const config = fiber.effectiveConfig as ReturnType<typeof schema>
+    const initial = volatileRevision(config.enabled)
+    const other = volatileRevision(config.other)
+    await update(fiber, { enabled: false })
+    expect(config.enabled.get()).toBe(false)
+    expect(volatileRevision(config.enabled)).toBeGreaterThan(initial)
+    const afterDisable = volatileRevision(config.enabled)
+    expect(volatileRevision(config.other)).toBe(other)
+    await update(fiber, { enabled: true })
+    expect(config.enabled.get()).toBe(true)
+    expect(volatileRevision(config.enabled)).toBeGreaterThan(afterDisable)
+    expect(later).not.toHaveBeenCalled()
+    const restored = volatileRevision(config.enabled)
+    await update(fiber, { enabled: true })
+    expect(volatileRevision(config.enabled)).toBe(restored)
+  })
   it('updates a whole-config reference and reports the root path', async () => {
     const ctx = await runtimeContext()
     const Config = z.object({ title: z.string() }).volatile()
