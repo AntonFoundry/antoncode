@@ -313,6 +313,84 @@ describe('list_subagent_models', () => {
     }
   })
 
+  it.each([
+    { name: 'replacement', allowedModels: [{ provider: 'alpha', model: 'plain' }], expected: 'alpha/plain — Plain' },
+    { name: 'revocation with parent fallback', allowedModels: [], expected: 'alpha/plain — Plain' },
+    { name: 'provider removal', allowedModels: [{ provider: 'beta', model: 'plain' }], expected: undefined },
+  ])('uses current authorization after a held catalog lookup: $name', async ({ allowedModels, expected }) => {
+    const ctx = await setup({ provider: 'mock', withModelSelection: true,
+      parentAgentOptions: { provider: 'alpha', model: 'plain' },
+    })
+    const agent = modelSelectionSetupAgent(ctx)
+    callingAgents.set(ctx, agent)
+    agent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'alpha', model: 'fast' }] })
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<undefined>()
+    const adapter = new CatalogAdapter()
+    const listModels = adapter.listModels.bind(adapter)
+    vi.spyOn(adapter, 'listModels').mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await proceed.promise
+      return listModels(...args)
+    })
+    ctx.llm.registerAdapter(['alpha'], adapter)
+
+    const pending = call(ctx, { provider: 'alpha' })
+    await entered.promise
+    agent.session.append('subagent/model-selection-policy', { allowedModels })
+    proceed.resolve(undefined)
+    const result = await pending
+
+    expect(result.isError).toBe(expected === undefined)
+    if (expected === undefined) expect(text(result)).toContain('is not allowed for this Session')
+    else expect(text(result)).toBe(expected)
+    expect(text(result)).not.toContain('Fast: Focused work.')
+  })
+
+  it.each([
+    { name: 'exact query replacement', exact: true, initiallyEnabled: true, allowedModels: [{ provider: 'alpha', model: 'plain' }], denied: true },
+    { name: 'exact query revocation', exact: true, initiallyEnabled: true, allowedModels: [], denied: true },
+    { name: 'exact query still approved', exact: true, initiallyEnabled: true, allowedModels: [{ provider: 'alpha', model: 'fast' }], denied: false },
+    { name: 'absent policy replaced during parent lookup', exact: false, initiallyEnabled: false, allowedModels: [{ provider: 'alpha', model: 'plain' }], denied: true },
+    { name: 'absent policy replaced during exact lookup', exact: true, initiallyEnabled: false, allowedModels: [{ provider: 'alpha', model: 'plain' }], denied: true },
+    { name: 'revocation retains current parent route', exact: true, initiallyEnabled: false, allowedModels: [], denied: false },
+  ])('rechecks the effective route after held resolution: $name', async ({ exact, initiallyEnabled, allowedModels, denied }) => {
+    const ctx = await setup({ provider: 'mock', withModelSelection: true, hostSelectionEnabled: false,
+      parentAgentOptions: { provider: 'alpha', model: initiallyEnabled ? 'plain' : 'fast' },
+    })
+    const agent = modelSelectionSetupAgent(ctx)
+    callingAgents.set(ctx, agent)
+    if (initiallyEnabled) {
+      agent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'alpha', model: 'fast' }] })
+    }
+    const entered = Promise.withResolvers<undefined>()
+    const proceed = Promise.withResolvers<undefined>()
+    const adapter = new CatalogAdapter()
+    const resolveModel = adapter.resolveModel.bind(adapter)
+    vi.spyOn(adapter, 'resolveModel').mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await proceed.promise
+      return resolveModel(...args)
+    })
+    ctx.llm.registerAdapter(['alpha'], adapter)
+
+    const pending = call(ctx, { provider: 'alpha', ...exact ? { model: 'fast' } : {} })
+    await entered.promise
+    agent.session.append('subagent/model-selection-policy', { allowedModels })
+    proceed.resolve(undefined)
+    const result = await pending
+
+    expect(result.isError).toBe(denied)
+    if (denied) {
+      expect(text(result)).toContain('is not allowed for this Session')
+      expect(text(result)).not.toContain('Focused work.')
+      expect(text(result)).not.toContain('Reasoning efforts:')
+      expect(text(result)).not.toContain('Research:')
+    } else {
+      expect(text(result)).toContain('alpha/fast — Fast: Focused work.')
+    }
+  })
+
   it('rejects a failed catalog lookup', async () => {
     const ctx = await setupListTool()
     try {

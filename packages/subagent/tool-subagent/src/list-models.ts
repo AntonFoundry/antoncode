@@ -1,6 +1,7 @@
 /** Model-facing discovery of LLM routes available to child Agents. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { LlmProviderInfo } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-model-intel'
@@ -53,10 +54,32 @@ function modelResearch(ctx: Context, provider: string, model: string): string {
   return `\nResearch: advisory, unverified estimates; updated ${date}: ${scores.join(', ') || 'no valid scores'}.`
 }
 
+/** Read current Session authorization, falling back only to the current parent route. */
+function effectivePolicy(
+  policyHandle: ProjectionHandle<AllowedModelRoute[] | null>,
+  agent: Agent,
+): ModelSelectionPolicy & { selectionEnabled: boolean } {
+  const routes = subagentModelSelectionPolicy(policyHandle, agent.session)
+  if (routes !== undefined) return { routes, selectionEnabled: true }
+  const { provider, model } = parentAgentOptionsForDelegation(agent)
+  if (provider === undefined || model === undefined) {
+    throw new Error('cannot discover child LLM routes without a parent provider and model')
+  }
+  return { routes: [{ provider, model }], selectionEnabled: false }
+}
+
+/** Reject resolved metadata whose exact route is no longer authorized. */
+function assertCurrentRoute(policy: ModelSelectionPolicy, provider: string, model: string): void {
+  if (!policy.routes.some(route => route.provider === provider && route.model === model)) {
+    throw new Error(`child LLM route "${provider}/${model}" is not allowed for this Session`)
+  }
+}
+
 /**
  * Read the requested provider, allowed models, or exact-model efforts. Every authorized provider and model is
  * listed in authorization order; one without a registered adapter or catalog entry carries a reason instead of
- * being omitted, so output grows with the authorized route list only.
+ * being omitted, so output grows with the authorized route list only. Authorization is re-read after adapter
+ * lookups; resolved metadata is emitted only while its exact route remains authorized.
  */
 async function listSubagentModels(
   ctx: Context,
@@ -65,16 +88,9 @@ async function listSubagentModels(
   exec: ToolRunContext,
 ): Promise<string> {
   if (exec.agent === undefined) throw new Error('list_subagent_models requires a calling agent')
-  const routes = subagentModelSelectionPolicy(policyHandle, exec.agent.session)
-  let policy = routes === undefined ? undefined : { routes }
-  const selectionEnabled = policy !== undefined
-  if (policy === undefined) {
-    const { provider, model } = parentAgentOptionsForDelegation(exec.agent)
-    if (provider === undefined || model === undefined) {
-      throw new Error('cannot discover child LLM routes without a parent provider and model')
-    }
-    policy = { routes: [{ provider, model }] }
-  }
+  const agent = exec.agent
+  const policy = effectivePolicy(policyHandle, agent)
+  const { selectionEnabled } = policy
   const { signal } = exec
   const llm = ctx.get('llm')
   if (llm === undefined) {
@@ -101,11 +117,16 @@ async function listSubagentModels(
     if (!selectionEnabled) {
       const model = await llm.resolveModelInfo(provider.id, firstRoute.model, signal)
       signal.throwIfAborted()
+      assertCurrentRoute(effectivePolicy(policyHandle, agent), provider.id, model.id)
       return modelLine(provider.id, model)
     }
     const advertised = new Map((await llm.listModels(provider.id)).map(model => [model.id, model]))
     signal.throwIfAborted()
-    return allowedRoutes.map((route) => {
+    const currentRoutes = effectivePolicy(policyHandle, agent).routes.filter(route => route.provider === provider.id)
+    if (currentRoutes.length === 0) {
+      throw new Error(`LLM provider "${provider.id}" is not allowed for this Session`)
+    }
+    return currentRoutes.map((route) => {
       const model = advertised.get(route.model)
       return model === undefined
         ? `${provider.id}/${route.model} — not advertised by the provider catalog; inspect it with \`provider\` + \`model\` before selecting`
@@ -113,10 +134,10 @@ async function listSubagentModels(
     }).join('\n')
   }
   if (request.model.length === 0) throw new Error('`model` must be non-empty')
-  if (!allowedRoutes.some(route => route.model === request.model)) {
-    throw new Error(`child LLM route "${provider.id}/${request.model}" is not allowed for this Session`)
-  }
+  assertCurrentRoute(policy, provider.id, request.model)
   const model = await llm.resolveModelInfo(provider.id, request.model, signal)
+  signal.throwIfAborted()
+  assertCurrentRoute(effectivePolicy(policyHandle, agent), provider.id, model.id)
   const efforts = model.reasoning?.efforts.map(effort => (
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)
