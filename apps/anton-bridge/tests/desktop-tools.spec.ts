@@ -14,9 +14,10 @@ interface RegisteredTool {
 }
 
 /** Collect the tools an apply call registers, in registration order. */
-function register(): Map<string, RegisteredTool> {
+function register(publishNative?: (notice: { id: string; title: string; body: string }) => void): Map<string, RegisteredTool> {
   const tools = new Map<string, RegisteredTool>()
-  const context = {
+  const context: Parameters<typeof apply>[0] = {
+    get: () => publishNative === undefined ? undefined : { publishNative },
     tools: {
       register(tool: RegisteredTool) {
         tools.set(tool.name, tool)
@@ -27,7 +28,7 @@ function register(): Map<string, RegisteredTool> {
       setup()
     },
   }
-  apply(context as unknown as Parameters<typeof apply>[0])
+  apply(context)
   return tools
 }
 
@@ -106,6 +107,18 @@ describe('anton desktop tools', () => {
       method: 'POST',
       body: JSON.stringify({ title: 'Build finished', body: 'The release build passed.' }),
     }))
+  })
+
+  it('adds only an accepted native notice to the optional owner inbox', async () => {
+    const publishNative = vi.fn()
+    const tool = register(publishNative).get('notify')!
+    stubBridge({ id: 'native-id', queued: true })
+    await tool.execute({ title: ' ', body: ' Ready ' }, {})
+    expect(publishNative).toHaveBeenCalledExactlyOnceWith({ id: 'native-id', title: 'Anton', body: 'Ready' })
+    stubBridge({ error: 'refused' }, 403)
+    await expect(tool.execute({ body: 'Not accepted' }, {})).rejects.toThrow('HTTP 403')
+    expect(publishNative).toHaveBeenCalledOnce()
+    await expect(tool.execute({ body: ' ' }, {})).rejects.toThrow('body is required')
   })
 
   it('reports an unreachable app instead of a transport error', async () => {

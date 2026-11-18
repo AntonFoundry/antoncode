@@ -148,7 +148,7 @@ plugin the bridge copies into the profile:
 | `browser_read` | Returns the active tab's title, URL, page text (≤12k chars), a form outline with ready CSS selectors, and visible buttons. |
 | `browser_fill` | Fills one form field with trusted input and reports the value the page actually holds. |
 | `browser_click` | Clicks one element with a real mouse press/release, so site handlers and validation run. |
-| `notify` | Queues a macOS notification the Mac app delivers through `UNUserNotificationCenter`. |
+| `notify` | Queues an explicit macOS notice and adds it to Anton’s notification bell when the inbox is available. Use a short user-facing summary, not private agent mail. |
 
 The browser is a second Chrome instance with its own profile
 (`~/Library/Application Support/Anton/anton-chrome`) and an ephemeral,

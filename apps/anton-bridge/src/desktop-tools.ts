@@ -38,6 +38,7 @@ interface ToolDefinition {
 
 /** The slice of the plugin context this module contributes to. */
 interface DesktopToolsContext {
+  get(key: 'userNotifications'): { publishNative(notice: { id: string; title: string; body: string }): void } | undefined
   tools: {
     register: (tool: ToolDefinition, label?: string) => () => void
   }
@@ -193,7 +194,7 @@ export function apply(ctx: DesktopToolsContext): void {
 
   ctx.effect(() => ctx.tools.register({
     name: 'notify',
-    description: 'Post a macOS notification with a title and a body. Use it to report a finished background task or something the user should see now; the notification appears even while another app is frontmost.',
+    description: 'Notify the user about a finished task or something they should see now. The notice can appear in Anton’s notification inbox and macOS. Use a short summary without secrets or private messages; use agent mail for coordination.',
     parameters: {
       type: 'object',
       properties: {
@@ -204,12 +205,18 @@ export function apply(ctx: DesktopToolsContext): void {
     },
     output: { schema: { type: 'string' }, render: text },
     async execute(args, execution) {
-      await callBridge('/bridge/api/notify', {
+      const title = typeof args.title === 'string' ? args.title.trim().slice(0, 200) || 'Anton' : 'Anton'
+      if (typeof args.body !== 'string' || args.body.trim() === '') throw new Error('A notification body is required.')
+      const body = args.body.trim().slice(0, 2000)
+      const receipt = await callBridge('/bridge/api/notify', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: args.title, body: args.body }),
+        body: JSON.stringify({ title, body }),
         signal: execution.signal,
       })
+      if (typeof receipt.id === 'string' && receipt.queued === true) {
+        ctx.get('userNotifications')?.publishNative({ id: receipt.id, title, body })
+      }
       return 'Notification queued.'
     },
   }), 'anton.desktop.notify')

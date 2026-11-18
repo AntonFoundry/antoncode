@@ -26,6 +26,10 @@ The Host controller requires the live Agent registry and the job registry (`dsh-
 
 The Client entry installs `ctx.jobs` (`IJobs`), backed by the package-internal `ClientJobsModel`. `kill(sessionId, jobId)` forwards to `job.kill` and returns the Remote result for the caller's admission verdict. `watchRows(sessionId)` keeps one roster stream open per watched session however many viewers hold it and drops the rows after the last release; a reconnect's first frame is already the whole truth. `observe(sessionId, jobId)` opens one Gateway stream per job however many viewers expand it, keeps a bounded render tail per job with `gapBefore` marking eviction or resume gaps, closes the view on the terminal frame or records a stream failure on it, and drops the view after the last viewer releases. The plugin resolves the Gateway stream factory and the `job` namespace while its own context is current, because stream (re)opens run on caller stacks whose dynamic context has not declared `remote.job`.
 
+### Notification inbox
+
+When Host Connection is available, the bell reads the owner-only `/api/user-notifications` route. It retains the latest 100 notices for the lifetime of the running harness; owner tabs share the read state. Unawaited background-job settlements contribute a generic completed, failed, or stopped notice without the command, source session, or job output. Anton’s explicit `notify` tool adds a notice after the native bridge accepts it; the browser does not send a second desktop alert for that notice. Agent mail is not an inbox source. Invalid read requests return 400 without changing the inbox; marking an already-read or expired notice is a no-op.
+
 ### Config
 
 | Field | Default | Meaning |
