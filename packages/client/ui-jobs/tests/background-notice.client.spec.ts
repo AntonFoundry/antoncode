@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deliverBackgroundNotification } from '../src/client/background-notifications.ts'
+import { deliverBackgroundNotification } from '../src/client/background-notice.ts'
 
 const notice = { id: 'event-1', delivery: 'browser' as const, title: 'Anton', body: 'New activity', optedIn: true }
 const show = vi.fn()
