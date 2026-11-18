@@ -81,7 +81,7 @@ A composition with no executor provider never activates the tool. Background cal
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-Structured foreground and background results expose `cwd`, the executor-resolved launch directory. Persisted presentation metadata carries the same value so settled cards retain the directory used by that call. A command’s own `cd` does not change this launch value; native result text remains stdout, stderr, and status markers.
+Structured foreground and background results expose `cwd`, the executor-resolved launch directory. Persisted result metadata carries the same value so settled cards retain the directory used by that call. Finalized foreground results with an exit code or signal also carry `bashProcess: { exitCode, signal, timedOut, aborted }`; sandbox runner failures and preparation timeouts omit it. The metadata contains no command, output, or environment. A command’s own `cd` does not change this launch value; native result text remains stdout, stderr, and status markers.
 
 This section explains the design decisions behind the tool and points at the code that realizes them; the observable behavior is fully covered in [Use this package](#use-this-package).
 

@@ -473,7 +473,18 @@ export function apply(ctx: Context, config: Config = {}): void {
               ? renderPromoted(value)
               : renderResult(value as { kind: 'foreground' } & ShellRunResult, escalationModes),
         }],
-        presentationMeta: (_args, value) => ({ cwd: value.cwd }),
+        presentationMeta: (_args, value) => ({
+          cwd: value.cwd,
+          ...value.kind === 'foreground' && value.sandbox?.runnerFailed !== true
+            && (value.exitCode !== null || value.signal !== null) ? {
+              bashProcess: {
+                exitCode: value.exitCode,
+                signal: value.signal,
+                timedOut: value.timedOut,
+                aborted: value.aborted,
+              },
+            } : {},
+        }),
       },
       async execute(args: BashToolArgs, exec) {
         // Description is display metadata; workdir defaults to the caller's session.

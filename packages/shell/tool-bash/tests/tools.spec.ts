@@ -178,7 +178,7 @@ class RecordingSandboxExecutor extends ShellExecutor {
         denied: false,
         ...spec.command === 'without optional sandbox facts'
           ? {}
-          : { enforcement: 'full' as const, runnerFailed: false },
+          : { enforcement: 'full' as const, runnerFailed: spec.command === 'runner failure' },
       },
     }))
   }
@@ -1503,6 +1503,26 @@ describe('the model-facing bash tool builds its request from named args only (no
 
 
 describe('resolved launch directory metadata', () => {
+  it('omits process evidence when the sandbox runner fails', async () => {
+    const { ctx } = await setupSandboxed()
+    try {
+      const result = await call(ctx, 'bash', { command: 'runner failure', description: 'Check sandbox failure' })
+      expect(result.isError).toBe(false)
+      if (result.isError) throw new Error('expected shell success')
+      expect(result.meta).not.toHaveProperty('bashProcess')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('records nonzero foreground exit without command output in metadata', async () => {
+    const ctx = await setup()
+    try {
+      const result = await call(ctx, 'bash', { command: 'printf secret; exit 7', description: 'Check failing process' })
+      expect(result.isError).toBe(false)
+      if (result.isError) throw new Error('expected shell success')
+      expect(result.meta).toEqual({ cwd: process.cwd(), bashProcess: { exitCode: 7, signal: null, timedOut: false, aborted: false } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each([
     { background: false, workdir: undefined },
     { background: false, workdir: 'relative' },
@@ -1525,7 +1545,10 @@ describe('resolved launch directory metadata', () => {
       expect(result.isError).toBe(false)
       if (result.isError) throw new Error('expected shell success')
       expect(result.value).toMatchObject({ cwd: directory })
-      expect(result.meta).toEqual({ cwd: directory })
+      expect(result.meta).toEqual({
+        cwd: directory,
+        ...background ? {} : { bashProcess: { exitCode: 0, signal: null, timedOut: false, aborted: false } },
+      })
       expect(resolving).toHaveBeenCalledOnce()
       expect(resolving).toHaveBeenCalledWith(expect.objectContaining({ workdir: workdir === undefined ? current : join(current, workdir) }))
       expect(launch).toHaveBeenCalledWith(expect.objectContaining({ workdir: directory }))
