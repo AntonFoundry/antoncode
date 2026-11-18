@@ -59,20 +59,20 @@ describe.skipIf(MODE === 'record').each([false, true])('web e2e: native credenti
       }
       const accountMenu = page.getByRole('button', { name: '账号菜单', exact: true })
       await accountMenu.waitFor()
-      expect(await accountMenu.textContent()).toBe('更多')
+      expect(await accountMenu.getAttribute('aria-haspopup')).toBe('menu')
       const triggerBox = (await accountMenu.boundingBox())!
-      expect(Math.abs(triggerBox.height - 32)).toBeLessThan(1)
+      expect(Math.abs(triggerBox.height - 36)).toBeLessThan(1)
       await accountMenu.click()
       const menu = page.getByRole('menu')
       await menu.waitFor()
-      expect(await menu.getByRole('menuitem').count()).toBe(3)
-      for (const name of ['设置', '意见反馈', '登录']) {
+      expect(await menu.getByRole('menuitem').count()).toBe(1)
+      for (const name of ['登录']) {
         expect(await menu.getByRole('menuitem', { name, exact: true }).count()).toBe(1)
       }
       const menuBox = (await menu.boundingBox())!
       expect(Math.abs(menuBox.width - 124)).toBeLessThan(1)
-      expect(Math.abs(menuBox.height - 128)).toBeLessThan(1)
-      expect(Math.abs(triggerBox.y - (menuBox.y + menuBox.height) - 4)).toBeLessThan(1)
+      expect(Math.abs(menuBox.height - 48)).toBeLessThan(1)
+      expect(menuBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height)
       for (const row of await menu.getByRole('menuitem').all()) {
         const rowBox = (await row.boundingBox())!
         expect(Math.abs(rowBox.height - 40)).toBeLessThan(1)
