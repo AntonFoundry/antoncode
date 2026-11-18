@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
-    /** Optional sidebar account launcher; opens the shell-owned settings panel. */
+    /** Optional topbar account launcher; receives shell-owned settings and onboarding actions. */
     'settings.launcher': { kind: 'single'; scope: 'root'; owner: SettingsLauncherOwnerProps }
 
     /**
@@ -145,7 +145,7 @@ export interface SettingsOnboardingOwnerProps {
 
 /** Sidebar launcher geometry and settings navigation. */
 export interface SettingsLauncherOwnerProps {
-  /** Whether the sidebar shows labels. */
+  /** Whether the launcher shows labels. */
   wide: boolean
   /** Whether the settings dialog covers the sidebar; a launcher may treat a false-to-true edge as one Settings entry. */
   settingsOpen: boolean

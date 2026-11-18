@@ -32,7 +32,7 @@ import type {
   SettingsOnboardingStep, SettingsRootInjected, SettingsSectionRow, SettingsWindowInjected,
 } from './shell-contract.ts'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
-import { SettingsRoot, SettingsWindow } from './SettingsRoot.tsx'
+import { SettingsRoot, SettingsWindow, SettingsAccountLauncher } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
 import type { DesktopUpdateBridge } from '../types.ts'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
@@ -145,7 +145,10 @@ export function apply(ctx: ClientContext): void {
     for (const listener of sectionWatchers) listener()
   }
   const layout = ctx.layout
+  let requestedOnboarding: string | undefined
+  const onboardingWatchers = new Set<() => void>()
   const rootInjected = (): SettingsRootInjected => ({
+    requestOnboarding: (id) => { requestedOnboarding = id; for (const listener of onboardingWatchers) listener() },
     openWindow: () => { layout.openSettings() },
     openSection: (id) => {
       setActiveSection(id)
@@ -154,6 +157,13 @@ export function apply(ctx: ClientContext): void {
     openDesktopUpdate: () => { desktopUpdate.open() },
     reconnect: () => { connection.reconnect() },
     hooks: {
+      requestedOnboarding: {
+        getSnapshot: () => requestedOnboarding,
+        subscribe: (listener) => {
+          onboardingWatchers.add(listener)
+          return () => { onboardingWatchers.delete(listener) }
+        },
+      },
       shortcuts: ctx.shortcuts.catalog,
       desktopUpdate: desktopUpdate.store,
       connectionState: connection.state,
@@ -245,7 +255,6 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.settings',
         locale: NS,
         children: {
-          'settings.launcher': { kind: 'single', scope: 'root' },
           'settings.trigger': { kind: 'single', scope: 'root' },
           'settings.onboarding': { kind: 'list', scope: 'root' },
         },
@@ -253,6 +262,12 @@ export function apply(ctx: ClientContext): void {
       }, SettingsRoot)
       return () => { disposeCommand(); disposeSlot() }
     }))
+
+  ctx.remoteAccess.whenAccess('settings/describe', () => ctx.slots.inject('shell.topbar.right', () => ctx.slots.register({
+    name: 'shell.topbar.right', id: 'settings-account', order: 100,
+    children: { 'settings.launcher': { kind: 'single', scope: 'root' } },
+    inject: rootInjected,
+  }, SettingsAccountLauncher)))
 
   ctx.slots.inject('settings.view', () => ctx.slots.register({
     name: 'settings.view',

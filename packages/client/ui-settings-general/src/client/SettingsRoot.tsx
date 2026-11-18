@@ -21,7 +21,7 @@ import {
   IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConnectionIndicatorState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { SettingsRootComponentProps, SettingsSectionRow, SettingsWindowComponentProps } from './shell-contract.ts'
+import type { SettingsAccountLauncherProps, SettingsRootComponentProps, SettingsSectionRow, SettingsWindowComponentProps } from './shell-contract.ts'
 import css from './SettingsRoot.module.css'
 import { DesktopUpdateIndicator } from './DesktopUpdateIndicator.tsx'
 
@@ -124,11 +124,11 @@ export function SettingsWindow(props: SettingsWindowComponentProps) {
 export function SettingsRoot(props: SettingsRootComponentProps) {
   const {
     wide, reconnect, useConnectionState, useOnboardingSteps, useSessions, useSettingsOpen, renderSlot, t,
-    useDesktopUpdate, openDesktopUpdate, useShortcuts, openWindow, openSection,
+    useDesktopUpdate, openDesktopUpdate, useShortcuts, openWindow, openSection, useRequestedOnboarding, requestOnboarding,
   } = props
   const settingsOpen = useSettingsOpen(s => s)
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'settings.open'))
-  const [requestedOnboarding, setRequestedOnboarding] = useState<string | undefined>()
+  const requestedOnboarding = useRequestedOnboarding(s => s)
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
   const [showRecovery, setShowRecovery] = useState(false)
   const [holdConnecting, setHoldConnecting] = useState(false)
@@ -194,7 +194,7 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   }, [connectionState])
 
   const completeOnboardingStep = useCallback((id: string) => {
-    setRequestedOnboarding(undefined)
+    requestOnboarding(undefined)
     setCompletedOnboarding((previous) => {
       if (previous.has(id)) return previous
       return new Set([...previous, id])
@@ -213,23 +213,13 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   return (
     <>
       <div className={clsx(css.triggerRow, !wide && css.railRow)}>
-        {renderSlot('settings.launcher', {
-          wide, settingsOpen, openSettings: openWindow,
-          ...(shortcut?.keys.length ? { settingsShortcut: { keys: shortcut.keys, aria: shortcut.aria } } : {}),
-          openOnboarding: (id) => { setRequestedOnboarding(id) },
-        }, { fallback: <Tooltip disabled={settingsOpen} label={t('trigger')} shortcutKeys={shortcut?.keys}>
-          <button
-            type="button"
-            className={clsx(css.trigger, !wide && css.rail)}
-            aria-label={t('trigger')}
-            aria-keyshortcuts={shortcut?.aria}
-            aria-haspopup="dialog"
-            aria-expanded={settingsOpen}
-            onClick={openWindow}
-          >
+        <Tooltip disabled={settingsOpen} label={t('trigger')} shortcutKeys={shortcut?.keys}>
+          <button type="button" className={clsx(css.trigger, !wide && css.rail)}
+            aria-label={t('trigger')} aria-keyshortcuts={shortcut?.aria} aria-haspopup="dialog"
+            aria-expanded={settingsOpen} onClick={openWindow}>
             {renderSlot('settings.trigger', { wide })}
           </button>
-        </Tooltip> })}
+        </Tooltip>
         <ConnectionIndicator
           state={wide && desktopUpdate.presentation?.phase !== 'installing' ? connectionIndicator : undefined}
           disconnectedLabel={t('connection.error')}
@@ -253,4 +243,20 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
       }, { only: onboardingStep.id })}
     </>
   )
+}
+
+/** Render the account launcher in the topbar while retaining settings-owned navigation.
+ * @param props - settings actions and launcher slot renderer.
+ * @returns the account launcher contribution.
+ */
+export function SettingsAccountLauncher({
+  renderSlot, useSettingsOpen, useShortcuts, openWindow, requestOnboarding,
+}: SettingsAccountLauncherProps) {
+  const settingsOpen = useSettingsOpen(s => s)
+  const shortcut = useShortcuts(rows => rows.find(row => row.id === 'settings.open'))
+  return renderSlot('settings.launcher', {
+    wide: false, settingsOpen, openSettings: openWindow,
+    ...(shortcut?.keys.length ? { settingsShortcut: { keys: shortcut.keys, aria: shortcut.aria } } : {}),
+    openOnboarding: requestOnboarding,
+  })
 }

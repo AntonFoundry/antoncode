@@ -84,7 +84,7 @@ import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-clie
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { PanelInfo } from './service.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'
-import { TopbarChrome, WmFrame } from './WmFrame.tsx'
+import { WmFrame } from './WmFrame.tsx'
 import type { WmFrameInjected, WmFrameProps } from './WmFrame.tsx'
 import { useSyncExternalStore } from 'react'
 import { createLayoutStore, createScratchStore, createWmStore } from './stores.ts'
@@ -605,14 +605,4 @@ export function apply(ctx: ClientContext): void {
   // so every restart path (M-x, supervisor tool, macOS menu) lands the
   // browser on the new process without a manual refresh.
   ctx.effect(() => watchHarnessBoot(), 'ui-layout: harness boot watcher')
-  // Brand-row chrome placeholders: notifications and account occupy the
-  // right slot until ui-jobs / identity ship richer occupants (the slot is
-  // the seam — these are layout-owned stand-ins, not ad-hoc chrome).
-  ctx.effect(() => {
-    const dispose = ctx.slots.inject('shell.topbar.right', () => ctx.slots.register({
-      name: 'shell.topbar.right',
-      id: 'ui-layout-topbar-chrome',
-    }, TopbarChrome))
-    return dispose
-  }, 'ui-layout: topbar chrome placeholders')
 }

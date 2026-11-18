@@ -9,6 +9,8 @@ English
 
 ## Summary
 
+The topbar's right-hand slot accepts independently registered notification and account controls; the frame supplies no placeholder controls.
+
 This package provides the Web GUI's window-manager frame (WmFrame), which tiles the sidebar, the Conversation, the right panel, and file, terminal, scratch, and settings buffers as panes of one window tree, and the `ctx.layout` panel control. It keeps upstream's slot vocabulary (`sidebar`, `main`, `rightbar`, `shell.bottom`, `shell.overlay`, `shell.leading`), so upstream occupants register unchanged and render inside panes. The theme presenter owns color scheme, alias tokens, the theme's `--shiki-*` syntax hues, font sizes, font lists, the active theme id, and document metadata. The window tree persists in `localStorage` (`dsh.layout.wm`).
 
 ## Table of Contents

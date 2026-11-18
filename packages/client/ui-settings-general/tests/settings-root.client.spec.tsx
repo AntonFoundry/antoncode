@@ -81,6 +81,8 @@ function mount({
   // connection and window-state changes through the same observable contract.
   let currentConnectionState = connectionState
   let currentSettingsOpen = settingsOpen
+  let requestedOnboarding: string | undefined
+  const onboardingListeners = new Set<() => void>()
   const connectionListeners = new Set<() => void>()
   const openListeners = new Set<() => void>()
   const reconnect = vi.fn()
@@ -133,6 +135,16 @@ function mount({
       return select(currentConnectionState)
     },
     useOnboardingSteps: select => select(steps),
+    useRequestedOnboarding: (select) => {
+      const [, force] = useState(0)
+      useEffect(() => {
+        const listener = () => { force(n => n + 1) }
+        onboardingListeners.add(listener)
+        return () => { onboardingListeners.delete(listener) }
+      }, [])
+      return select(requestedOnboarding)
+    },
+    requestOnboarding: (id) => { requestedOnboarding = id; for (const fn of onboardingListeners) fn() },
     useSettingsOpen: (select) => {
       const [, force] = useState(0)
       useEffect(() => {
@@ -168,7 +180,8 @@ function mount({
     act(() => { sessions.byId[activeId] = { ...session, blank: next } })
     view.rerender(<SettingsRoot {...props} />)
   }
-  return { view, renderSlot, reconnect, openWindow, openSection, setConnectionState, setDesktopUpdate, setShortcuts, setOnboardingActive }
+  return { view, renderSlot, reconnect, openWindow, openSection, requestOnboarding: props.requestOnboarding,
+    setConnectionState, setDesktopUpdate, setShortcuts, setOnboardingActive }
 }
 
 describe('SettingsRoot trigger', () => {
@@ -482,23 +495,18 @@ describe('SettingsWindow body', () => {
 })
 
 it('explicitly reopens one onboarding editor during an existing session', () => {
-  const { renderSlot } = mount({ onboardingActive: false })
-  const launcher = renderSlot.mock.calls.find(call => call[0] === 'settings.launcher')
-  act(() => { if (typeof launcher?.[1] === 'object' && launcher[1] !== null && 'openOnboarding' in launcher[1] && typeof launcher[1].openOnboarding === 'function') launcher[1].openOnboarding('credential') })
+  const { renderSlot, requestOnboarding } = mount({ onboardingActive: false })
+  act(() => { requestOnboarding('credential') })
   const call = renderSlot.mock.calls.filter(call => call[0] === 'settings.onboarding').at(-1)
   expect(call?.[1]).toMatchObject({ stepId: 'credential', explicit: true })
   act(() => { (call?.[1] as { complete: () => void }).complete() })
-  renderSlot.mockClear()
   expect(screen.queryByTestId('onboarding')).toBeNull()
 })
 
-it('opens the settings window from the contributed sidebar launcher and mirrors its open state', () => {
-  const { renderSlot, openWindow } = mount()
-  const launcher = renderSlot.mock.calls.find(call => call[0] === 'settings.launcher')!
-  expect(launcher[1]).toMatchObject({ settingsOpen: false })
-  act(() => { if (typeof launcher[1] === 'object' && launcher[1] !== null && 'openSettings' in launcher[1] && typeof launcher[1].openSettings === 'function') launcher[1].openSettings() })
+it('opens the settings window directly from the sidebar', () => {
+  const { openWindow } = mount()
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
   expect(openWindow).toHaveBeenCalledOnce()
-  expect(renderSlot.mock.calls.filter(call => call[0] === 'settings.launcher').at(-1)?.[1]).toMatchObject({ settingsOpen: true })
 })
 
 it('shows the effective settings binding on focus and exposes it to assistive technology', () => {
@@ -507,17 +515,4 @@ it('shows the effective settings binding on focus and exposes it to assistive te
   expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
   fireEvent.focus(trigger)
   expect(screen.getByRole('tooltip').getAttribute('aria-label')).toBe('Settings ⌘ ,')
-})
-
-it('passes current Settings key labels to the launcher and removes them when unbound', () => {
-  const row: ShortcutCatalogEntry = { id: 'settings.open' as ShortcutCommandId, label: 'Open settings', aliases: [], keys: ['⌘', ','], aria: 'Meta+,', binding: { code: 'Comma', modifiers: ['meta'] }, modified: false, conflicts: [], issue: null }
-  const { renderSlot, setShortcuts } = mount({ shortcuts: [row] })
-  const launcher = () => renderSlot.mock.calls.filter(call => call[0] === 'settings.launcher').at(-1)?.[1]
-  expect(launcher()).toMatchObject({ settingsShortcut: { keys: ['⌘', ','], aria: 'Meta+,' } })
-
-  setShortcuts([{ ...row, keys: ['Ctrl', 'Shift', 'S'], aria: 'Control+Shift+S', binding: { code: 'KeyS', modifiers: ['control', 'shift'] }, modified: true }])
-  expect(launcher()).toMatchObject({ settingsShortcut: { keys: ['Ctrl', 'Shift', 'S'], aria: 'Control+Shift+S' } })
-
-  setShortcuts([{ ...row, keys: [], aria: undefined, binding: null, modified: true }])
-  expect(launcher()).not.toHaveProperty('settingsShortcut')
 })

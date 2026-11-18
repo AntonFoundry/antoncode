@@ -43,6 +43,8 @@ export interface SettingsOnboardingStep {
  * the reconnect command remain plain callbacks.
  */
 export type SettingsRootInjected = {
+  /** Request or clear an explicit onboarding step. */
+  requestOnboarding: (id: string | undefined) => void
   /** Ask the layout to open (or focus) the settings window. */
   openWindow: () => void
   /** Select a section and open the window on it (the onboarding path). */
@@ -52,6 +54,8 @@ export type SettingsRootInjected = {
   /** Request a fresh logical generation and physical WebSocket immediately. */
   reconnect: () => void
   hooks: {
+    /** Explicitly requested onboarding step. */
+    requestedOnboarding: HostObservable<string | undefined>
     /** Effective command presentation, shared with the reference. */
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
     /** Shared Electron status for both sidebar locations. */
@@ -73,7 +77,7 @@ export type SettingsRootInjected = {
  */
 export type SettingsRootComponentProps =
   PropsRuntime<'sidebar.settings'>
-  & PropsRenderSlots<'settings.launcher' | 'settings.trigger' | 'settings.onboarding'>
+  & PropsRenderSlots<'settings.trigger' | 'settings.onboarding'>
   & InjectFace<SettingsRootInjected>
   & PropsLocale<'settings'>
 
@@ -107,3 +111,6 @@ export type SettingsWindowComponentProps =
   & PropsRenderSlots<'settings.header' | 'settings.action' | 'settings.section'>
   & PropsLocale<'settings'>
   & InjectFace<SettingsWindowInjected>
+
+/** Topbar adapter for the settings-owned account launcher. */
+export type SettingsAccountLauncherProps = PropsRuntime<'shell.topbar.right'> & PropsRenderSlots<'settings.launcher'> & InjectFace<SettingsRootInjected>

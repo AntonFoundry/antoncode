@@ -31,9 +31,8 @@ function windowOf(c: TestClient): SettingsWindowInjected {
   return (entry.inject as () => SettingsWindowInjected)()
 }
 
-/** The trigger root's child declarations (launcher, trigger, and onboarding overlays). */
+/** The trigger root's child declarations (trigger and onboarding overlays). */
 const CHILD_SPECS = {
-  'settings.launcher': { kind: 'single', scope: 'root' },
   'settings.trigger': { kind: 'single', scope: 'root' },
   'settings.onboarding': { kind: 'list', scope: 'root' },
 } as const
@@ -94,6 +93,12 @@ describe('ui-settings-general shell', () => {
     const c = await start()
     expect(c.ctx.slots.entries('sidebar.settings').map(entry => entry.component)).toEqual([SettingsRoot])
     expect(c.ctx.slots.entries('settings.view').map(entry => entry.component)).toEqual([SettingsWindow])
+    const account = c.ctx.slots.entries('shell.topbar.right').find(entry => entry.options.id === 'settings-account')
+    expect(account).toBeDefined()
+    expect(c.ctx.slots.spec('settings.launcher')).toEqual({ kind: 'single', scope: 'root' })
+    const shared = (account!.inject as () => SettingsRootInjected)()
+    shared.requestOnboarding('deepseek-official')
+    expect(injectedOf(c).hooks.requestedOnboarding.getSnapshot()).toBe('deepseek-official')
     for (const name of CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(CHILD_SPECS[name])
     for (const name of WINDOW_CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(WINDOW_CHILD_SPECS[name])
   }, COLD_BOOT_TIMEOUT_MS)

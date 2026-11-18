@@ -828,31 +828,6 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
 }
 
 /**
- * Brand-row right chrome: notification and account placeholder buttons.
- * Layout-owned stand-ins occupying `shell.topbar.right` until ui-jobs and
- * identity contribute real occupants (the slot is the seam).
- */
-export function TopbarChrome() {
-  return (
-    <>
-      <button type="button" className={css.brandToggle} aria-label="Notifications" title="Notifications (coming soon)">
-        <svg width={18} height={18} viewBox="0 0 16 16" fill="none" aria-hidden>
-          <path d="M8 2a4 4 0 0 0-4 4v3l-1.2 2.1a.5.5 0 0 0 .43.75h9.54a.5.5 0 0 0 .43-.75L12 9V6a4 4 0 0 0-4-4Z" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M6.5 12.5a1.5 1.5 0 0 0 3 0" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      </button>
-      <button type="button" className={css.brandToggle} aria-label="Account" title="Account (coming soon)">
-        <svg width={18} height={18} viewBox="0 0 16 16" fill="none" aria-hidden>
-          <circle cx="8" cy="8" r="6.4" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="8" cy="6.4" r="2" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M3.8 12.6a4.6 4.6 0 0 1 8.4 0" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      </button>
-    </>
-  )
-}
-
-/**
  * Agent mode body: every session of the active workspace as a launcher card
  * (title, recency, current marker). Clicking a card opens that session —
  * the frame's conversation windows then show it. A true N-conversation

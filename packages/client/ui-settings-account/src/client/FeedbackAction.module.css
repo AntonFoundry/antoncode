@@ -1,0 +1,2 @@
+.button { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; }
+@media (hover: hover) { .button:hover { background: var(--dsw-alias-interactive-bg-hover); } }
