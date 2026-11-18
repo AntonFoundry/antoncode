@@ -14,6 +14,7 @@ export interface UserNotification {
   delivery: 'native' | 'browser'
   createdAt: number
   read: boolean
+  kind?: 'job-completed' | 'job-failed' | 'job-killed'
 }
 
 function isNotice(value: unknown): value is UserNotification {
@@ -21,6 +22,7 @@ function isNotice(value: unknown): value is UserNotification {
   const item = value as Record<string, unknown>
   return typeof item.id === 'string' && typeof item.title === 'string' && typeof item.body === 'string'
     && (item.delivery === 'native' || item.delivery === 'browser') && typeof item.createdAt === 'number' && typeof item.read === 'boolean'
+    && (item.kind === undefined || item.kind === 'job-completed' || item.kind === 'job-failed' || item.kind === 'job-killed')
 }
 
 /** Root-slot notification inbox; the Host owns records and read state. */
@@ -39,21 +41,30 @@ export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & Pro
   const inflight = useRef(false)
   const mounted = useRef(false)
   const marking = useRef(false)
+  const revision = useRef(0)
+  const [enabled, setEnabled] = useState(() => {
+    try { return localStorage.getItem('dsh.bell.browser-enabled') === 'true' } catch (_error) { return false }
+  })
   useEffect(() => {
     mounted.current = true
     const controller = new AbortController()
     const refresh = async () => {
       if (inflight.current || marking.current) return
       inflight.current = true
+      const startedAtRevision = revision.current
       try {
-        const response = await fetch('/api/user-notifications', { signal: controller.signal, cache: 'no-store' })
+        const response = await fetch('api/user-notifications', { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error('Notification inbox unavailable')
         const data: unknown = await response.json()
         if (typeof data !== 'object' || data === null || !('notifications' in data) || !Array.isArray(data.notifications) || !data.notifications.every(isNotice)) throw new Error('Invalid notification inbox')
-        if (!mounted.current || marking.current) return
+        if (!mounted.current || marking.current || startedAtRevision !== revision.current) return
         const notices: UserNotification[] = data.notifications
         if (known.current !== undefined) for (const item of notices) {
-          if (!known.current.has(item.id) && !item.read && item.delivery === 'browser') void deliverBackgroundNotification({ id: item.id, delivery: item.delivery, title: t('notice.title'), body: t('notice.background'), optedIn: localStorage.getItem('dsh.bell.browser-enabled') === 'true' })
+          if (!known.current.has(item.id) && !item.read && item.delivery === 'browser') {
+            let optedIn = false
+            try { optedIn = localStorage.getItem('dsh.bell.browser-enabled') === 'true' } catch (_error) { /* Suppress delivery when storage is unavailable. */ }
+            void deliverBackgroundNotification({ id: item.id, delivery: item.delivery, title: t('notice.title'), body: t('notice.background'), optedIn })
+          }
         }
         known.current = new Set(notices.map(item => item.id))
         setItems(notices)
@@ -70,9 +81,10 @@ export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & Pro
     const ids = items.filter(item => !item.read).map(item => item.id)
     if (ids.length === 0) return
     marking.current = true
+    revision.current += 1
     setBusy(true)
     try {
-      const response = await fetch('/api/user-notifications', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) })
+      const response = await fetch('api/user-notifications', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) })
       if (!response.ok) throw new Error('Unable to mark notifications read')
       const result: unknown = await response.json()
       if (typeof result !== 'object' || result === null || !('ok' in result) || result.ok !== true) throw new Error('Invalid read response')
@@ -87,6 +99,8 @@ export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & Pro
     try {
       if (typeof Notification === 'undefined' || await Notification.requestPermission() !== 'granted') throw new Error('Permission unavailable')
       localStorage.setItem('dsh.bell.browser-enabled', 'true')
+      setEnabled(true)
+      setFailed(false)
     } catch (_error) { setFailed(true) }
   }
   const measure: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
@@ -98,9 +112,9 @@ export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & Pro
     {open && createPortal(<MenuSurface ref={panel} className={css.panel} style={position ?? measure} onKeyDown={(event) => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() } }}>
       <section aria-label={t('notice.title')}>
         <header><strong>{t('notice.title')}</strong><button type="button" onClick={() => { void markRead() }} disabled={unread === 0 || busy}>{t('notice.markRead')}</button></header>
-        <button type="button" onClick={() => { void enable() }}>{t('notice.enable')}</button>
+        <button type="button" disabled={enabled} onClick={() => { void enable() }}>{t(enabled ? 'notice.enabled' : 'notice.enable')}</button>
         {failed && <p role="alert">{t('notice.error')}</p>}
-        {loading ? null : items.length === 0 ? (!failed && <p>{t('notice.empty')}</p>) : <ul>{[...items].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50).map(item => <li key={item.id} data-unread={!item.read}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>}
+        {loading ? null : items.length === 0 ? (!failed && <p>{t('notice.empty')}</p>) : <ul>{[...items].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50).map(item => <li key={item.id} data-unread={!item.read}><strong>{item.title || (item.kind === 'job-completed' ? t('notice.completed') : item.kind === 'job-failed' ? t('notice.failed') : item.kind === 'job-killed' ? t('notice.killed') : '')}</strong><p>{item.body || (item.kind ? t('notice.jobBody') : '')}</p></li>)}</ul>}
       </section>
     </MenuSurface>, document.body)}
   </div>

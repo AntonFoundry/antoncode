@@ -5,6 +5,11 @@ export const NS = 'job'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -57,6 +62,11 @@ export const zh = {
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<JobKey, string> = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -112,6 +122,11 @@ export type JobKey = keyof typeof zh
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -164,6 +179,11 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -216,6 +236,11 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -268,6 +293,11 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -320,6 +350,11 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
@@ -372,6 +407,11 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'notice.completed': 'Background job completed',
+  'notice.failed': 'Background job failed',
+  'notice.killed': 'Background job stopped',
+  'notice.jobBody': 'A background job has finished.',
+  'notice.enabled': 'Browser notifications enabled',
   'notice.title': 'Notifications',
   'notice.markRead': 'Mark all read',
   'notice.enable': 'Enable browser notifications',
