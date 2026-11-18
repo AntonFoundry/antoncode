@@ -2,10 +2,10 @@
 .trigger { position: relative; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; color: var(--dsw-alias-label-primary); background: transparent; border: 0; border-radius: var(--dsw-radius-md); cursor: pointer; }
 @media (hover: hover) { .trigger:hover { background: var(--dsw-alias-interactive-bg-hover); } }
 .badge { position: absolute; top: 0; right: 0; border-radius: var(--dsw-radius-md); padding: 1px 3px; background: var(--dsw-alias-label-primary); color: var(--dsw-specific-menu); font-size: 10px; }
-.panel { position: fixed; z-index: 100; box-sizing: border-box; width: 360px; max-width: calc(100vw - 24px); max-height: min(480px, calc(100vh - 140px)); overflow: auto; padding: 12px; box-shadow: var(--dsw-elevation-prominent); }
+.panel { position: fixed; z-index: 100; box-sizing: border-box; width: 360px; max-width: calc(100vw - 24px); max-height: min(480px, calc(100vh - 140px)); overflow: auto; padding: 12px; }
 .panel header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .panel strong { font-weight: 500; }
 .panel ul { list-style: none; padding: 0; margin: 8px 0 0; }
 .panel li { padding: 8px; overflow-wrap: anywhere; }
-.panel li[data-unread='true'] { background: var(--dsw-alias-fill-l2); }
+.item[data-unread='true'] { background: var(--dsw-alias-fill-l2); }
 .panel p { margin: 4px 0; white-space: pre-wrap; }

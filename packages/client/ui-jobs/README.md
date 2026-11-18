@@ -27,7 +27,7 @@ English
 
 Load the plugin through the web-app manifest; it renders nothing until the session can see at least one job, so an ordinary conversation never grows a control for a capability it is not using.
 
-The top-right notification bell shows the Host owner’s process-local inbox across Sessions. Mark all read updates the shared Host state; browser delivery requires an explicit permission gesture and does not repeat notices already delivered by the native bridge. Ordinary agent messages do not enter this inbox. The inbox is bounded and does not survive a Host restart.
+The top-right bell shows notices from unawaited background jobs and explicit agent notifications. Mark all read updates the [owner inbox](../../api/job-controller/README.md#notification-inbox) across tabs. Select Enable browser notifications in the bell to receive new job alerts while the page is hidden or unfocused. The browser must permit notifications and the page must still be running; closed or suspended tabs cannot deliver alerts. Explicit native notices do not also trigger a browser banner. Ordinary agent mail does not enter the inbox.
 
 ### One row per job
 

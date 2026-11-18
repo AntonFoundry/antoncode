@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { MenuSurface, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { deliverBackgroundNotification } from './background-notice.ts'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import css from './NotificationBell.module.css'
 
 /** One owner-visible, process-local notification returned by the Host. */
@@ -26,7 +25,7 @@ function isNotice(value: unknown): value is UserNotification {
 }
 
 /** Root-slot notification inbox; the Host owns records and read state. */
-export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & PropsLocale<'job'>) {
+export function NotificationBell({ t }: PropsLocale<'job'>) {
   const [items, setItems] = useState<UserNotification[]>([])
   const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -114,7 +113,7 @@ export function NotificationBell({ t }: PropsRuntime<'shell.topbar.right'> & Pro
         <header><strong>{t('notice.title')}</strong><button type="button" onClick={() => { void markRead() }} disabled={unread === 0 || busy}>{t('notice.markRead')}</button></header>
         <button type="button" disabled={enabled} onClick={() => { void enable() }}>{t(enabled ? 'notice.enabled' : 'notice.enable')}</button>
         {failed && <p role="alert">{t('notice.error')}</p>}
-        {loading ? null : items.length === 0 ? (!failed && <p>{t('notice.empty')}</p>) : <ul>{[...items].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50).map(item => <li key={item.id} data-unread={!item.read}><strong>{item.title || (item.kind === 'job-completed' ? t('notice.completed') : item.kind === 'job-failed' ? t('notice.failed') : item.kind === 'job-killed' ? t('notice.killed') : '')}</strong><p>{item.body || (item.kind ? t('notice.jobBody') : '')}</p></li>)}</ul>}
+        {loading ? null : items.length === 0 ? (!failed && <p>{t('notice.empty')}</p>) : <ul>{[...items].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50).map(item => <li key={item.id} className={css.item} data-unread={!item.read}><strong>{item.title || (item.kind === 'job-completed' ? t('notice.completed') : item.kind === 'job-failed' ? t('notice.failed') : item.kind === 'job-killed' ? t('notice.killed') : '')}</strong><p>{item.body || (item.kind ? t('notice.jobBody') : '')}</p></li>)}</ul>}
       </section>
     </MenuSurface>, document.body)}
   </div>

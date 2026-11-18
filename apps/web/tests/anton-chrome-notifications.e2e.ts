@@ -1,0 +1,50 @@
+import { chromium } from 'playwright'
+import { expect, it, onTestFinished } from 'vitest'
+import { launchWebScaffold } from './scaffold.ts'
+import { newEnglishPage, openSettings } from './support.ts'
+
+it('composes footer settings and feedback, top-bar account, and the owner notification inbox', async () => {
+  const scaffold = await launchWebScaffold({ developerTools: false })
+  onTestFinished(() => scaffold.close())
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await newEnglishPage(browser)
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const feedback = page.getByRole('button', { name: 'Feedback', exact: true })
+  const account = page.getByRole('button', { name: 'Account menu', exact: true })
+  const bell = page.getByRole('button', { name: 'Notifications', exact: true })
+  await settings.waitFor()
+  await feedback.waitFor()
+  await account.waitFor()
+  await bell.waitFor()
+  expect(await feedback.innerText()).toBe('')
+  const settingsBox = await settings.boundingBox()
+  const feedbackBox = await feedback.boundingBox()
+  const accountBox = await account.boundingBox()
+  const bellBox = await bell.boundingBox()
+  if (settingsBox === null || feedbackBox === null || accountBox === null || bellBox === null) throw new Error('Missing chrome geometry')
+  expect(feedbackBox.x).toBeGreaterThan(settingsBox.x)
+  expect(Math.abs(feedbackBox.y + feedbackBox.height / 2 - settingsBox.y - settingsBox.height / 2)).toBeLessThan(5)
+  expect(accountBox.x).toBeGreaterThan(bellBox.x)
+  expect(accountBox.y).toBeLessThan(settingsBox.y)
+
+  await openSettings(page, 'en')
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await account.click()
+  await page.getByRole('menuitem', { name: /Sign in|Sign out/ }).waitFor()
+  await page.keyboard.press('Escape')
+
+  const notices = scaffold.ctx.get('userNotifications')
+  if (notices === undefined) throw new Error('The web profile did not mount the owner notification inbox')
+  notices.publishNative({ id: 'chrome-e2e-notice', title: 'Build check', body: 'The check has finished.' })
+  await bell.click()
+  const inbox = page.getByRole('region', { name: 'Notifications', exact: true })
+  await inbox.getByText('Build check', { exact: true }).waitFor()
+  await inbox.getByText('The check has finished.', { exact: true }).waitFor()
+  const markRead = inbox.getByRole('button', { name: 'Mark all read' })
+  await markRead.click()
+  await expect.poll(() => markRead.isDisabled()).toBe(true)
+})
