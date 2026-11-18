@@ -27,6 +27,8 @@ English
 
 Load the plugin through the web-app manifest; it renders nothing until the session can see at least one job, so an ordinary conversation never grows a control for a capability it is not using.
 
+The top-right notification bell shows the Host owner’s process-local inbox across Sessions. Mark all read updates the shared Host state; browser delivery requires an explicit permission gesture and does not repeat notices already delivered by the native bridge. Ordinary agent messages do not enter this inbox. The inbox is bounded and does not survive a Host restart.
+
 ### One row per job
 
 The `job.list` stream `ctx.jobs` mirrors is the single roster: each `JobView` row carries lifecycle, duration, the live `progress` line or the terminal `detail`, and its retained byte count — a live job, or a settled one with retained output, is what makes a row expandable. There is no second roster to join.

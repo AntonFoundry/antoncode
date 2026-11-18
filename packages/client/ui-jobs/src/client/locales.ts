@@ -5,6 +5,13 @@ export const NS = 'job'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': '{count} 个后台任务运行中',
   'count.live.other': '{count} 个后台任务运行中',
   'count.idle.one': '{count} 个后台任务',
@@ -50,6 +57,13 @@ export const zh = {
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<JobKey, string> = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': '{count} background job running',
   'count.live.other': '{count} background jobs running',
   'count.idle.one': '{count} background job',
@@ -98,6 +112,13 @@ export type JobKey = keyof typeof zh
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'バックグラウンドジョブ {count} 件が実行中',
   'count.live.other': 'バックグラウンドジョブ {count} 件が実行中',
   'count.idle.one': 'バックグラウンドジョブ {count} 件',
@@ -143,6 +164,13 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'Tareas en segundo plano en ejecución: {count}',
   'count.live.other': 'Tareas en segundo plano en ejecución: {count}',
   'count.idle.one': 'Tareas en segundo plano: {count}',
@@ -188,6 +216,13 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'Tâches en arrière-plan en cours : {count}',
   'count.live.other': 'Tâches en arrière-plan en cours : {count}',
   'count.idle.one': 'Tâches en arrière-plan : {count}',
@@ -233,6 +268,13 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'Laufende Hintergrundaufgaben: {count}',
   'count.live.other': 'Laufende Hintergrundaufgaben: {count}',
   'count.idle.one': 'Hintergrundaufgaben: {count}',
@@ -278,6 +320,13 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'Фоновые задачи выполняются: {count}',
   'count.live.other': 'Фоновые задачи выполняются: {count}',
   'count.idle.one': 'Фоновые задачи: {count}',
@@ -323,6 +372,13 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'notice.title': 'Notifications',
+  'notice.markRead': 'Mark all read',
+  'notice.enable': 'Enable browser notifications',
+  'notice.background': 'You have a new notification.',
+  'notice.error': 'Notifications unavailable. Try again.',
+  'notice.empty': 'No notifications yet.',
+
   'count.live.one': 'Tarefas em segundo plano em execução: {count}',
   'count.live.other': 'Tarefas em segundo plano em execução: {count}',
   'count.idle.one': 'Tarefas em segundo plano: {count}',

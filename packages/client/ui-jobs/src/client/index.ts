@@ -6,6 +6,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { JobId } from '@deepseek-ai/dsh-jobs/brand'
+import { NotificationBell } from './NotificationBell.tsx'
 import { JobListAction } from './JobListAction.tsx'
 import type { JobListInjected } from './JobListAction.tsx'
 import type {} from '@deepseek-ai/dsh-api-job-controller/client'
@@ -32,6 +33,7 @@ export const inject = ['jobs', 'slots', 'locale']
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-jobs: dictionaries')
+  ctx.slots.inject('shell.topbar.right', () => ctx.slots.register({ name: 'shell.topbar.right', id: 'notifications', order: 10, locale: NS }, NotificationBell))
   ctx.slots.inject(
     'conversation.session.header.actions',
     () => ctx.slots.register({
