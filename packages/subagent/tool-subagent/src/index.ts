@@ -12,8 +12,8 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmCallConfigAdmission } from '@deepseek-ai/dsh-llm'
 import {
   assertSubagentMaxDepth,
   delegationDepthOf,
@@ -28,6 +28,7 @@ import {
   requestedAgentOptions,
 } from './model-selection.ts'
 import type { DelegationModelRequest } from './model-selection.ts'
+import type { ApprovedRouteCapture } from './approved-route-capture.ts'
 import { registerListSubagentModels } from './list-models.ts'
 import { SubagentPresetSelection, type PresetSelectionConfig, type PresetSelectionRequest } from './preset-selection.ts'
 import {
@@ -282,6 +283,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * options. A route overrides only the provider and model fields it names;
    * changing the effective route clears configured effort unless the live
    * child effort explicitly replaces it.
+   * An operation may supply one already ranked automatic route, or suppress
+   * automatic scoring while preserving `auto`'s ordinary inherited fallback.
    * The optional model-intel and llm services are read per call because they
    * may mount after this plugin.
    */
@@ -292,6 +295,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     taskText: string,
     defaults: ChildModelDefaults,
     allowedRoutes: readonly { provider: string; model: string }[] | undefined,
+    effort: string,
+    automaticRoute?: AgentOptions,
+    skipAutomaticRoute = false,
   ): Promise<AgentOptions | undefined> => {
     const intel = ctx.get('model-intel')
     const llm = ctx.get('llm')
@@ -299,10 +305,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       defaults,
       parentSessionId,
       taskText,
-      intel === undefined || allowedRoutes === undefined ? undefined : task => intel.resolveAutoRoute(task, allowedRoutes),
+      automaticRoute === undefined
+        ? skipAutomaticRoute || intel === undefined || allowedRoutes === undefined
+          ? undefined
+          : task => intel.resolveAutoRoute(task, allowedRoutes)
+        : () => Promise.resolve(automaticRoute),
       llm?.listProviders().map(provider => provider.id),
     )
-    const effort = config.childReasoningEffort.get()?.trim() ?? ''
     if (route === undefined && effort.length === 0) return configured
     const baselineProvider = configured?.provider ?? fallback.provider
     const baselineModel = configured?.model ?? fallback.model
@@ -397,25 +406,131 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
         const agentPreset = presets.resolve(args as PresetSelectionRequest)
         const modelRequest = args as DelegationModelRequest
-        const defaults = { defaultModel: config.childModel.get() ?? '', bySession: config.childModelBySession.get() }
-        const parentOptions = parentAgentOptionsForDelegation(parent)
+        const defaults = Object.freeze({
+          defaultModel: config.childModel.get() ?? '',
+          bySession: Object.freeze({ ...config.childModelBySession.get() }),
+        })
+        const childReasoningEffort = config.childReasoningEffort.get()?.trim() ?? ''
+        const parentOptions = Object.freeze({ ...parentAgentOptionsForDelegation(parent) })
+        const configuredAgentOptions = config.agentOptions === undefined ? undefined : Object.freeze({ ...config.agentOptions })
+        const frozenProviderDefaults = providerRouteDefaults === undefined ? undefined : Object.freeze({ ...providerRouteDefaults })
         const initialRoutes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session)
-        const configuredAgentOptions = subagentProvider.capabilities.agentOptions
-          ? await withChildModelDefaults(
-            config.agentOptions, providerRouteDefaults ?? parentOptions, parent.id, args.prompt, defaults, initialRoutes,
+        const sessionDefault = defaults.bySession[parent.id]?.trim() ?? ''
+        const defaultRoute = sessionDefault.length > 0 ? sessionDefault : defaults.defaultModel.trim()
+        const automaticFallback = defaultRoute.toLowerCase() === 'auto'
+          && initialRoutes !== undefined
+          && !hasDelegationModelRequest(modelRequest)
+          && !hasConfiguredLlmSelection(configuredAgentOptions)
+          && childReasoningEffort.length === 0
+        const prepareOptions = async (
+          automaticRoute?: AgentOptions,
+          skipAutomaticRoute = false,
+        ): Promise<AgentOptions | undefined> => {
+          const defaultsApplied = subagentProvider.capabilities.agentOptions
+            ? await withChildModelDefaults(
+              configuredAgentOptions, frozenProviderDefaults ?? parentOptions, parent.id, args.prompt,
+              defaults, initialRoutes, childReasoningEffort, automaticRoute, skipAutomaticRoute,
+            )
+            : configuredAgentOptions
+          const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
+            || hasConfiguredLlmSelection(defaultsApplied)
+          const configuredChildAgentOptions = (requiresRoutePreflight || initialRoutes !== undefined)
+            && frozenProviderDefaults !== undefined
+            ? { ...frozenProviderDefaults, ...defaultsApplied }
+            : defaultsApplied
+          return requestedAgentOptions(
+            parentOptions,
+            configuredChildAgentOptions,
+            modelRequest,
+            modelSelectionEnabled,
           )
-          : config.agentOptions
-        const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
-          || hasConfiguredLlmSelection(configuredAgentOptions)
-        const configuredChildAgentOptions = (requiresRoutePreflight || initialRoutes !== undefined) && providerRouteDefaults !== undefined
-          ? { ...providerRouteDefaults, ...configuredAgentOptions }
-          : configuredAgentOptions
-        const requestedChildAgentOptions = requestedAgentOptions(
-          parentOptions,
-          configuredChildAgentOptions,
-          modelRequest,
-          modelSelectionEnabled,
-        )
+        }
+        let requestedChildAgentOptions: AgentOptions | undefined
+        let automaticAdmissions: Array<{
+          route: Readonly<{ provider: string; model: string }>
+          adapter: LlmCallConfigAdmission
+        }> | undefined
+        let automaticApproved: ApprovedRouteCapture | undefined
+        let selectedAutomaticRoute: Readonly<{ provider: string; model: string }> | undefined
+        let automaticProbeSucceeded = false
+        const sameParentOptions = (): boolean => {
+          const current = parentAgentOptionsForDelegation(parent)
+          return current.provider === parentOptions.provider && current.model === parentOptions.model
+            && current.reasoningEffort === parentOptions.reasoningEffort && current.maxTokens === parentOptions.maxTokens
+        }
+        const assertOperationCurrent = (): void => {
+          exec.signal.throwIfAborted()
+          ctx.fiber.assertActive()
+          if (ctx.subagents.getProvider(config.provider) !== subagentProvider
+            || mounted?.definition !== definition || mounted.subagentProvider !== subagentProvider
+            || ctx.tools.get(toolName, parent) !== definition) {
+            throw new Error(`subagent provider or tool "${config.provider}/${toolName}" changed during automatic route evaluation; retry the delegation`)
+          }
+          if (ctx.get('agents')?.get(parent.id) !== parent) {
+            throw new Error('subagent creation requires the exact live parent agent')
+          }
+          if (!sameParentOptions()) {
+            throw new Error('parent child-route inheritance changed during automatic route evaluation; retry the delegation')
+          }
+          const approved = automaticApproved
+          const approvedSentinel = approved?.routes[0]
+          if (approvedSentinel !== undefined) approved?.check(approvedSentinel)
+          for (const admission of automaticAdmissions ?? []) {
+            approved?.check(admission.route)
+            admission.adapter.assertCurrent()
+          }
+          exec.signal.throwIfAborted()
+        }
+        if (automaticFallback) {
+          const intel = ctx.get('model-intel')
+          const llm = ctx.get('llm')
+          const settings = ctx.get('subagentModelSelection')
+          if (intel !== undefined && llm !== undefined && settings !== undefined) {
+            const approved = settings.captureApprovedRoutes(parent)
+            automaticApproved = approved
+            automaticAdmissions = []
+            assertOperationCurrent()
+            const ranked = await intel.rankAutoRoutes(args.prompt, approved.routes)
+            assertOperationCurrent()
+            if (ranked.length > 0) {
+              let unavailable: LlmError | undefined
+              for (const route of ranked) {
+                assertOperationCurrent()
+                approved.check(route)
+                const adapter = llm.captureCallConfigAdmission(route.provider)
+                automaticAdmissions.push({ route, adapter })
+                assertOperationCurrent()
+                const candidate = await prepareOptions(route)
+                assertOperationCurrent()
+                try {
+                  await preflightChildLlmRoute(
+                    { resolveCallConfig: (call, signal) => adapter.resolve(call, signal) },
+                    parentOptions,
+                    candidate,
+                    exec.signal,
+                    frozenProviderDefaults === undefined,
+                  )
+                } catch (error: unknown) {
+                  assertOperationCurrent()
+                  if (!(error instanceof LlmError) || error.code !== 'MODEL_UNAVAILABLE') throw error
+                  unavailable = error
+                  continue
+                }
+                assertOperationCurrent()
+                requestedChildAgentOptions = candidate
+                selectedAutomaticRoute = route
+                automaticProbeSucceeded = true
+                break
+              }
+              if (requestedChildAgentOptions === undefined && unavailable !== undefined) throw unavailable
+            }
+          }
+        }
+        requestedChildAgentOptions ??= await prepareOptions(undefined, automaticFallback)
+        if (automaticFallback) assertOperationCurrent()
+        const requiresRoutePreflight = automaticApproved !== undefined
+          || hasDelegationModelRequest(modelRequest)
+          || hasConfiguredLlmSelection(requestedChildAgentOptions)
         const assertCurrentPolicy = (): void => {
           const routes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session)
           assertAllowedModelSelection(
@@ -427,7 +542,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           )
         }
         assertCurrentPolicy()
-        if (requiresRoutePreflight) {
+        if (requiresRoutePreflight && !automaticProbeSucceeded) {
           const llm = ctx.get('llm')
           if (llm === undefined) {
             throw new Error('cannot resolve the selected child LLM route because the `llm` service is unavailable')
@@ -455,13 +570,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           ...requestedChildAgentOptions !== undefined ? { agentOptions: requestedChildAgentOptions } : {},
           ...maxDepth !== undefined ? { maxDepth } : {},
         }
-
         const started = await ctx.subagents.startActivation({
           provider: config.provider,
           label: args.description,
           request,
           signal: exec.signal,
           delivery: 'parent',
+        }, automaticApproved === undefined ? undefined : (child) => {
+          assertOperationCurrent()
+          if (child !== undefined) {
+            const effective = child.model.current()
+            const expectedProvider = selectedAutomaticRoute?.provider ?? requestedChildAgentOptions?.provider ?? parentOptions.provider
+            const expectedModel = selectedAutomaticRoute?.model ?? requestedChildAgentOptions?.model ?? parentOptions.model
+            const expectedEffort = requestedChildAgentOptions?.reasoningEffort
+              ?? (expectedProvider === parentOptions.provider && expectedModel === parentOptions.model
+                ? parentOptions.reasoningEffort : undefined)
+            if (effective?.provider !== expectedProvider || effective?.model !== expectedModel
+              || effective?.reasoningEffort !== expectedEffort) {
+              throw new Error(`materialized child LLM route changed from automatic selection "${expectedProvider}/${expectedModel}"`)
+            }
+          }
+          assertOperationCurrent()
         })
         return { kind: 'activation' as const, subagentId: started.childId }
       },

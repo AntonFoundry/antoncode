@@ -217,6 +217,7 @@ export class SubagentRuntime extends TypertRemoteService {
   private continuationGuardRevision = 0
   private providers = new Map<string, SubagentProvider>()
   private readonly activationGuards = new Set<SubagentActivationGuard>()
+  private activationGuardRevision = 0
   private manager: SubagentManager | undefined
   private readonly modelSwitchGuards = new Set<SubagentModelSwitchGuard>()
   /**
@@ -274,23 +275,30 @@ export class SubagentRuntime extends TypertRemoteService {
   /**
    * Start a local child under its reserved identity.
    * @param spec - local task, reserved child id, and result recipient.
+   * @param admission - Optional synchronous, side-effect-free check for this start only; omitted adds no check.
    * @returns activation with its accepted initial message id.
    */
-  startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }):
+  startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }, admission?: (child?: Agent) => void):
   Promise<SubagentActivation & { readonly messageId: MessageId }>
   /**
    * Start a local or external child.
    * @param spec - task, backend, and result recipient.
+   * @param admission - Optional synchronous, side-effect-free check for this start only; omitted adds no check.
    * @returns activation with a message id only for local children.
    */
-  startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
+  startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>
   /**
    * Establish a managed child with backend-specific execution capabilities.
-   * @param spec - task, backend, and result recipient.
+   * @param input - task, backend, and result recipient.
+   * @param admission - Optional process-local synchronous, side-effect-free restriction
+   * for this invocation only. Each cutoff runs registered guards once, then this
+   * check, then built-in liveness, cancellation, and provider checks. Omission adds
+   * no restriction. Its argument is the materialized local child when available.
+   * The caller owns its lifecycle and cancellation; external handoff cannot be retracted.
    * @returns identities, execution result, and exact-activation disposal. A reserved
    * childId requires a local backend and guarantees an accepted messageId.
    */
-  async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation> {
+  async startActivation(input: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation> {
     const spec: SubagentActivationSpec = {
       ...input,
       request: {
@@ -305,19 +313,40 @@ export class SubagentRuntime extends TypertRemoteService {
     assertSubagentMaxDepth(spec.request.maxDepth)
     this.assertCapabilities(provider, { ...spec.request, signal: spec.signal })
     const manager = this.requireManager()
-    if (this.ctx.get('agents')?.get(spec.request.parent.id) !== spec.request.parent) {
+    const agents = this.ctx.get('agents')
+    if (agents?.get(spec.request.parent.id) !== spec.request.parent) {
       throw new SubagentError('subagent creation requires the exact live parent agent', 'UNAUTHORIZED')
     }
     if (spec.request.outputSchema !== undefined) assertObjectJsonSchema(spec.request.outputSchema)
+    const checkParent = agents.captureLiveIdentity(spec.request.parent)
     const rechecks = new Map<SubagentActivationGuard, (child?: Agent) => void>()
-    const admit = (child?: Agent): void => {
-      for (const guard of this.activationGuards) {
+    const captureGuards = (): void => {
+      const revision = this.activationGuardRevision
+      for (const guard of [...this.activationGuards]) {
         if (!rechecks.has(guard)) rechecks.set(guard, guard(spec, provider))
       }
+      if (this.activationGuardRevision !== revision) {
+        throw new Error('subagent activation policy changed during evaluation')
+      }
+    }
+    const admit = (child?: Agent): void => {
+      captureGuards()
+      const revision = this.activationGuardRevision
+      for (const recheck of rechecks.values()) recheck(child)
+      admission?.(child)
+      if (this.activationGuardRevision !== revision
+        || [...this.activationGuards].some(guard => !rechecks.has(guard))
+        || [...rechecks.keys()].some(guard => !this.activationGuards.has(guard))) {
+        throw new Error('subagent activation policy changed during evaluation')
+      }
+      checkParent()
+      spec.signal.throwIfAborted()
       if (this.providers.get(spec.provider) !== provider) {
         throw new SubagentError(`subagent provider "${spec.provider}" changed during startup; retry the delegation`, 'UNKNOWN_PROVIDER')
       }
-      for (const recheck of rechecks.values()) recheck(child)
+      if (this.ctx.get('agents')?.get(spec.request.parent.id) !== spec.request.parent) {
+        throw new SubagentError('subagent creation requires the exact live parent agent', 'UNAUTHORIZED')
+      }
     }
     admit()
     return provider.prepareContinuable === undefined
@@ -326,9 +355,9 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
-   * Register synchronous admission for every startActivation caller, including workflows.
-   * Each guard captures operation-local inputs and returns a recheck run before
-   * execution after asynchronous setup. Rejections propagate to the caller and
+   * Register synchronous, side-effect-free admission for every startActivation caller, including workflows.
+   * Each guard captures operation-local inputs and returns a recheck run once per
+   * cutoff, before the invocation-local check and execution after asynchronous setup. Rejections propagate to the caller and
    * release partially created resources. Removal affects subsequent starts.
    * @param owner - plugin context owning the registration and pending checks.
    * @param guard - admission factory and its synchronous pre-start recheck.
@@ -345,7 +374,11 @@ export class SubagentRuntime extends TypertRemoteService {
         }
       }
       this.activationGuards.add(owned)
-      return () => { this.activationGuards.delete(owned) }
+      this.activationGuardRevision++
+      return () => {
+        this.activationGuards.delete(owned)
+        this.activationGuardRevision++
+      }
     }, 'subagents.registerActivationGuard()')
   }
 
