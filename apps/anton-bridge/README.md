@@ -137,6 +137,10 @@ Two consequences to weigh before enabling it. The app runs tools (shell, file ed
 
 For a permanent setup prefer a tunnel over exposing the port: `ssh -L 3080:127.0.0.1:3080 you@mac` reaches Harness directly, and Tailscale reaches the bridge without opening the LAN.
 
+### Experimental Bonjour advertisement on macOS
+
+`ANTON_BRIDGE_BONJOUR=true` opts the packaged bridge into advertising its bound LAN port as `_anton._tcp.local.` after the LAN listener starts. LAN access must also be enabled. Set the opt-in in the app launcher’s environment; a Finder launch may not inherit shell variables. The helper publishes no TXT fields or credentials, but DNS-SD can disclose the default computer name and hostname. Advertisement neither discovers other machines nor grants access: keep using the existing LAN token and manual address. If the helper fails, manual LAN access remains available. Local Network permission attribution in the signed app and two-Mac discovery and withdrawal still need verification.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
@@ -168,3 +172,9 @@ The bridge also serves the browser and notification endpoints directly
 (`/bridge/api/chrome/{open,read,act}`, `/bridge/api/notify*`). They accept
 origin-less loopback callers, which is how the agent tool reaches them, and
 reject a browser request whose `Origin` does not match.
+
+### Offline pairing lifecycle prototype
+
+`src/pairing-lifecycle.ts` is not loaded by the bridge. Its tests inject a clock, unique IDs, proof verifier, committed grant store, and invalidation callback. The separate owner handle defaults to disabled and must confirm the exact immutable invitation; a confirmed redemption attempt consumes it before verification or storage. Each authorize call checks the current grant, scope, key, and expiry. Expiry is checked on demand, not by a background timer. Store mutations and invalidation require synchronous `true` acknowledgements. Disabling cancels pending enrollment, blocks admission, and requests closure of all connections without removing durable grants; explicit re-enablement can admit still-valid grants. Revocation attempts both durable removal and connection invalidation; a failure closes the instance until an external owner reconciles storage and connections. Do not reconstruct or enable a new instance after an unresolved storage fault. Production use requires a restart-safe reconciliation policy, an authenticated carrier, an actual consent surface, and verified storage and invalidation adapters. The prototype implements none of those integrations and does not create a listener, issue credentials, or use the network.
+
+The unwired `pairing-restart.ts` prototype models an existing, explicitly provisioned grant ledger. It durably arms a new generation before exposing a snapshot and leaves interrupted runs armed; missing, corrupt, or armed records cannot be reset by opening them. Writes use one exclusive, acknowledged record replacement. Clean shutdown requires confirmed connection closure before writing the clean marker. If that final write commits but its acknowledgment is lost, the old run still fails closed; a new run can open only if the store actually contains the clean record. Tests use a fake store and a test-only POSIX file adapter in a private temporary directory. The file tests reopen the ledger after file sync, rename, and directory sync, and inject errors before rename and after directory sync. They do not simulate power loss or establish trusted time, rollback detection, or cross-process locking. Ledger snapshots are not access checks; real ingress, revocation of live connections, and an explicit dirty-recovery procedure remain unwired.
