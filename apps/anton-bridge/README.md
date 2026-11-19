@@ -137,6 +137,8 @@ Two consequences to weigh before enabling it. The app runs tools (shell, file ed
 
 For a permanent setup prefer a tunnel over exposing the port: `ssh -L 3080:127.0.0.1:3080 you@mac` reaches Harness directly, and Tailscale reaches the bridge without opening the LAN.
 
+The unwired certificate-pin helper compares exactly one DER certificate against an independently verified full SHA-256 fingerprint and checks its validity interval using caller-supplied time. It does not record a first-seen pin, prove possession of the private key, or replace TLS, owner consent, or grant authorization.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
