@@ -584,21 +584,23 @@ resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined
 /**
  * Start a local child under its reserved identity.
  * @param spec - local task, reserved child id, and result recipient.
+ * @param admission - Optional synchronous, side-effect-free check for this start only; omitted adds no check.
  * @returns activation with its accepted initial message id.
  */
-startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }): Promise<SubagentActivation & { readonly messageId: MessageId }>
+startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }, admission?: (child?: Agent) => void): Promise<SubagentActivation & { readonly messageId: MessageId }>
 
 /**
  * Start a local or external child.
  * @param spec - task, backend, and result recipient.
+ * @param admission - Optional synchronous, side-effect-free check for this start only; omitted adds no check.
  * @returns activation with a message id only for local children.
  */
-startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
+startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>
 
 /**
- * Register synchronous admission for every startActivation caller, including workflows.
- * Each guard captures operation-local inputs and returns a recheck run before
- * execution after asynchronous setup. Rejections propagate to the caller and
+ * Register synchronous, side-effect-free admission for every startActivation caller, including workflows.
+ * Each guard captures operation-local inputs and returns a recheck run once per
+ * cutoff, before the invocation-local check and execution after asynchronous setup. Rejections propagate to the caller and
  * release partially created resources. Removal affects subsequent starts.
  * @param owner - plugin context owning the registration and pending checks.
  * @param guard - admission factory and its synchronous pre-start recheck.

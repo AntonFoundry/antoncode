@@ -13,6 +13,7 @@ import * as mock from './scripted-provider.ts'
 import type { Config as toolConfig } from '../src/index.ts'
 import * as tool from '../src/index.ts'
 import SubagentModelSelectionConfig from '../src/model-selection-settings.ts'
+import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 
 const contexts = new Set<Context>()
 afterEach(async () => {
@@ -32,6 +33,7 @@ export const testToolSignal = new AbortController().signal
 /** Mount the real tool and service stack around one scripted subagent provider. */
 const setupAgents = new WeakMap<Context, Agent>()
 const setupProviders = new WeakMap<Context, Awaited<ReturnType<typeof mock.mountScriptedProvider>>>()
+const setupSelectionSettings = new WeakMap<Context, Awaited<ReturnType<typeof liveConfig>>>()
 let setupAgentCounter = 0
 
 /** Configuration supplied before Schemastery fills volatile defaults. */
@@ -54,6 +56,8 @@ type SetupConfig = RawToolConfig & {
   hostSelectionEnabled?: boolean
   parentAgentOptions?: AgentOptions
   childModel?: toolConfig['childModel']
+  childModelBySession?: toolConfig['childModelBySession']
+  childReasoningEffort?: toolConfig['childReasoningEffort']
 }
 
 const TEST_ALLOWED_MODELS = [
@@ -67,15 +71,20 @@ const TEST_ALLOWED_MODELS = [
 
 export async function setup(toolConfig: SetupConfig, mockConfig: Partial<mock.Config> = {}): Promise<Context> {
   const ctx = ownContext(new Context())
-  const { withModelSelection, hostSelectionEnabled = true, parentAgentOptions, childModel, ...options } = toolConfig
+  const {
+    withModelSelection, hostSelectionEnabled = true, parentAgentOptions,
+    childModel, childModelBySession, childReasoningEffort, ...options
+  } = toolConfig
   const config = directConfig(options)
   if (childModel !== undefined) config.childModel = childModel
+  if (childModelBySession !== undefined) config.childModelBySession = childModelBySession
+  if (childReasoningEffort !== undefined) config.childReasoningEffort = childReasoningEffort
   await mountAgentLoopTestDependencies(ctx)
   if (withModelSelection === true) {
-    await ctx.plugin(SubagentModelSelectionConfig, {
+    setupSelectionSettings.set(ctx, await liveConfig(ctx, SubagentModelSelectionConfig, {
       enabled: hostSelectionEnabled,
       allowedModels: TEST_ALLOWED_MODELS,
-    })
+    }))
     await ctx.plugin(AgentLoop, { agents: [] })
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
@@ -120,6 +129,13 @@ export function modelSelectionSetupAgent(ctx: Context): Agent {
   const agent = setupAgents.get(ctx)
   if (agent === undefined) throw new Error('context has no model-selection setup Agent')
   return agent
+}
+
+/** Return the real Loader Settings controller mounted by a settings-controlled setup. */
+export function modelSelectionSetupSettings(ctx: Context) {
+  const settings = setupSelectionSettings.get(ctx)
+  if (settings === undefined) throw new Error('context has no model-selection Settings controller')
+  return settings
 }
 
 let callCounter = 0

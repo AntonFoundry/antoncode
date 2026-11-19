@@ -22,7 +22,7 @@ import {
   assertAllowedModelSelection,
   preflightChildLlmRoute,
 } from '../src/model-selection.ts'
-import { callSubagent, modelSelectionSetupAgent, setup, text } from './harness.ts'
+import { callSubagent, modelSelectionSetupAgent, modelSelectionSetupSettings, setup, text } from './harness.ts'
 
 const REASONING = {
   efforts: [
@@ -141,8 +141,7 @@ describe('dsh-tool-subagent model selection', () => {
     await ctx.plugin(ModelIntelService, { enabled: true, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
     const intel = ctx.get('model-intel')!
     intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [{ provider: 'openai', model: 'not-allowed', coding: 100 }] })
-    const parent = modelSelectionSetupAgent(ctx)
-    parent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'openai', model: 'allowed' }] })
+    await modelSelectionSetupSettings(ctx).update({ allowedModels: [{ provider: 'openai', model: 'allowed' }] })
     ctx.llm.registerAdapter(['openai'], new MockAdapter([], REASONING))
     const fallback = await callSubagent(ctx, { description: 'fallback', prompt: 'code' })
     expect(fallback.isError).toBe(true)
@@ -167,8 +166,7 @@ describe('dsh-tool-subagent model selection', () => {
     ctx.get('model-intel')!.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
       { provider: 'openai', model: 'allowed', coding: 50 },
     ] })
-    const parent = modelSelectionSetupAgent(ctx)
-    parent.session.append('subagent/model-selection-policy', { allowedModels: [{ provider: 'openai', model: 'allowed' }] })
+    await modelSelectionSetupSettings(ctx).update({ allowedModels: [{ provider: 'openai', model: 'allowed' }] })
     const entered = Promise.withResolvers<undefined>()
     const proceed = Promise.withResolvers<undefined>()
     const adapter = new MockAdapter([], REASONING)
@@ -181,11 +179,11 @@ describe('dsh-tool-subagent model selection', () => {
     ctx.llm.registerAdapter(['openai'], adapter)
     const call = callSubagent(ctx, { description: 'automatic route', prompt: 'code' })
     await entered.promise
-    parent.session.append('subagent/model-selection-policy', { allowedModels: [] })
+    await modelSelectionSetupSettings(ctx).update({ allowedModels: [{ provider: 'openai', model: 'other' }] })
     proceed.resolve(undefined)
     const result = await call
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('is not allowed for this Session')
+    expect(text(result)).toContain('approved child route authorization changed during operation')
     expect(starts).toBe(0)
   })
 

@@ -1488,8 +1488,7 @@ export class SubagentManager {
           throw new SubagentError(`subagent "${activation.childId}" is closing`, 'ACTIVATION_CLOSING')
         }
       }
-      admit?.(activationAgent(activation))
-      const messageId = this.submitAdmitted(activation, content, options, parent, imageAdmission)
+      const messageId = this.submitAdmitted(activation, content, options, parent, imageAdmission, admit)
       commit?.()
       this.announce(activation)
       return messageId
@@ -1512,6 +1511,7 @@ export class SubagentManager {
     options: ChildDeliveryOptions,
     parent: Agent,
     image?: ImageAdmission,
+    admit?: (child?: Agent) => void,
   ): MessageId {
     const message = options.source === undefined
       ? createAgentMessage(parent, content)
@@ -1542,6 +1542,10 @@ export class SubagentManager {
       this.authorizeLineage(parent, activation.childId, activation.parent.id)
       this.assertImageLookupOpen(activation)
     }
+    admit?.(activationAgent(activation))
+    options.signal.throwIfAborted()
+    this.assertAdmitting(parent)
+    this.authorizeLineage(parent, activation.childId, activation.parent.id)
     this.acquireOwnership(parent, activation.childId)
     try {
       this.deliver(activation, message, options.delivery)

@@ -1,0 +1,10 @@
+version: 1
+scenario: subagent-auto-model-fallback
+profile: headless
+composition: subagent-auto-model-fallback
+recording: authored
+header:
+  class: subagent-auto-model-fallback
+  pin: true
+  childSystemPrompts: [1]
+  childToolSchemas: [1]

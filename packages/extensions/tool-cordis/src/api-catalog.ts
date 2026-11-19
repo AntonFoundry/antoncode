@@ -3897,20 +3897,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The numeric limit, or undefined when the provider owns depth enforcement.',
       },
       {
-        signature: 'startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }): Promise<SubagentActivation & { readonly messageId: MessageId }>',
+        signature: 'startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }, admission?: (child?: Agent) => void): Promise<SubagentActivation & { readonly messageId: MessageId }>',
         description: 'Start a local child under its reserved identity.',
-        parameters: [{ name: 'spec', description: 'local task, reserved child id, and result recipient.' }],
+        parameters: [{ name: 'spec', description: 'local task, reserved child id, and result recipient.' }, { name: 'admission', description: 'Optional synchronous, side-effect-free check for this start only; omitted adds no check.' }],
         returns: 'activation with its accepted initial message id.',
       },
       {
-        signature: 'startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>',
+        signature: 'startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>',
         description: 'Start a local or external child.',
-        parameters: [{ name: 'spec', description: 'task, backend, and result recipient.' }],
+        parameters: [{ name: 'spec', description: 'task, backend, and result recipient.' }, { name: 'admission', description: 'Optional synchronous, side-effect-free check for this start only; omitted adds no check.' }],
         returns: 'activation with a message id only for local children.',
       },
       {
         signature: 'registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void',
-        description: 'Register synchronous admission for every startActivation caller, including workflows. Each guard captures operation-local inputs and returns a recheck run before execution after asynchronous setup. Rejections propagate to the caller and release partially created resources. Removal affects subsequent starts.',
+        description: 'Register synchronous, side-effect-free admission for every startActivation caller, including workflows. Each guard captures operation-local inputs and returns a recheck run once per cutoff, before the invocation-local check and execution after asynchronous setup. Rejections propagate to the caller and release partially created resources. Removal affects subsequent starts.',
         parameters: [{ name: 'owner', description: 'plugin context owning the registration and pending checks.' }, { name: 'guard', description: 'admission factory and its synchronous pre-start recheck.' }],
         returns: 'the registering context\'s effect disposer.',
       },
@@ -9695,7 +9695,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }, admission?: (child?: Agent) => void): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSendMessageOptions',
