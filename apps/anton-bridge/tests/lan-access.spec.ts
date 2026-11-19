@@ -5,13 +5,14 @@ import {
   LAN_COOKIE,
   lanChallengeResponse,
   lanCookie,
-  lanDecision,
+  lanDecision as decideLan,
   lanTokenFromCookies,
   readLanAccess,
   tokensMatch,
 } from '../src/lan-access.ts'
 
 const enabled = { enabled: true, token: 'lan-token-0123456789' }
+const lanDecision = (request: Request, access: typeof enabled) => decideLan(request, access, '192.168.1.30')
 
 /** Build a request the way a remote browser would. */
 function lanRequest(path: string, init: RequestInit = {}): Request {
@@ -61,12 +62,29 @@ describe('token handling', () => {
 })
 
 describe('lanDecision', () => {
-  it('leaves every loopback authority ungated', () => {
+  it('requires a loopback peer and allowlisted authority for local access', () => {
     for (const host of ['127.0.0.1', 'localhost', 'antoncode.localhost', '[::1]']) {
       expect(isLoopbackAuthority(host)).toBe(true)
-      expect(lanDecision(new Request(`http://${host}:3742/`), { enabled: false, token: '' })).toEqual({ kind: 'local' })
+      for (const peer of ['127.0.0.1', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+        expect(decideLan(new Request(`http://${host}:3742/`), { enabled: false, token: '' }, peer)).toEqual({ kind: 'local' })
+      }
     }
     expect(isLoopbackAuthority('192.168.1.20')).toBe(false)
+  })
+
+  it('does not let authority or forwarded metadata determine locality', () => {
+    const request = new Request('http://localhost:3742/bridge', {
+      headers: { forwarded: 'for=127.0.0.1', 'x-forwarded-for': '127.0.0.1' },
+    })
+    expect(lanDecision(request, enabled)).toEqual({ kind: 'denied' })
+    expect(decideLan(lanRequest('/'), enabled, '127.0.0.1')).toEqual({ kind: 'denied' })
+  })
+
+  it('fails closed on missing or invalid socket information even with credentials', () => {
+    const request = lanRequest(`/?token=${enabled.token}`, { headers: { cookie: `${LAN_COOKIE}=${enabled.token}` } })
+    for (const peer of [undefined, '', 'localhost', '127.0.0.1:1234', '127.0.0.999']) {
+      expect(decideLan(request, enabled, peer)).toEqual({ kind: 'denied' })
+    }
   })
 
   it('denies a remote client when access is disabled', () => {
