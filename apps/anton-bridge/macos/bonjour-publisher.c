@@ -1,5 +1,6 @@
 #include <arpa/inet.h>
 #include <dns_sd.h>
+#include <errno.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,13 @@ int main(int argc, char **argv) {
   if (error != kDNSServiceErr_NoError) goto failed;
   struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0},
                         {DNSServiceRefSockFD(service), POLLIN, 0}};
-  while (poll(fds, 2, -1) > 0) {
+  for (;;) {
+    if (poll(fds, 2, -1) < 0) {
+      if (errno == EINTR) continue;
+      perror("Anton Bonjour publisher poll");
+      DNSServiceRefDeallocate(service);
+      return 1;
+    }
     // The bridge never writes. Readability or hangup ends registration.
     if (fds[0].revents) break;
     if (fds[1].revents & POLLIN) {

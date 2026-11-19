@@ -173,7 +173,7 @@ mkdirSync(join(resources, 'bin'), { recursive: true })
 mkdirSync(macOS, { recursive: true })
 
 run(['bun', 'build', '--compile', '--outfile', join(resources, 'bin', 'anton-bridge'), 'src/index.ts'], bridgeRoot)
-run(['clang', '-Wall', '-Wextra', '-Werror', join(bridgeRoot, 'macos', 'bonjour-publisher.c'),
+run(['clang', '-mmacosx-version-min=13.0', '-Wall', '-Wextra', '-Werror', join(bridgeRoot, 'macos', 'bonjour-publisher.c'),
   '-o', join(resources, 'bin', 'anton-bonjour-publisher')])
 await bundledNode(join(resources, 'node'))
 cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
@@ -270,6 +270,8 @@ function smokeBootStaging(): void {
     ANTON_CONTEXT_PLUGIN_ROOT: join(resources, 'c0ntext', 'deepseek-harness-plugin'),
     ANTON_DSH_HOME: join(tempHome, 'dsh'),
     ANTON_BRIDGE_PORT: '3797',
+    ANTON_BRIDGE_LAN: 'false',
+    ANTON_BRIDGE_BONJOUR: 'false',
     ANTON_HARNESS_PORT: '3197',
     ANTON_NODE_BINARY: join(resources, 'node', 'bin', 'node'),
     ANTON_AUTO_START: 'true',
