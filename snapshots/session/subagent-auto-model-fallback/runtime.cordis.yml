@@ -1,0 +1,3 @@
+- insert:
+    - id: subagent-auto-model-fallback-fixture
+      name: './fixture.mjs'
