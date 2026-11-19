@@ -41,7 +41,7 @@ export interface FailoverConfig {
   cooldownMs?: number
   /** Same-route transient retries before switching; default 1, maximum 10. */
   sameRouteRetries?: number
-  /** Minimum same-route retry delay in milliseconds; default 500. */
+  /** Initial same-route exponential retry delay in milliseconds before 10% jitter; default 500. */
   retryDelayMs?: number
   /** Maximum failed requests and rejected candidates per step; default 8, maximum 64. */
   maxAttempts?: number

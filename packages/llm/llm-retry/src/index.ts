@@ -166,7 +166,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   const lifetime = new AbortController()
   const active = new Set<Promise<RequestErrorAction>>()
   const failoverReady = failoverConfig.enabled
-    ? installFailover(ctx, failoverConfig, lifetime.signal, cancellableDelay)
+    ? installFailover(ctx, failoverConfig, lifetime.signal, cancellableDelay, random)
     : undefined
 
   function track(operation: Promise<RequestErrorAction>): Promise<RequestErrorAction> {
