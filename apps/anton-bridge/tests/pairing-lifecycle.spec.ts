@@ -4,7 +4,9 @@ import { createPairingLifecycle, type PairingGrant, type PairingTranscript } fro
 const peer = { peerId: 'peer', publicKey: 'public', transportIdentity: 'verified-transport', peerNonce: 'nonce', scope: 'task' }
 
 function setup() {
-  const state = { time: 100, nonce: 0, readFails: false, insertFails: false, revokeFails: false, invalidateFails: false }
+  const state = {
+    time: 100, nonce: 0, readFails: false, insertFails: false, revokeFails: false, invalidateFails: false, disableFails: false,
+  }
   const grants = new Map<string, PairingGrant>()
   const invalidated: string[] = []
   const adapters = {
@@ -17,10 +19,12 @@ function setup() {
       insert(grant: PairingGrant) {
         if (state.insertFails || grants.has(grant.id)) throw new Error('private diagnostic')
         grants.set(grant.id, grant)
+        return true as const
       },
-      revoke(id: string) { if (state.revokeFails) throw new Error('private diagnostic'); grants.delete(id) },
+      revoke(id: string) { if (state.revokeFails) throw new Error('private diagnostic'); grants.delete(id); return true as const },
     },
-    invalidate(id: string) { invalidated.push(id); if (state.invalidateFails) throw new Error('private diagnostic') },
+    invalidate(id: string) { invalidated.push(id); if (state.invalidateFails) throw new Error('private diagnostic'); return true as const },
+    invalidateAll() { invalidated.push('all'); if (state.disableFails) throw new Error('private diagnostic'); return true as const },
   }
   const lifecycle = createPairingLifecycle(adapters)
   function invitation() {
@@ -125,6 +129,58 @@ describe('offline pairing lifecycle', () => {
     lifecycle.owner.confirm(transcript)
     expect(() => lifecycle.redeem(transcript.invitationId, transcript)).toThrow('proof rejected')
     expect(grants.size).toBe(0)
+  })
+
+  it('disables admission, cancels pending enrollment and invalidates all connections once', () => {
+    const { lifecycle, enroll, invitation, invalidated } = setup()
+    const grant = enroll()
+    const pending = invitation()
+    lifecycle.owner.disable()
+    lifecycle.owner.disable()
+    expect(invalidated).toEqual(['all'])
+    expect(lifecycle.authorize(grant.id, peer.peerId, peer.publicKey, peer.scope)).toBe(false)
+    lifecycle.owner.enable()
+    expect(() => lifecycle.redeem(pending.invitationId, pending)).toThrow('invitation unavailable')
+    expect(lifecycle.authorize(grant.id, peer.peerId, peer.publicKey, peer.scope)).toBe(true)
+  })
+
+  it('latches closed and sanitizes failure to invalidate all connections', () => {
+    const { state, lifecycle, enroll } = setup()
+    enroll()
+    state.disableFails = true
+    expect(() => lifecycle.owner.disable()).toThrow(/^pairing unavailable$/)
+    expect(() => lifecycle.owner.enable()).toThrow(/^pairing unavailable$/)
+  })
+
+  it.each([1, 2])('sanitizes entropy failure at generation %s', (failure) => {
+    const { adapters, grants } = setup()
+    let generated = 0
+    const lifecycle = createPairingLifecycle({ ...adapters, entropy() {
+      if (++generated === failure) throw new Error('private entropy diagnostic')
+      return 'test-id'
+    } })
+    lifecycle.owner.enable()
+    const attempt = () => {
+      const transcript = lifecycle.owner.invite(peer)
+      lifecycle.owner.confirm(transcript)
+      return lifecycle.redeem(transcript.invitationId, transcript)
+    }
+    expect(attempt).toThrow(/^pairing unavailable$/)
+    expect(() => lifecycle.owner.enable()).toThrow(/^pairing unavailable$/)
+    expect(grants.size).toBe(0)
+  })
+
+  it('rejects missing and asynchronous insert acknowledgements at runtime', () => {
+    for (const result of [undefined, Promise.resolve(true)]) {
+      const { adapters } = setup()
+      const lifecycle = createPairingLifecycle({ ...adapters, store: { ...adapters.store,
+        insert: () => result as true,
+      } })
+      lifecycle.owner.enable()
+      const transcript = lifecycle.owner.invite(peer)
+      lifecycle.owner.confirm(transcript)
+      expect(() => lifecycle.redeem(transcript.invitationId, transcript)).toThrow(/^pairing unavailable$/)
+    }
   })
 
   it('latches closed on an observed clock rollback', () => {

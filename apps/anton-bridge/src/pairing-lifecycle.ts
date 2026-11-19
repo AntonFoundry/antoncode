@@ -25,9 +25,9 @@ export interface PairingGrant {
 export interface PairingStore {
   read(id: string): PairingGrant | undefined
   /** Insert an unused ID atomically, or throw; never overwrite an existing grant. */
-  insert(grant: PairingGrant): void
+  insert(grant: PairingGrant): true
   /** Durably remove a grant from admission. Repeated removal must be safe. */
-  revoke(id: string): void
+  revoke(id: string): true
 }
 
 interface Options<Proof> {
@@ -40,7 +40,9 @@ interface Options<Proof> {
   verifyProof: (transcript: PairingTranscript, proof: Proof) => boolean
   store: PairingStore
   /** Synchronously invalidate the grant's authority and close its connections, or throw. */
-  invalidate: (id: string) => void
+  invalidate: (id: string) => true
+  /** Close all connections for this lifecycle without deleting durable grants. */
+  invalidateAll: () => true
 }
 
 type Peer = Pick<PairingTranscript, 'peerId' | 'publicKey' | 'transportIdentity' | 'peerNonce' | 'scope'>
@@ -52,7 +54,7 @@ type Peer = Pick<PairingTranscript, 'peerId' | 'publicKey' | 'transportIdentity'
  * @returns Separate owner, enrollment, and post-authentication authorization operations.
  */
 export function createPairingLifecycle<Proof>(options: Options<Proof>) {
-  const { hostId, invitationMs, grantMs, clock, entropy, verifyProof, store, invalidate } = options
+  const { hostId, invitationMs, grantMs, clock, entropy, verifyProof, store, invalidate, invalidateAll } = options
   if (!hostId || ![invitationMs, grantMs].every(ms => Number.isSafeInteger(ms) && ms > 0)) {
     throw new Error('invalid pairing configuration')
   }
@@ -89,17 +91,32 @@ export function createPairingLifecycle<Proof>(options: Options<Proof>) {
     return end
   }
 
+  function freshId(): string {
+    let id: string
+    try { id = entropy() } catch { return failClosed() }
+    if (typeof id !== 'string' || id.length === 0) return failClosed()
+    return id
+  }
+
   function revoke(id: string): void {
     // Attempt both actions even if one fails; never acknowledge incomplete revocation.
     let failed = false
-    try { store.revoke(id) } catch { failed = true }
-    try { invalidate(id) } catch { failed = true }
+    try { failed = store.revoke(id) !== true } catch { failed = true }
+    try { if (invalidate(id) !== true) failed = true } catch { failed = true }
     if (failed) failClosed()
   }
 
   return {
     owner: {
       enable: () => exclusive(() => { enabled = true }),
+      disable: () => exclusive(() => {
+        if (!enabled) return
+        enabled = false
+        pending = undefined
+        let closed: true
+        try { closed = invalidateAll() } catch { return failClosed() }
+        if (closed !== true) failClosed()
+      }),
       invite: (peer: Peer) => exclusive((): PairingTranscript => {
         if (!enabled) throw new Error('pairing disabled')
         const time = now()
@@ -109,8 +126,7 @@ export function createPairingLifecycle<Proof>(options: Options<Proof>) {
         if (![peerId, publicKey, transportIdentity, peerNonce, scope].every(value => value.length > 0)) {
           throw new Error('invalid pairing transcript')
         }
-        const invitationId = entropy()
-        if (!invitationId) throw new Error('pairing entropy unavailable')
+        const invitationId = freshId()
         const transcript = Object.freeze({ version: 1 as const, hostId, peerId, publicKey,
           transportIdentity, peerNonce, scope, invitationId, expiresAt: deadline(time, invitationMs) })
         pending = { transcript, confirmed: false }
@@ -139,11 +155,13 @@ export function createPairingLifecycle<Proof>(options: Options<Proof>) {
       try { verified = verifyProof(transcript, proof) } catch { throw new Error('pairing proof rejected') }
       const issuedAt = now()
       if (verified !== true || issuedAt >= transcript.expiresAt) throw new Error('pairing proof rejected')
-      const grantId = entropy()
-      if (!grantId || grantId === id) return failClosed()
+      const grantId = freshId()
+      if (grantId === id) return failClosed()
       const grant = Object.freeze({ id: grantId, hostId, peerId: transcript.peerId, publicKey: transcript.publicKey,
         scope: transcript.scope, issuedAt, expiresAt: deadline(issuedAt, grantMs) })
-      try { store.insert(grant) } catch { return failClosed() }
+      let inserted: true
+      try { inserted = store.insert(grant) } catch { return failClosed() }
+      if (inserted !== true) return failClosed()
       return grant
     }),
     // Call at each protected handoff with identity supplied by a future authenticated carrier.
