@@ -137,6 +137,10 @@ Two consequences to weigh before enabling it. The app runs tools (shell, file ed
 
 For a permanent setup prefer a tunnel over exposing the port: `ssh -L 3080:127.0.0.1:3080 you@mac` reaches Harness directly, and Tailscale reaches the bridge without opening the LAN.
 
+### Experimental Bonjour advertisement on macOS
+
+`ANTON_BRIDGE_BONJOUR=true` opts the packaged bridge into advertising its bound LAN port as `_anton._tcp.local.` after the LAN listener starts. LAN access must also be enabled. The helper publishes no TXT fields or credentials. Advertisement neither discovers other machines nor grants access: keep using the existing LAN token and manual address. If the helper fails, manual LAN access remains available. Local Network permission attribution in the signed app and two-Mac discovery and withdrawal still need verification.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one

@@ -173,6 +173,8 @@ mkdirSync(join(resources, 'bin'), { recursive: true })
 mkdirSync(macOS, { recursive: true })
 
 run(['bun', 'build', '--compile', '--outfile', join(resources, 'bin', 'anton-bridge'), 'src/index.ts'], bridgeRoot)
+run(['clang', '-Wall', '-Wextra', '-Werror', join(bridgeRoot, 'macos', 'bonjour-publisher.c'),
+  '-o', join(resources, 'bin', 'anton-bonjour-publisher')])
 await bundledNode(join(resources, 'node'))
 cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
 appIcon(join(resources, 'Anton.icns'))
@@ -310,6 +312,8 @@ function smokeBootStaging(): void {
   }
 }
 smokeBootStaging()
+run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bonjour',
+  join(resources, 'bin', 'anton-bonjour-publisher')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bridge', '-r=designated => identifier "dev.antoncode.anton.bridge"', join(resources, 'bin', 'anton-bridge')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.node', '-r=designated => identifier "dev.antoncode.anton.node"', join(resources, 'node', 'bin', 'node')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton', '-r=designated => identifier "dev.antoncode.anton"', appRoot])
