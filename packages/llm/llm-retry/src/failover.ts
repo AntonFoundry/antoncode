@@ -46,6 +46,7 @@ function notice(agent: Agent, text: string): void {
  * @param config - complete validated limits and ordered exact route chains.
  * @param lifetime - plugin cancellation signal shared with retry waits.
  * @param wait - cancellable retry delay returning false when interrupted.
+ * @param random - jitter sample in the inclusive zero-to-one range.
  * @returns policy callback; undefined delegates to ordinary provider recovery.
  */
 export async function installFailover(
@@ -53,6 +54,7 @@ export async function installFailover(
   config: ResolvedFailoverConfig,
   lifetime: AbortSignal,
   wait: (delayMs: number, signal: AbortSignal) => Promise<boolean>,
+  random: () => number,
 ): Promise<(payload: FailurePayload) => Promise<RequestErrorAction>> {
   const operations = new Set<Promise<unknown>>()
   const admittedRevision = new WeakMap<Agent, number>()
@@ -233,7 +235,8 @@ export async function installFailover(
     checkBudget()
     const failuresHere = attempts.filter(attempt => routeKey(attempt.selection) === routeKey(failed)).length
     if (!QUOTA.has(failure.code) && failure.code !== 'MODEL_UNAVAILABLE' && failuresHere <= config.sameRouteRetries) {
-      const delay = Math.max(config.retryDelayMs, failure.providerRetryAfterMs ?? 0)
+      const backoff = Math.min(config.retryDelayMs * 2 ** (failuresHere - 1), config.maxElapsedMs)
+      const delay = Math.max(backoff * (0.9 + 0.2 * random()), failure.providerRetryAfterMs ?? 0)
       if (delay < remaining()) {
         if (await wait(delay, AbortSignal.any([signal, lifetime]))) {
           assertCurrentSelection()
