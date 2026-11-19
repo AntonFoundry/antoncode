@@ -117,6 +117,7 @@ function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean
 interface RetryStateEntry {
   retry: number
   retryId: RetryId
+  startedAt: number
 }
 
 type LlmRetryState = Record<string, RetryStateEntry>
@@ -125,6 +126,7 @@ type LlmRetryState = Record<string, RetryStateEntry>
 const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
   retry: zod.number().int().nonnegative(),
   retryId: zod.string(),
+  startedAt: zod.number().nonnegative(),
 })) as unknown as zod.ZodType<LlmRetryState>
 
 /**
@@ -144,7 +146,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   }
   const projectionReady = ctx.sessionProjections.register({
     key: 'llmRetry',
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: llmRetryStateSchema,
     init: () => ({}),
     apply: (state, event) => {
@@ -153,7 +155,11 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       const key = retryStateKey(event.data.provider, event.data.policyKey)
       const entry = state[key]
       if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
+      return { ...state, [key]: {
+        retry: event.data.retry,
+        retryId: event.data.retryId,
+        startedAt: entry?.retryId === event.data.retryId ? entry.startedAt : event.time,
+      } }
     },
   })
   const random = internals.random ?? Math.random
@@ -181,6 +187,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     retryId: RetryId,
     delayMs: number,
     signal: AbortSignal,
+    expiresAt?: number,
   ): Promise<RequestErrorAction> {
     const fusedSignal = AbortSignal.any([signal, lifetime.signal])
     const eventData: LlmRetryEventData = policy.mode === 'normal'
@@ -210,7 +217,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     agent.session.append('llm/retry', eventData)
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
-    return { kind: 'retry' }
+    return { kind: 'retry', ...expiresAt === undefined ? {} : { expiresAt } }
   }
 
   async function recover(
@@ -266,7 +273,11 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       delayMs = localDelay(policy, retry, random)
     }
 
-    return backoff(agent, turn, step, failure, provider, policy, policyKey, retry, retryId, delayMs, signal)
+    const expiresAt = agent.session.header.origin === 'subagent'
+      ? (previous?.startedAt ?? Date.now()) + failoverConfig.maxElapsedMs
+      : undefined
+    if (expiresAt !== undefined && Date.now() + delayMs >= expiresAt) return next()
+    return backoff(agent, turn, step, failure, provider, policy, policyKey, retry, retryId, delayMs, signal, expiresAt)
   }
 
   const disposeListener = ctx.on('agent/request-error', (

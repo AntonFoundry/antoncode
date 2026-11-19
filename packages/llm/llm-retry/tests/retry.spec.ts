@@ -107,6 +107,7 @@ async function harness(
   policies: Readonly<Record<string, RetryPolicyConfig | undefined>> = { mock: normalConfig() },
   beforeRetry?: (ctx: Context) => void,
   internals: retryRetryInternals = {},
+  config: retryConfig = {},
 ): Promise<{ ctx: Context; retryFiber: Fiber; disposeAdapter: () => void }> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
@@ -119,7 +120,7 @@ async function harness(
   beforeRetry?.(ctx)
   adapter.configureRetryPolicies(policies)
   const retryFiber = await ctx.plugin(Object.assign(async (inner: Context) => {
-    await retry.apply(inner, {}, internals)
+    await retry.apply(inner, config, internals)
   }, { inject: retry.inject }))
   await ctx.plugin(AgentLoop, { agents: [] })
   const disposeAdapter = ctx.llm.registerAdapter(['mock', 'other'], adapter)
@@ -703,6 +704,22 @@ describe('provider-routed retry policy', () => {
     ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 5 }) }))
     const { agent } = await context.agents.create({
       sessionId: SessionId('retry-child-retry-after'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
+  })
+
+  it('does not schedule a child retry beyond its recovery deadline', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('busy', 'SERVER')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 20, maxDelayMs: 20 }) },
+      undefined, {}, { failover: { maxElapsedMs: 10 } }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-deadline'),
       meta: { origin: 'subagent', delegationDepth: 1 },
       agentOptions: { provider: 'mock', model: 'mock' },
     })

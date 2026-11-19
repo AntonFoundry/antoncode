@@ -47,7 +47,7 @@ Choose it when a composition runs the agent loop and wants durable request recov
 - name: '@deepseek-ai/dsh-llm-retry'
 ```
 
-Omission of `retryPolicy` uses normal mode: effectively unlimited retries for `EMPTY_RESPONSE`, `RATE_LIMIT`, `SERVER`, `TIMEOUT`, and `TRANSPORT`, with bounded exponential backoff from 500 ms to 10 seconds and 10 percent jitter. Normal mode can change its finite budget, eligible codes, and backoff; always mode asks downstream recovery first, then retries every model-request failure without an attempt limit for non-subagent Sessions, stopping only on success, cancellation, or plugin disposal. Subagent Sessions instead restrict ordinary retries to transient structured codes and cap requests to `failover.maxAttempts` even when failover is disabled; its default is eight.
+Omission of `retryPolicy` uses normal mode: effectively unlimited retries for `EMPTY_RESPONSE`, `RATE_LIMIT`, `SERVER`, `TIMEOUT`, and `TRANSPORT`, with bounded exponential backoff from 500 ms to 10 seconds and 10 percent jitter. Normal mode can change its finite budget, eligible codes, and backoff; always mode asks downstream recovery first, then retries every model-request failure without an attempt limit for non-subagent Sessions, stopping only on success, cancellation, or plugin disposal. Subagent Sessions instead restrict ordinary retries to transient structured codes and cap requests to `failover.maxAttempts` and elapsed recovery time to `failover.maxElapsedMs`, even when failover is disabled; their defaults are eight and 120 seconds. The elapsed budget starts when the first retry is scheduled and includes subsequent request time.
 
 ### Ordered automatic failover
 
