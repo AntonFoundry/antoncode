@@ -145,6 +145,8 @@ The bridge reserves desktop routes for verified loopback socket peers with an al
 
 `ANTON_BRIDGE_BONJOUR=true` opts the packaged bridge into advertising its bound LAN port as `_anton._tcp.local.` after the LAN listener starts. LAN access must also be enabled. Set the opt-in in the app launcher’s environment; a Finder launch may not inherit shell variables. The helper publishes no TXT fields or credentials, but DNS-SD can disclose the default computer name and hostname. Advertisement neither discovers other machines nor grants access: keep using the existing LAN token and manual address. If the helper fails, manual LAN access remains available. Local Network permission attribution in the signed app and two-Mac discovery and withdrawal still need verification. Use the [two-Mac verification runbook](bonjour-verification.md) for the isolated manual check.
 
+The offline candidate tracker accepts an explicitly enabled passive feed of resolved Bonjour observations. It retains at most 64 hints with lifetimes capped at two minutes, expires them on read, and clears them when stopped. An observation ID identifies a record within one feed, not a device. The tracker neither browses the network nor resolves, probes, or connects to endpoints; its output cannot establish identity or authorization.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
