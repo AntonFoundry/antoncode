@@ -4,6 +4,8 @@ import { validatePinGrantV2, type PinGrantV2 } from './pairing-ledger-v2.ts'
 import { matchesPairingTranscript, validatePairingTranscript, type PairingTranscript, type PairingTranscriptEvidence } from './pairing-transcript.ts'
 import { openPinLedgerV2 } from './pairing-restart-v2.ts'
 
+const MAX_TRANSCRIPT_NONCES_PER_RUN = 256
+
 /**
  * Own the ledger and gate every handoff during enrollment, rollback and revocation.
  * The owner capability must not be exposed to peers. Carrier verification must
@@ -92,6 +94,7 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
   }
 
   const verifyTranscript = options.verifyTranscript
+  const approvedNonces = new Set<string>()
 
   function confirms(carrier: Carrier, binding: Binding): boolean {
     try { return matchesPairingTranscript(binding.transcript, binding.channel, verifyTranscript?.(carrier)) }
@@ -114,6 +117,14 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
         binding = { transcript: validated, channel }
       }
       if (!matches(carrier, grant, deadline) || canceled || run.snapshot().some(item => item.id === grant.id)) return unavailable()
+      if (validated !== undefined) {
+        const { hostNonce, peerNonce } = validated
+        // Burn both nonces at approval, across roles and channels; never evict within this run.
+        if (approvedNonces.size + 2 > MAX_TRANSCRIPT_NONCES_PER_RUN
+          || approvedNonces.has(hostNonce) || approvedNonces.has(peerNonce)) return unavailable()
+        approvedNonces.add(hostNonce)
+        approvedNonces.add(peerNonce)
+      }
       const ticket = Object.freeze({})
       pending = { ticket, carrier, grant, deadline, binding }
       return ticket

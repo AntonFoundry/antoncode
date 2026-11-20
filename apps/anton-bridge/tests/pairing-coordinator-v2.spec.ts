@@ -15,6 +15,7 @@ function fixture(
   closeGrantConnections: (id: string) => Promise<true> = async () => true,
   closeConnections: () => Promise<true> = async () => true,
   verifyTranscript?: () => PairingTranscriptEvidence | undefined,
+  now = () => 2,
 ) {
   let record = emptyPinLedgerV2('host')
   let barrier: (() => Promise<void>) | undefined
@@ -22,7 +23,7 @@ function fixture(
     hold(next: () => Promise<void>) { barrier = next },
     marker: () => record.marker,
     open: () => openPairingCoordinatorV2({
-      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections, verifyTranscript,
+      hostId: 'host', now, closeGrantConnections, closeConnections, verifyTranscript,
       verifyCarrier: input => input === carrier ? identity : undefined,
       store: { async update(replace: (current: unknown) => PinLedgerV2): Promise<true> {
         record = replace(record)
@@ -274,7 +275,10 @@ test('requires trusted peer confirmation and consumes exact channel consent once
   expect(await access.redeem(ticket, carrier)).toBe(false)
   evidence = { channel, confirmed: transcript }
   expect(await access.redeem(ticket, carrier)).toBe(false)
-  expect(await access.redeem(owner.confirmTranscript(carrier, transcript), carrier)).toBe(true)
+  expect(() => owner.confirmTranscript(carrier, transcript)).toThrow()
+  const fresh = { ...transcript, hostNonce: 'e'.repeat(64), peerNonce: 'f'.repeat(64) }
+  evidence = { channel, confirmed: fresh }
+  expect(await access.redeem(owner.confirmTranscript(carrier, fresh), carrier)).toBe(true)
   await owner.close()
 })
 
@@ -285,11 +289,64 @@ test('removes an acknowledged grant if transcript evidence changes while inserti
   const { owner, access } = await f.open()
   const held = Promise.withResolvers<undefined>()
   f.hold(() => held.promise)
-  const attempt = access.redeem(owner.confirmTranscript(carrier, transcript), carrier)
+  const ticket = owner.confirmTranscript(carrier, transcript)
+  const attempt = access.redeem(ticket, carrier)
   expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  expect(() => owner.confirmTranscript(carrier, transcript)).toThrow()
+  expect(await access.redeem(ticket, carrier)).toBe(false)
   evidence = { channel, confirmed: { ...transcript, grant: { ...grant, peerLeafSha256: 'f'.repeat(64) } } }
   held.resolve(undefined)
   expect(await attempt).toBe(false)
   expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  await owner.close()
+})
+
+function numberedTranscript(offset: number): PairingTranscript {
+  return { ...transcript, hostNonce: offset.toString(16).padStart(64, '0'), peerNonce: (offset + 1).toString(16).padStart(64, '0') }
+}
+
+test('rejects nonce reuse after insertion and revocation, even across roles, grant IDs and channels', async () => {
+  let evidence: PairingTranscriptEvidence = { channel: {}, confirmed: transcript }
+  const { owner, access } = await fixture(undefined, undefined, () => evidence).open()
+  expect(await access.redeem(owner.confirmTranscript(carrier, transcript), carrier)).toBe(true)
+  await owner.revoke(grant.id)
+  for (const reuse of [transcript, { ...numberedTranscript(1), peerNonce: transcript.hostNonce }]) {
+    const changed = { ...reuse, grant: { ...grant, id: 'replacement' } }
+    evidence = { channel: {}, confirmed: changed }
+    expect(() => owner.confirmTranscript(carrier, changed)).toThrow('coordinator unavailable')
+  }
+  await owner.close()
+})
+
+test('approval burns both nonces through expiry; expired consent cannot redeem or be extended', async () => {
+  let now = 2
+  let evidence: PairingTranscriptEvidence = { channel: {}, confirmed: transcript }
+  const { owner, access } = await fixture(undefined, undefined, () => evidence, () => now).open()
+  const ticket = owner.confirmTranscript(carrier, transcript)
+  now = transcript.deadline
+  expect(await access.redeem(ticket, carrier)).toBe(false)
+  const extended = { ...transcript, deadline: grant.expiresAt }
+  evidence = { ...evidence, confirmed: extended }
+  expect(() => owner.confirmTranscript(carrier, extended)).toThrow('coordinator unavailable')
+  const fresh = numberedTranscript(1)
+  evidence = { ...evidence, confirmed: fresh }
+  expect(() => owner.confirmTranscript(carrier, fresh)).toThrow('coordinator unavailable')
+  await owner.close()
+})
+
+test('rejects further approval at capacity without evicting even canceled consent', async () => {
+  let evidence: PairingTranscriptEvidence = { channel: {}, confirmed: transcript }
+  const { owner } = await fixture(undefined, undefined, () => evidence).open()
+  for (let i = 0; i < 256; i += 2) {
+    const candidate = numberedTranscript(i)
+    evidence = { ...evidence, confirmed: candidate }
+    owner.confirmTranscript(carrier, candidate)
+    owner.cancel()
+  }
+  for (const offset of [256, 0]) {
+    const candidate = numberedTranscript(offset)
+    evidence = { ...evidence, confirmed: candidate }
+    expect(() => owner.confirmTranscript(carrier, candidate)).toThrow('coordinator unavailable')
+  }
   await owner.close()
 })
