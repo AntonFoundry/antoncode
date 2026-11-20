@@ -151,6 +151,12 @@ The [native browse helper](macos/bonjour-browser.c) is a test-only prototype, pa
 
 The unwired V2 handoff evaluator accepts identity only from an injected trusted carrier verifier. It checks both leaf fingerprints, device identity, role, requested scope, and grant and certificate validity against the active ledger run. A grant ID alone confers no access. References are specific to the evaluator, carrier, and current grant snapshot; ledger mutations and reopen invalidate them. The evaluator checks immediately before a synchronous handoff and does not authenticate TLS, terminate connections, or establish trusted wall-clock time across restarts.
 
+### POSIX pairing ledger storage
+
+The unwired Node adapter `withPosixPinLedgerV2Store` holds the native nonblocking `flock` for the entire owner callback. Supply a stable, existing `0700` directory owned by the effective user on a local filesystem. All writers must use this adapter; never remove or relocate the directory or lock while an owner is active. The adapter checks ownership, mode, file type, and lock identity, rejects symlink and hard-link ledger files, and bounds reads. It validates V2 records before replacement, syncs the temporary file, renames within the directory, and syncs the directory before acknowledging success. It does not acquire an application grant or clear an armed record. Keep the callback open through ledger shutdown and its connection-closure barrier; receiving a store is not permission to open peer ingress.
+
+macOS and Linux are the only supported platforms for this adapter; Windows is explicitly unsupported. A successor can acquire the lock after owner death but the V2 lifecycle refuses the abandoned armed record. Temporary-file subprocess tests exercise the macOS behavior; they do not establish Linux runtime, network filesystem, hostile same-user mutation, or power-loss guarantees. No production carrier or provisioning path calls this adapter.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
