@@ -21,7 +21,7 @@ const stateSchema = z.object({
 })
 type State = z.infer<typeof stateSchema>
 type FailurePayload = Parameters<Events['agent/request-error']>[0]
-const ELIGIBLE = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'QUOTA_EXCEEDED', 'RATE_LIMIT', 'OVERLOADED', 'MODEL_UNAVAILABLE', 'SERVER'])
+const ELIGIBLE = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'QUOTA_EXCEEDED', 'RATE_LIMIT', 'OVERLOADED', 'MODEL_UNAVAILABLE', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
 const QUOTA = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'QUOTA_EXCEEDED'])
 
 /** Structural read face avoids a dependency cycle with the optional token-meter consumer. */

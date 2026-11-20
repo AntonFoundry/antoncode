@@ -112,7 +112,7 @@ function expectReply(agent: Agent, text: string): void {
 }
 
 describe('automatic cross-route failover through the agent loop', () => {
-  it.each(['QUOTA', 'ACCOUNT_QUOTA', 'RATE_LIMIT', 'OVERLOADED', 'MODEL_UNAVAILABLE', 'SERVER'])(
+  it.each(['QUOTA', 'ACCOUNT_QUOTA', 'RATE_LIMIT', 'OVERLOADED', 'MODEL_UNAVAILABLE', 'SERVER', 'TIMEOUT', 'TRANSPORT'])(
     'recovers %s on the fallback within the same logical step', async (code) => {
       const source = new RouteAdapter([new LlmError('primary unavailable', code)])
       const target = new RouteAdapter([response('backup succeeded')])
@@ -161,7 +161,7 @@ describe('automatic cross-route failover through the agent loop', () => {
     expectReply(agent, 'backup')
   })
 
-  it.each(['AUTH', 'MISSING', 'MISSING_CREDENTIAL', 'INVALID_REQUEST', 'CONTEXT', 'ABORTED', 'TIMEOUT', 'TRANSPORT'])(
+  it.each(['AUTH', 'MISSING', 'MISSING_CREDENTIAL', 'INVALID_REQUEST', 'CONTEXT', 'ABORTED'])(
     'does not cross routes for excluded %s failures', async (code) => {
       const source = new RouteAdapter([new LlmError('failure must remain local', code)])
       const target = new RouteAdapter([])
