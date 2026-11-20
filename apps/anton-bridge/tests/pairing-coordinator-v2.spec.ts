@@ -10,13 +10,13 @@ const grant: PinGrantV2 = Object.freeze({
 const carrier = Object.freeze({})
 const identity = { ...grant, hostNotBefore: 1, peerNotBefore: 1, hostNotAfter: 100, peerNotAfter: 100 }
 
-function fixture() {
+function fixture(closeGrantConnections: (id: string) => Promise<true> = async () => true) {
   let record = emptyPinLedgerV2('host')
   let barrier: (() => Promise<void>) | undefined
   return {
     hold(next: () => Promise<void>) { barrier = next },
     open: () => openPairingCoordinatorV2({
-      hostId: 'host', now: () => 2, closeConnections: () => Promise.resolve(true),
+      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections: () => Promise.resolve(true),
       verifyCarrier: input => input === carrier ? identity : undefined,
       store: { async update(replace: (current: unknown) => PinLedgerV2): Promise<true> {
         record = replace(record)
@@ -141,3 +141,61 @@ test('queued controls reject instead of closing an ambiguously written ledger', 
   expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
   await expect(f.open()).rejects.toThrow()
 })
+
+for (const first of ['storage', 'closure'] as const) {
+  test(`revocation waits for storage and only closes connections for its grant (${first} first)`, async () => {
+    const storage = Promise.withResolvers<undefined>()
+    const closure = Promise.withResolvers<true>()
+    const closing = Promise.withResolvers<string>()
+    const other = { ...grant, id: 'other' }
+    const connections = new Map([[grant.id, 2], [other.id, 1]])
+    const f = fixture(async (id) => {
+      closing.resolve(id)
+      await closure.promise
+      connections.delete(id)
+      return true
+    })
+    const { owner, access } = await f.open()
+    expect(await access.redeem(owner.confirm(carrier, grant), carrier)).toBe(true)
+    expect(await access.redeem(owner.confirm(carrier, other), carrier)).toBe(true)
+    f.hold(() => storage.promise)
+    const revoked = owner.revoke(grant.id)
+    expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+    expect(await closing.promise).toBe(grant.id)
+    if (first === 'storage') storage.resolve(undefined)
+    else closure.resolve(true)
+    let acknowledged = false
+    void revoked.then(() => { acknowledged = true })
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(acknowledged).toBe(false)
+    expect(access.bind(carrier, other.id, other.scope)).toBeUndefined()
+    storage.resolve(undefined)
+    closure.resolve(true)
+    await revoked
+    expect([...connections]).toEqual([[other.id, 1]])
+    expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+    expect(access.bind(carrier, other.id, other.scope)).toBeDefined()
+    await owner.close()
+  })
+}
+
+for (const failure of ['storage', 'closure'] as const) {
+  test(`revocation faults closed after ${failure} failure and attempts both operations`, async () => {
+    const closed: string[] = []
+    const f = fixture(async (id) => {
+      closed.push(id)
+      if (failure === 'closure') throw new Error('private closure diagnostics')
+      return true
+    })
+    const { owner, access } = await f.open()
+    const unrelated = { ...grant, id: 'unrelated' }
+    expect(await access.redeem(owner.confirm(carrier, grant), carrier)).toBe(true)
+    expect(await access.redeem(owner.confirm(carrier, unrelated), carrier)).toBe(true)
+    if (failure === 'storage') f.hold(() => Promise.reject(new Error('private storage diagnostics')))
+    await expect(owner.revoke(grant.id)).rejects.toThrow('V2 pairing coordinator unavailable')
+    expect(closed).toEqual([grant.id])
+    expect(access.bind(carrier, unrelated.id, unrelated.scope)).toBeUndefined()
+    await expect(owner.close()).rejects.toThrow()
+    await expect(f.open()).rejects.toThrow()
+  })
+}

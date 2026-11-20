@@ -7,12 +7,13 @@ import { openPinLedgerV2 } from './pairing-restart-v2.ts'
  * Own the ledger and gate every handoff during enrollment, rollback and revocation.
  * The owner capability must not be exposed to peers. Carrier verification must
  * come from outside request data; this coordinator implements no TLS protocol.
- * @param options - Exclusive ledger adapter, trusted carrier verifier and clock.
+ * @param options - Exclusive ledger adapter, connection invalidators, trusted carrier verifier and clock.
  * @returns Separate owner operations and carrier-scoped access operations.
  */
 export async function openPairingCoordinatorV2<Carrier extends object>(options: Parameters<typeof openPinLedgerV2>[0] & {
   verifyCarrier: (carrier: Carrier) => PairingCarrierIdentity | undefined
   now: () => number
+  closeGrantConnections: (id: string) => Promise<true>
 }) {
   const run = await openPinLedgerV2(options)
   let state: 'ready' | 'busy' | 'faulted' | 'closed' = 'ready'
@@ -105,7 +106,13 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
       /** Gate admission immediately and remove a grant after earlier mutations settle. */
       revoke(id: string): Promise<void> {
         if (closing !== undefined || state === 'faulted') return Promise.reject(new Error('V2 pairing coordinator unavailable'))
-        return control(() => run.revoke(id))
+        return control(async () => {
+          const [removal, closure] = await Promise.allSettled([
+            run.revoke(id),
+            Promise.resolve().then(() => options.closeGrantConnections(id)),
+          ])
+          if (removal.status !== 'fulfilled' || closure.status !== 'fulfilled' || closure.value !== true) unavailable()
+        })
       },
       /** Close admission and wait for the ledger's shutdown barrier. */
       close(): Promise<void> {
