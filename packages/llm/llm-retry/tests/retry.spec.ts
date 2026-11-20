@@ -699,6 +699,21 @@ describe('provider-routed retry policy', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
   })
 
+  it.each([401, 403])('does not retry a subagent on HTTP %s even if the provider labels it transient', async (status) => {
+    const adapter = new ScriptedAdapter([new LlmError('access denied', 'SERVER', { status })])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId(`retry-child-http-${status}`),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
+  })
+
   it('does not retry a subagent before an over-cap Retry-After', async () => {
     const adapter = new ScriptedAdapter([new LlmError('slow down', 'RATE_LIMIT', { providerRetryAfterMs: 10_000 })])
     ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 5 }) }))

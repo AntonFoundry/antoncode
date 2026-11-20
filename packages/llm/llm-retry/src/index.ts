@@ -227,7 +227,8 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     if (policy === undefined) return next()
     // Child retries must not inherit a provider's unbounded or permanent-error policy.
     if (agent.session.header.origin === 'subagent'
-      && !['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'OVERLOADED', 'TIMEOUT', 'TRANSPORT'].includes(failure.code)) {
+      && (failure.status === 401 || failure.status === 403
+        || !['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'OVERLOADED', 'TIMEOUT', 'TRANSPORT'].includes(failure.code))) {
       return next()
     }
     const llmRetryProjectionHandle = await projectionReady
