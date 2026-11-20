@@ -36,6 +36,14 @@ Use a distinct authenticated peer ingress, not the shared-token browser relay or
 
 Keep public grants in a host-owned durable ledger, separate from private key material. Possession of a stored record is not authorization. Choose a platform-protected private-key store and define rotation and loss recovery before production enrollment. Do not put private keys or bearer secrets into discoveries, Session logs, shared settings, or diagnostics.
 
+### Transport admission and connection ownership
+
+The peer listener owns the TLS socket and is the only producer of carrier identity. After a completed mutually authenticated handshake, it maps the actual local and peer leaf certificates to the independently verified pins, checks certificate validity and role, and binds the negotiated protocol and enrollment transcript to an opaque connection identity. Pass these verified facts to the coordinator; never populate them from request headers, a claimed device ID, discovery, or a grant ID. No enrollment socket receives application authority. At each operation handoff, check the live connection, current ledger run, both pins, grant validity, role, and requested scope. A reconnect needs a fresh authenticated binding; it cannot reuse a prior socket reference.
+
+Register each admitted socket and its streams under the exact grant and run before dispatch. Remove them on disconnect. On revoke, expiry, disable, or shutdown, block affected handoffs immediately and close the corresponding connections and streams; cancel work that has not crossed its irreversible handoff. Acknowledge revocation only after durable grant removal and connection closure both succeed. If either outcome is uncertain, keep admission closed and still attempt teardown; do not record a clean shutdown. Device-wide revocation must cover every grant for that device, not just a selected grant ID.
+
+Acquire exclusive ownership of the ledger across processes before reading or mutating it; an in-process queue does not suffice. Hold ownership through listener teardown and the final durable write. Arm the run before any admission and mark it clean only after writes settle and connection closure is acknowledged. A busy owner, invalid or armed ledger, uncertain write, or untrusted time must not restore access on restart. Recovery requires an explicit local decision and durable reconciliation before a new run can admit peers.
+
 ## Alternatives considered
 
 - **Trust advertised hosts or accept the first observed key:** convenient, but a discovery response cannot authenticate either party.
@@ -44,7 +52,7 @@ Keep public grants in a host-owned durable ledger, separate from private key mat
 
 ## Acceptance criteria
 
-- Offline tests cover disabled defaults, missing consent, wrong identity or transcript, replay and concurrent redemption, exact expiry, restart, store failure, scoped rejection, and live revocation and connection closure. Use public certificate fixtures and injected TLS results to test exact fingerprint match, substitution on either side, expiry, wrong certificate role, and rejection when no independently verified fingerprint is available. Logs and discovery records contain no secrets.
+- Offline tests cover disabled defaults, missing consent, wrong identity or transcript, replay and concurrent redemption, exact expiry, restart, store failure, scoped rejection, and simulated connection closure on revocation or fault. Offline checks do not establish TLS key possession, actual socket teardown, exclusive cross-process ownership, or trusted time. Use public certificate fixtures and injected TLS results to test exact fingerprint match, substitution on either side, expiry, wrong certificate role, and rejection when no independently verified fingerprint is available. Logs and discovery records contain no secrets.
 - Integration tests use real storage and peer ingress to show durable grants only after consent and proof, transport and version mismatch rejection, no downgrade or owner-route access, and invalidation across all connections. Restart never resurrects expired or revoked grants.
 - Live verification is deferred. Before shipping, test Mac–Mac, Mac–Linux, and Mac–Windows on supported builds: opt-in discovery and withdrawal, denied Local Network permission with the manual-access path intact, verified enrollment, wrong-device rejection, revoke during a live connection, reconnect denial, and recovery after restart. Repeat with multicast unavailable and prove that a manually entered address does not bypass pairing. Inspect traffic and logs for accidental enrollment data disclosure. This proposal records no completed multi-host verification.
 
