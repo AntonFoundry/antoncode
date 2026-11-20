@@ -297,6 +297,7 @@ export async function installFailover(
         cooldownUntil: Date.now() + config.cooldownMs, turn, step })
       await checkpoint(agent, signal)
       assertCurrentSelection()
+      if (remaining() <= 0) exhausted()
       return { kind: 'retry-route', selection: candidate, expiresAt: startedAt + config.maxElapsedMs }
     }
     return exhausted()
