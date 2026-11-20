@@ -159,6 +159,10 @@ macOS and Linux are the only supported platforms for this adapter; Windows is ex
 
 The unwired `withPosixPairingOwner` scopes a coordinator to that lock. Once its callback settles, escaped access handles deny handoff, and the lock remains held until injected connection cleanup settles. A callback error or coordinator fault leaves the ledger armed. The owner tests exercise real lock contention with simulated connections; they do not verify live connection teardown.
 
+### Offline native pairing TLS options
+
+`macos/PairingTLSOptions.swift` accepts an injected `SecIdentity` and returns `nil` if it cannot wrap that identity. It configures TLS 1.3 only, requires peer authentication, and deliberately rejects every peer in the verification callback. The factory does not look up or export keys, construct a connection or listener, or participate in the shipped launcher. The offline SDK check and missing-identity test do not verify Keychain permission, private-key use, or live TLS behavior.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
