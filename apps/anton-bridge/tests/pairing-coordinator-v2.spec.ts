@@ -92,3 +92,52 @@ for (const phase of ['insert', 'remove']) {
     await expect(f.open()).rejects.toThrow()
   })
 }
+
+for (const action of ['revoke', 'close'] as const) {
+  test(`${action} gates immediately and drains held enrollment before acknowledgement`, async () => {
+    const f = fixture()
+    const { owner, access } = await f.open()
+    expect(await access.redeem(owner.confirm(carrier, grant), carrier)).toBe(true)
+    const ref = access.bind(carrier, grant.id, grant.scope)!
+    const next = { ...grant, id: 'next' }
+    const insert = Promise.withResolvers<undefined>()
+    const removal = Promise.withResolvers<undefined>()
+    const removing = Promise.withResolvers<undefined>()
+    f.hold(() => insert.promise)
+    const attempt = access.redeem(owner.confirm(carrier, next), carrier)
+    const disposition = action === 'revoke' ? owner.revoke(grant.id) : owner.close()
+    expect(access.allows(ref, carrier, grant.scope)).toBe(false)
+    expect(() => owner.confirm(carrier, next)).toThrow()
+    f.hold(() => { removing.resolve(undefined); return removal.promise })
+    insert.resolve(undefined)
+    await removing.promise
+    expect(access.bind(carrier, next.id, next.scope)).toBeUndefined()
+    removal.resolve(undefined)
+    expect(await attempt).toBe(false)
+    await disposition
+    expect(access.allows(ref, carrier, grant.scope)).toBe(false)
+    if (action === 'revoke') await owner.close()
+    const reopened = await f.open()
+    expect(reopened.access.bind(carrier, next.id, next.scope)).toBeUndefined()
+    expect(reopened.access.bind(carrier, grant.id, grant.scope) !== undefined).toBe(action === 'close')
+    await reopened.owner.close()
+  })
+}
+
+test('queued controls reject instead of closing an ambiguously written ledger', async () => {
+  const f = fixture()
+  const { owner, access } = await f.open()
+  const held = Promise.withResolvers<undefined>()
+  f.hold(() => held.promise)
+  const enrollment = access.redeem(owner.confirm(carrier, grant), carrier)
+  const revocation = owner.revoke(grant.id)
+  const closing = owner.close()
+  const settled = Promise.allSettled([enrollment, revocation, closing])
+  held.reject(new Error('private diagnostics'))
+  for (const result of await settled) {
+    expect(result.status).toBe('rejected')
+    if (result.status === 'rejected') expect(String(result.reason)).toBe('Error: V2 pairing coordinator unavailable')
+  }
+  expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  await expect(f.open()).rejects.toThrow()
+})

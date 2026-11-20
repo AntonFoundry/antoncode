@@ -16,6 +16,10 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
 }) {
   const run = await openPinLedgerV2(options)
   let state: 'ready' | 'busy' | 'faulted' | 'closed' = 'ready'
+  let mutationDone = Promise.resolve()
+  let controlTail = Promise.resolve()
+  let controls = 0
+  let closing: Promise<void> | undefined
   let canceled = false
   let lastTime = 0
   let pending: { ticket: object; carrier: Carrier; grant: PinGrantV2; deadline: number } | undefined
@@ -49,22 +53,40 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
 
   const handoff = createPairingHandoffV2({ run, verifyCarrier: options.verifyCarrier, now: time })
 
+  function admitting(): boolean { return state === 'ready' && controls === 0 && closing === undefined }
+
   async function mutate(operation: () => Promise<void>): Promise<void> {
     if (state !== 'ready') return unavailable()
     state = 'busy'
+    const done = Promise.withResolvers<void>()
+    mutationDone = done.promise
     try { await operation() } catch {
       state = 'faulted'
       return unavailable()
     } finally {
       if (state === 'busy') state = 'ready'
+      done.resolve()
     }
+  }
+
+  function control(operation: () => Promise<void>): Promise<void> {
+    pending = undefined
+    canceled = true
+    controls++
+    const previous = mutationDone
+    const result = controlTail.then(async () => {
+      await previous
+      await mutate(operation)
+    }).finally(() => { controls-- })
+    controlTail = result.catch(() => {})
+    return result
   }
 
   return Object.freeze({
     owner: Object.freeze({
       /** Confirm exact owner-verified grant and carrier for a bounded one-use ticket. */
       confirm(carrier: Carrier, proposed: PinGrantV2): object {
-        if (state !== 'ready' || pending !== undefined) return unavailable()
+        if (!admitting() || pending !== undefined) return unavailable()
         state = 'busy'
         canceled = false
         try {
@@ -80,19 +102,21 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
       },
       /** Cancel the pending ticket or in-flight enrollment; it remains gated through durable removal. */
       cancel(): void { pending = undefined; canceled = true },
-      /** Remove a grant with durable acknowledgement; concurrent mutations reject. */
+      /** Gate admission immediately and remove a grant after earlier mutations settle. */
       revoke(id: string): Promise<void> {
-        return mutate(async () => { pending = undefined; await run.revoke(id) })
+        if (closing !== undefined || state === 'faulted') return Promise.reject(new Error('V2 pairing coordinator unavailable'))
+        return control(() => run.revoke(id))
       },
       /** Close admission and wait for the ledger's shutdown barrier. */
       close(): Promise<void> {
-        return mutate(async () => { pending = undefined; await run.close(); state = 'closed' })
+        closing ??= control(async () => { await run.close(); state = 'closed' })
+        return closing
       },
     }),
     access: Object.freeze({
       /** Consume the exact ticket once, then await insertion and any required rollback. */
       async redeem(ticket: object, carrier: Carrier): Promise<boolean> {
-        if (state !== 'ready' || pending?.ticket !== ticket) return false
+        if (!admitting() || pending?.ticket !== ticket) return false
         const { grant, carrier: confirmedCarrier, deadline } = pending
         pending = undefined
         canceled = false
@@ -105,17 +129,17 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
             await run.revoke(grant.id)
           } else { accepted = true }
         })
-        return accepted
+        return accepted && admitting()
       },
       /** Bind using the current authenticated carrier and acknowledged grant. */
       bind(carrier: Carrier, id: string, scope: string): object | undefined {
-        if (state !== 'ready') return undefined
+        if (!admitting()) return undefined
         const reference = handoff.bind(carrier, id, scope)
-        return state === 'ready' ? reference : undefined
+        return admitting() ? reference : undefined
       },
       /** Recheck immediately before a synchronous handoff. */
       allows(reference: object, carrier: Carrier, scope: string): boolean {
-        return state === 'ready' && handoff.allows(reference, carrier, scope) && state === 'ready'
+        return admitting() && handoff.allows(reference, carrier, scope) && admitting()
       },
     }),
   })
