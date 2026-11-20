@@ -13,6 +13,8 @@ cp "$lab/Info.plist" "$contents/Info.plist"
 # No dependency installation. Require an existing Bun executable.
 bun build --compile "$lab/fixture.ts" --outfile "$contents/Resources/bin/bonjour-lab-fixture"
 /usr/bin/clang -Wall -Wextra -Werror -mmacosx-version-min=13.0 "$lab/../../macos/bonjour-publisher.c" -o "$contents/Resources/bin/anton-bonjour-publisher"
+/usr/bin/clang -Wall -Wextra -Werror -mmacosx-version-min=13.0 "$lab/../../macos/bonjour-browser.c" -o "$contents/Resources/bin/anton-bonjour-browser"
+/usr/bin/codesign --force --sign - -i dev.antoncode.anton.bonjour-lab.browser "$contents/Resources/bin/anton-bonjour-browser"
 /usr/bin/codesign --force --sign - -i dev.antoncode.anton.bonjour-lab.publisher "$contents/Resources/bin/anton-bonjour-publisher"
 /usr/bin/codesign --force --sign - -i dev.antoncode.anton.bonjour-lab.fixture "$contents/Resources/bin/bonjour-lab-fixture"
 /usr/bin/codesign --force --sign - "$app"

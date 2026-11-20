@@ -36,7 +36,7 @@ The **publisher** runs the isolated listener and advertises `_anton._tcp.local.`
 | Mac → Windows | Mac | Windows | Needs a verified Windows observer and LAN client setup; untested. |
 | Windows → Mac | Windows | Mac | Unsupported: no Windows Anton publisher or isolated lab. |
 
-The prototype publisher and signed permission lab are macOS-only. Anton has no integrated DNS-SD browser or production peer pairing in this branch. An external observer can verify interoperability only in the direction tested. Record pairing, revocation, and cross-host execution as unsupported for every row. Do not count a successful manual connection as a discovery pass.
+The prototype publisher and signed permission lab are macOS-only. The isolated lab supports an independently enabled DNS-SD browser; production Anton has no integrated browser or peer pairing. An external observer can verify interoperability only in the direction tested. Record pairing, revocation, and cross-host execution as unsupported for every row. Do not count a successful manual connection as a discovery pass.
 
 ## Discovery and LAN access checks
 

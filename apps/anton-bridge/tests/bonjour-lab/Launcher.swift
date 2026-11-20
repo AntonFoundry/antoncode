@@ -19,8 +19,8 @@ final class BonjourLab: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.count == 3, args[0] == "--confirm-isolated-bonjour-lab",
-      ["off", "on"].contains(args[1]), ["off", "on"].contains(args[2]),
+    guard args.count == 4, args[0] == "--confirm-isolated-bonjour-lab",
+      ["off", "on"].contains(args[1]), ["off", "on"].contains(args[2]), ["off", "on"].contains(args[3]),
       let resources = Bundle.main.resourceURL else { exit(2) }
     let peers = NSRunningApplication.runningApplications(withBundleIdentifier: Self.identity)
     guard !peers.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else { exit(2) }
@@ -36,7 +36,7 @@ final class BonjourLab: NSObject, NSApplicationDelegate {
     process.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
     do {
       try process.run()
-      try pipe.fileHandleForWriting.write(contentsOf: Data("anton-bonjour-lab-v1 \(args[1]) \(args[2]) \(token)\n".utf8))
+      try pipe.fileHandleForWriting.write(contentsOf: Data("anton-bonjour-lab-v2 \(args[1]) \(args[2]) \(args[3]) \(token)\n".utf8))
     } catch { try? pipe.fileHandleForWriting.close(); exit(2) }
     child = process
     input = pipe
