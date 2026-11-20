@@ -23,6 +23,43 @@ class Adapter extends LlmAdapter {
 }
 
 describe('child retry checkpoint deadlines', () => {
+  it('does not mark a retry started when the clock passes its deadline during backoff', async () => {
+    vi.useFakeTimers()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(AgentRegistry)
+      const adapter = new Adapter()
+      ctx.llm.registerAdapter(['mock'], adapter)
+      await ctx.plugin(retry, { failover: { maxElapsedMs: 100 } })
+      await ctx.plugin(AgentLoop, { agents: [] })
+      const checkpoint = Promise.withResolvers<undefined>()
+      ctx.on('session/flush', () => { checkpoint.resolve(undefined) })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('retry-backoff-deadline'),
+        meta: { origin: 'subagent', delegationDepth: 1 },
+        agentOptions: { provider: 'mock', model: 'model' },
+      })
+      const idle = agent.whenIdle()
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+      await checkpoint.promise
+      await vi.advanceTimersByTimeAsync(0)
+      vi.setSystemTime(Date.now() + 200)
+      await vi.runAllTimersAsync()
+      await idle
+      expect(adapter.requests).toBe(1)
+      expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry-started')).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('does not wait or mark a retry started when its checkpoint consumes the deadline', async () => {
     vi.useFakeTimers()
     const ctx = new Context()
