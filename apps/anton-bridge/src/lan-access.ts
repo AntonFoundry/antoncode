@@ -9,12 +9,13 @@
  * carried afterwards in an HttpOnly cookie. Desktop-only routes stay local.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
 
 /** Cookie carrying an accepted LAN token. */
 export const LAN_COOKIE = 'anton_bridge_lan'
 /** Shortest accepted token; shorter secrets are guessable on a shared network. */
 export const LAN_TOKEN_MIN_LENGTH = 16
-/** Every authority that means "this machine"; these are never gated. */
+/** Allowlisted request authorities for an already verified loopback socket. */
 const LOOPBACK_AUTHORITIES = new Set(['127.0.0.1', 'localhost', 'antoncode.localhost', '[::1]', '::1', '::ffff:127.0.0.1'])
 
 /** Validated LAN exposure settings for one bridge process. */
@@ -112,13 +113,13 @@ export function lanTokenFromCookies(cookieHeader: string | null): string {
 
 /** Outcome of the LAN gate for one request. */
 export type LanDecision =
-  /** Loopback client, or LAN access disabled: unchanged desktop behaviour. */
+  /** Verified loopback client with an allowlisted authority. */
   | { kind: 'local' }
   /** Non-loopback client that proved the token with its cookie. */
   | { kind: 'granted' }
   /** Non-loopback client that proved the token in the query; answer with the cookie. */
   | { kind: 'challenge' }
-  /** Non-loopback client with no usable token, or LAN access disabled. */
+  /** Invalid peer, rejected local authority, or remote client without LAN authorization. */
   | { kind: 'denied' }
 
 /**
@@ -129,11 +130,16 @@ export type LanDecision =
  * the cookie, so a link with `?token=` cannot become a write primitive.
  * @param request - the incoming request.
  * @param access - validated LAN settings.
+ * @param peerAddress - address from Bun server.requestIP, never from headers.
  * @returns the decision; callers answer `denied` with 404 and `challenge` with
  * a redirect that drops the token from the URL and sets the cookie.
  */
-export function lanDecision(request: Request, access: LanAccess): LanDecision {
-  if (isLoopbackAuthority(new URL(request.url).hostname)) return { kind: 'local' }
+export function lanDecision(request: Request, access: LanAccess, peerAddress: string | undefined): LanDecision {
+  const family = peerAddress === undefined ? 0 : isIP(peerAddress)
+  if (family === 0 || peerAddress === undefined) return { kind: 'denied' }
+  const address = family === 6 && !peerAddress.includes('%') ? new URL(`http://[${peerAddress}]`).hostname : peerAddress
+  const loopback = family === 4 ? address.startsWith('127.') : address === '[::1]' || /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/.test(address)
+  if (loopback) return { kind: isLoopbackAuthority(new URL(request.url).hostname) ? 'local' : 'denied' }
   if (!access.enabled) return { kind: 'denied' }
   if (tokensMatch(lanTokenFromCookies(request.headers.get('cookie')), access.token)) return { kind: 'granted' }
   const method = request.method

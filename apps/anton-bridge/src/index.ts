@@ -1,3 +1,4 @@
+import { startBonjour, stopBonjourProcess } from './bonjour.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, basename, join, resolve } from 'node:path'
@@ -782,8 +783,8 @@ function loopbackControlAllowed(request: Request): boolean {
  * Desktop paths (the control page and every control API) never leave this
  * machine: a remote client that proved the token still gets the app only.
  */
-function lanRefusal(request: Request, pathname: string): Response | undefined {
-  const decision = lanDecision(request, lanAccess)
+function lanRefusal(request: Request, pathname: string, peerAddress: string | undefined): Response | undefined {
+  const decision = lanDecision(request, lanAccess, peerAddress)
   if (decision.kind === 'challenge') return lanChallengeResponse(request, lanAccess)
   if (decision.kind === 'granted') {
     return isDesktopPath(pathname) ? new Response('Not found', { status: 404 }) : undefined
@@ -942,7 +943,7 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
   idleTimeout: 255,
   async fetch(request, server) {
     const { pathname, search } = new URL(request.url)
-    const refusal = lanRefusal(request, pathname)
+    const refusal = lanRefusal(request, pathname, server.requestIP(request)?.address)
     if (refusal !== undefined) return refusal
 
     if (isDownlink(request)) {
@@ -1199,9 +1200,28 @@ if (autoStart) {
   }).catch(error => console.error(error))
 }
 
+const stopBonjour = startBonjour({
+  enabled: process.platform === 'darwin' && process.env.ANTON_BRIDGE_BONJOUR === 'true',
+  lanEnabled: lanAccess.enabled,
+  port: server.port,
+  launch(port) {
+    const helper = join(dirname(process.execPath), 'anton-bonjour-publisher')
+    const child = Bun.spawn([helper, String(port)], { env: {}, stdin: 'pipe', stdout: 'ignore', stderr: 'inherit' })
+    void child.exited.then((code) => {
+      if (code !== 0) console.warn(`Anton Bonjour publisher exited with status ${code}; manual LAN access remains available`)
+    }).catch(error => console.warn('Anton Bonjour publisher failed:', error))
+    return { close: () => stopBonjourProcess(child) }
+  },
+  warn: error => console.warn('Anton Bonjour publisher unavailable; manual LAN access remains available:', error),
+})
+
+let shuttingDown = false
 async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return
+  shuttingDown = true
   console.info(`Received ${signal}; stopping Anton Bridge`)
   server.stop(true)
+  await stopBonjour()
   try {
     await stopHarness()
   } catch (error) {
