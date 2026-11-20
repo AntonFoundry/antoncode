@@ -149,6 +149,8 @@ The offline candidate tracker accepts an explicitly enabled passive feed of reso
 
 The [native browse helper](macos/bonjour-browser.c) is a test-only prototype, packaged only in the isolated lab and not launched by production Anton. A future launcher must obtain a separate explicit opt-in before starting it: DNS-SD browsing and resolution can send multicast queries. The helper does not connect to advertised services. It emits `upsert` (ID, hostname, port) and `remove` (ID) lines over a private pipe, with tab-delimited fields. It drops TXT metadata, limits outstanding resolves, and stops when its parent pipe closes or output cannot be written. A consumer must clear all hints when the helper stops and apply its own expiry; IDs are feed-local and never establish trust.
 
+The unwired V2 handoff evaluator accepts identity only from an injected trusted carrier verifier. It checks both leaf fingerprints, device identity, role, requested scope, and grant and certificate validity against the active ledger run. A grant ID alone confers no access. References are specific to the evaluator, carrier, and current grant snapshot; ledger mutations and reopen invalidate them. The evaluator checks immediately before a synchronous handoff and does not authenticate TLS, terminate connections, or establish trusted wall-clock time across restarts.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
