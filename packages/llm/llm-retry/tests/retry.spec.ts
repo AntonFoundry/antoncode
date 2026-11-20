@@ -745,10 +745,46 @@ describe('provider-routed retry policy', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(0)
   })
 
+  it('fails closed when a subagent retry has no durability listener', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('unavailable', 'SERVER')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 1 }) }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-no-durability'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry-started')).toBe(false)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+  })
+
+  it('does not dispatch a retry when the durability checkpoint rejects', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('unavailable', 'SERVER')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 1 }) },
+      (ctx) => { ctx.on('session/flush', () => Promise.reject(new Error('disk unavailable'))) }))
+    const { agent } = await context.agents.create({
+      sessionId: SessionId('retry-child-flush-failed'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const idle = agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+    await idle
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry-started')).toBe(false)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end', data: { reason: { kind: 'error', error: { message: 'disk unavailable' } } },
+    })
+  })
+
   it('bounds transient subagent retries even under always mode', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter(Array.from({ length: 8 }, () => new LlmError('unavailable', 'SERVER')))
-    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 1 }) }))
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig({ initialDelayMs: 1, maxDelayMs: 1 }) },
+      (ctx) => { ctx.on('session/flush', () => {}) }))
     const { agent } = await context.agents.create({
       sessionId: SessionId('retry-child-budget'),
       meta: { origin: 'subagent', delegationDepth: 1 },
@@ -758,6 +794,7 @@ describe('provider-routed retry policy', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
     await vi.runAllTimersAsync()
     await idle
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { message: 'unavailable' } } } })
     expect(adapter.requests).toHaveLength(8)
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(7)
   })

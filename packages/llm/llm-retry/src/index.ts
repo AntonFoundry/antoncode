@@ -190,6 +190,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     expiresAt?: number,
   ): Promise<RequestErrorAction> {
     const fusedSignal = AbortSignal.any([signal, lifetime.signal])
+    const sessions = ctx.get('sessions')
     const eventData: LlmRetryEventData = policy.mode === 'normal'
       ? {
         retryId,
@@ -215,8 +216,20 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
         failure,
       }
     agent.session.append('llm/retry', eventData)
+    if (agent.session.header.origin === 'subagent') {
+      if (sessions === undefined || !await sessions.flush(agent.session)) {
+        throw new Error('llm-retry: subagent retry cannot proceed without a session durability listener')
+      }
+      if (fusedSignal.aborted) return
+    }
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
+    if (agent.session.header.origin === 'subagent') {
+      if (sessions === undefined || !await sessions.flush(agent.session)) {
+        throw new Error('llm-retry: subagent retry cannot proceed without a session durability listener')
+      }
+      if (fusedSignal.aborted) return
+    }
     return { kind: 'retry', ...expiresAt === undefined ? {} : { expiresAt } }
   }
 
