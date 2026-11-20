@@ -106,10 +106,11 @@ export async function withPosixPinLedgerV2Store<T>(
       let accepting = true
       let faulted = false
       let pending: Promise<true> | undefined
+      let lastWrite: Promise<true> | undefined
       const store: PinLedgerV2Store = {
-        async update(replace) {
-          if (!accepting || pending !== undefined || faulted) return unavailable()
-          pending = (async (): Promise<true> => {
+        update(replace) {
+          if (!accepting || pending !== undefined || faulted) return Promise.reject(new Error('POSIX pairing ledger unavailable'))
+          const write = (async (): Promise<true> => {
             let current: unknown
             try {
               await checkPaths()
@@ -126,14 +127,26 @@ export async function withPosixPinLedgerV2Store<T>(
             } catch { faulted = true; return unavailable() }
             return true
           })()
-          try { return await pending } finally { pending = undefined }
+          pending = write
+          lastWrite = write
+          const settle = () => { pending = undefined }
+          // Observe detached failures without changing the promise returned to the owner.
+          void write.then(settle, settle)
+          return write
         },
       }
-      try { return await use(store) } finally {
+      let result: T
+      try {
+        result = await use(store)
+      } catch (error: unknown) {
         accepting = false
-        // Even an owner that forgets to await a write cannot release the OS lock early.
+        // Keep the lock until the write settles without replacing the owner's error.
         await pending?.then(() => undefined, () => undefined)
+        throw error
       }
+      accepting = false
+      await lastWrite
+      return result
     } finally { await lock.close() }
   } finally { await dir.close() }
 }

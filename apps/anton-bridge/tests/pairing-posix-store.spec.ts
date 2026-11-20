@@ -76,6 +76,26 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await lstat(record).catch(() => undefined)).toBeUndefined()
   })
 
+  it('rejects a successful owner return when its detached write fails', async () => {
+    const { own, record } = await setup()
+    await writeFile(record, '{"version":1}', { mode: 0o600 })
+    await expect(own(async (store) => {
+      void store.update(empty)
+      return 'not an acknowledgment'
+    })).rejects.toThrow('unavailable')
+  })
+
+  it('keeps the owner error when its detached write also fails', async () => {
+    const { own, record } = await setup()
+    await writeFile(record, '{"version":1}', { mode: 0o600 })
+    const ownerError = new Error('owner failed')
+    await expect(own(async (store) => {
+      void store.update(empty)
+      throw ownerError
+    })).rejects.toBe(ownerError)
+    await own(async () => {})
+  })
+
   it('preserves corrupt or oversized records even on explicit update', async () => {
     const { own, record } = await setup()
     for (const bytes of ['{"version":1}', ' '.repeat(65_537)]) {
