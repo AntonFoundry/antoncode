@@ -15,7 +15,12 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
   now: () => number
   closeGrantConnections: (id: string) => Promise<true>
 }) {
-  const run = await openPinLedgerV2(options)
+  let connectionClosure: Promise<true> | undefined
+  const closeConnections = (): Promise<true> => {
+    connectionClosure ??= Promise.resolve().then(() => options.closeConnections())
+    return connectionClosure
+  }
+  const run = await openPinLedgerV2({ ...options, closeConnections })
   let state: 'ready' | 'busy' | 'faulted' | 'closed' = 'ready'
   let mutationDone = Promise.resolve()
   let controlTail = Promise.resolve()
@@ -114,9 +119,12 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
           if (removal.status !== 'fulfilled' || closure.status !== 'fulfilled' || closure.value !== true) unavailable()
         })
       },
-      /** Close admission and wait for the ledger's shutdown barrier. */
+      /** Await connection cleanup even after a fault; a faulted ledger stays armed and close rejects. */
       close(): Promise<void> {
-        closing ??= control(async () => { await run.close(); state = 'closed' })
+        closing ??= control(async () => { await run.close(); state = 'closed' }).catch(async () => {
+          try { await closeConnections() } catch { /* Discard connection adapter diagnostics. */ }
+          return unavailable()
+        })
         return closing
       },
     }),

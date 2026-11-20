@@ -10,13 +10,17 @@ const grant: PinGrantV2 = Object.freeze({
 const carrier = Object.freeze({})
 const identity = { ...grant, hostNotBefore: 1, peerNotBefore: 1, hostNotAfter: 100, peerNotAfter: 100 }
 
-function fixture(closeGrantConnections: (id: string) => Promise<true> = async () => true) {
+function fixture(
+  closeGrantConnections: (id: string) => Promise<true> = async () => true,
+  closeConnections: () => Promise<true> = async () => true,
+) {
   let record = emptyPinLedgerV2('host')
   let barrier: (() => Promise<void>) | undefined
   return {
     hold(next: () => Promise<void>) { barrier = next },
+    marker: () => record.marker,
     open: () => openPairingCoordinatorV2({
-      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections: () => Promise.resolve(true),
+      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections,
       verifyCarrier: input => input === carrier ? identity : undefined,
       store: { async update(replace: (current: unknown) => PinLedgerV2): Promise<true> {
         record = replace(record)
@@ -178,6 +182,41 @@ for (const first of ['storage', 'closure'] as const) {
     await owner.close()
   })
 }
+
+test.each([true, false])('close cleans up once after a held write faults (cleanup succeeds: %s)', async (succeeds) => {
+  const write = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
+  const cleanup = Promise.withResolvers<true>()
+  let calls = 0
+  const f = fixture(undefined, () => {
+    calls++
+    started.resolve(undefined)
+    return cleanup.promise
+  })
+  const { owner, access } = await f.open()
+  f.hold(() => write.promise)
+  const enrollment = access.redeem(owner.confirm(carrier, grant), carrier)
+  const closing = owner.close()
+  const settled = Promise.allSettled([enrollment, closing])
+  expect(owner.close()).toBe(closing)
+  expect(calls).toBe(0)
+  write.reject(new Error('private storage diagnostics'))
+  await started.promise
+  expect(owner.close()).toBe(closing)
+  expect(calls).toBe(1)
+  expect(f.marker()).toBe('armed')
+  expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  if (succeeds) cleanup.resolve(true)
+  else cleanup.reject(new Error('private cleanup diagnostics'))
+  for (const result of await settled) {
+    expect(result.status).toBe('rejected')
+    if (result.status === 'rejected') expect(String(result.reason)).toBe('Error: V2 pairing coordinator unavailable')
+  }
+  expect(owner.close()).toBe(closing)
+  expect(calls).toBe(1)
+  expect(f.marker()).toBe('armed')
+  await expect(f.open()).rejects.toThrow()
+})
 
 for (const failure of ['storage', 'closure'] as const) {
   test(`revocation faults closed after ${failure} failure and attempts both operations`, async () => {
