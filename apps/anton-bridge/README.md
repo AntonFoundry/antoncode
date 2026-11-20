@@ -163,6 +163,8 @@ The unwired `withPosixPairingOwner` scopes a coordinator to that lock. Once its 
 
 `macos/PairingTLSOptions.swift` accepts an injected `SecIdentity` and returns `nil` if it cannot wrap that identity. It configures TLS 1.3 only, requires peer authentication, and deliberately rejects every peer in the verification callback. The factory does not look up or export keys, construct a connection or listener, or participate in the shipped launcher. The offline SDK check and missing-identity test do not verify Keychain permission, private-key use, or live TLS behavior.
 
+`macos/PairingPeerVerification.swift` separately checks an independently supplied full lowercase SHA-256 pin against the exact DER leaf and requires an injected trust decision for that leaf and the expected client or server role. Missing inputs, malformed certificates or pins, and failed trust deny verification. The synthetic fixture tests do not establish certificate trust or prove key possession; the TLS callback still rejects all peers.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
