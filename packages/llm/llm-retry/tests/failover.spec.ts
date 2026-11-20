@@ -140,6 +140,43 @@ describe('automatic cross-route failover through the agent loop', () => {
     },
   )
 
+  it('does not dispatch a subagent fallback without a durability checkpoint', async () => {
+    const source = new RouteAdapter([new LlmError('quota', 'QUOTA')])
+    const target = new RouteAdapter([response('must not run')])
+    const ctx = await harness(source, target)
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId('failover-child-no-durability'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: primary,
+    })
+    await send(agent)
+    expect(source.requests).toHaveLength(1)
+    expect(target.requests).toHaveLength(0)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'llm/failover')).toBe(false)
+  })
+
+  it('checkpoints subagent failure and switch before dispatching the fallback', async () => {
+    const source = new RouteAdapter([new LlmError('quota', 'QUOTA')])
+    const target = new RouteAdapter([response('backup')])
+    const ctx = await harness(source, target)
+    const checkpoints: string[][] = []
+    ctx.on('session/flush', (session) => {
+      checkpoints.push(session.snapshotEvents().map(event => event.type))
+    })
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId('failover-child-checkpoint'),
+      meta: { origin: 'subagent', delegationDepth: 1 },
+      agentOptions: primary,
+    })
+    await send(agent)
+    expect(target.requests).toHaveLength(1)
+    expect(checkpoints).toHaveLength(2)
+    expect(checkpoints[0]).toContain('llm/failover-attempt')
+    expect(checkpoints[0]).not.toContain('llm/failover')
+    expect(checkpoints[1]).toContain('llm/failover')
+    expectReply(agent, 'backup')
+  })
+
   it('retries the current route before advancing to the fallback', async () => {
     vi.useFakeTimers()
     const source = new RouteAdapter([new LlmError('busy', 'SERVER'), new LlmError('still busy', 'SERVER')])

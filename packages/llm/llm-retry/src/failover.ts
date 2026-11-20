@@ -95,6 +95,16 @@ export async function installFailover(
   })
   const chainFor = (selection: ModelSelection) => config.chains.find(chain => routeKey(chain.primary) === routeKey(selection))
 
+  async function checkpoint(agent: Agent, signal: AbortSignal): Promise<void> {
+    if (agent.session.header.origin !== 'subagent') return
+    const sessions = ctx.get('sessions')
+    if (sessions === undefined || !await sessions.flush(agent.session)) {
+      throw new Error('llm-retry: subagent failover cannot proceed without a session durability listener')
+    }
+    signal.throwIfAborted()
+    lifetime.throwIfAborted()
+  }
+
   function switchRoute(agent: Agent, data: LlmFailoverEventData): void {
     agent.session.append('llm/failover', data)
     notice(agent, `[automatic model switch: ${label(data.from)} → ${label(data.to)}; ${data.failureCode ?? data.reason}]`)
@@ -180,6 +190,8 @@ export async function installFailover(
     if (Date.now() >= sticky.until) {
       switchRoute(agent, { primary: sticky.primary, from: requestedSelection, to: target,
         reason: 'cooldown-expired', cooldownUntil: 0, turn, step })
+      await checkpoint(agent, signal)
+      if (handle.stateOf(agent.session).manualRevision !== selectionState.manualRevision) return agent.model.current() ?? selected
     }
     return target
   })()))
@@ -222,6 +234,8 @@ export async function installFailover(
       agent.session.append('llm/failover-attempt', { primary, attempt, startedAt, turn, step })
     }
     record(failed, failure.code)
+    await checkpoint(agent, signal)
+    assertCurrentSelection()
     const exhausted = (): never => {
       agent.session.append('llm/failover-exhausted', { primary, attempted: attempts, turn, step })
       const summary = attempts.map(attempt => `${label(attempt.selection)} (${attempt.code})`).join('; ')
@@ -275,10 +289,14 @@ export async function installFailover(
       checkBudget()
       if (rejection !== undefined) {
         record(candidate, rejection)
+        await checkpoint(agent, signal)
+        assertCurrentSelection()
         continue
       }
       switchRoute(agent, { primary, from: failed, to: candidate, reason: 'failure', failureCode: failure.code,
         cooldownUntil: Date.now() + config.cooldownMs, turn, step })
+      await checkpoint(agent, signal)
+      assertCurrentSelection()
       return { kind: 'retry-route', selection: candidate, expiresAt: startedAt + config.maxElapsedMs }
     }
     return exhausted()
