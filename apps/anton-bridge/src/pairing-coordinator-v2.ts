@@ -119,6 +119,18 @@ export async function openPairingCoordinatorV2<Carrier extends object>(options: 
           if (removal.status !== 'fulfilled' || closure.status !== 'fulfilled' || closure.value !== true) unavailable()
         })
       },
+      /** Drain mutations and connections without marking an abandoned run clean. */
+      abandon(): Promise<void> {
+        closing ??= control(async () => {
+          state = 'faulted'
+          if (await closeConnections() !== true) unavailable()
+        }).catch(async () => {
+          // A prior mutation may have faulted before the control could start.
+          try { await closeConnections() } catch { /* Discard connection adapter diagnostics. */ }
+          return unavailable()
+        })
+        return closing
+      },
       /** Await connection cleanup even after a fault; a faulted ledger stays armed and close rejects. */
       close(): Promise<void> {
         closing ??= control(async () => { await run.close(); state = 'closed' }).catch(async () => {

@@ -157,6 +157,8 @@ The unwired Node adapter `withPosixPinLedgerV2Store` holds the native nonblockin
 
 macOS and Linux are the only supported platforms for this adapter; Windows is explicitly unsupported. A successor can acquire the lock after owner death but the V2 lifecycle refuses the abandoned armed record. Temporary-file subprocess tests exercise the macOS behavior; they do not establish Linux runtime, network filesystem, hostile same-user mutation, or power-loss guarantees. No production carrier or provisioning path calls this adapter.
 
+The unwired `withPosixPairingOwner` scopes a coordinator to that lock. Once its callback settles, escaped access handles deny handoff, and the lock remains held until injected connection cleanup settles. A callback error or coordinator fault leaves the ledger armed. The owner tests exercise real lock contention with simulated connections; they do not verify live connection teardown.
+
 ## Agent tools: browser and notifications
 
 Every session in the app's `web` profile gets five tools, mounted from one
