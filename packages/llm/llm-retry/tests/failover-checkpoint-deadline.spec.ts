@@ -13,13 +13,14 @@ import * as retry from '../src/index.ts'
 
 class Adapter extends LlmAdapter {
   readonly requests: string[] = []
+  constructor(private readonly failureCode = 'QUOTA') { super() }
   override providerRetryPolicy() { return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'test') }
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return Promise.resolve({ provider, id: model, name: model, defaultMaxTokens: 1024, context: { contextWindow: 100_000 } })
   }
   async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.requests.push(options.provider)
-    if (options.provider === 'alpha') throw new LlmError('quota', 'QUOTA')
+    if (options.provider === 'alpha') throw new LlmError('provider unavailable', this.failureCode)
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text: 'backup' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: 'backup' } }
@@ -28,6 +29,47 @@ class Adapter extends LlmAdapter {
 }
 
 describe('child failover checkpoint deadlines', () => {
+  it('records exhaustion if the deadline passes during same-route backoff', async () => {
+    vi.useFakeTimers()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(AgentRegistry)
+      const adapter = new Adapter('SERVER')
+      ctx.llm.registerAdapter(['alpha', 'beta'], adapter)
+      await ctx.plugin(retry, { failover: {
+        enabled: true,
+        chains: [{ primary: { provider: 'alpha', model: 'primary' }, fallbacks: [{ provider: 'beta', model: 'backup' }] }],
+        sameRouteRetries: 1, retryDelayMs: 10, maxElapsedMs: 100,
+      } })
+      await ctx.plugin(AgentLoop, { agents: [] })
+      const checkpoint = Promise.withResolvers<undefined>()
+      ctx.on('session/flush', () => { checkpoint.resolve(undefined) })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('failover-backoff-deadline'),
+        meta: { origin: 'subagent', delegationDepth: 1 },
+        agentOptions: { provider: 'alpha', model: 'primary' },
+      })
+      const idle = agent.whenIdle()
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } }))
+      await checkpoint.promise
+      await vi.advanceTimersByTimeAsync(0)
+      vi.setSystemTime(Date.now() + 200)
+      await vi.runAllTimersAsync()
+      await idle
+      expect(adapter.requests).toEqual(['alpha'])
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/failover-exhausted')).toHaveLength(1)
+    } finally {
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('does not dispatch the target after the switch checkpoint exceeds the budget', async () => {
     vi.useFakeTimers()
     const ctx = new Context()

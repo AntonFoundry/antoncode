@@ -255,6 +255,7 @@ export async function installFailover(
       if (delay < remaining()) {
         if (await wait(delay, AbortSignal.any([signal, lifetime]))) {
           assertCurrentSelection()
+          if (remaining() <= 0) exhausted()
           return { kind: 'retry', expiresAt: startedAt + config.maxElapsedMs }
         }
         return
