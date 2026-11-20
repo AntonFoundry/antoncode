@@ -265,7 +265,8 @@ export async function installFailover(
         signal.throwIfAborted()
         if (stopped(signal, lifetime)) return
         if (deadline.aborted) exhausted()
-        if (!(error instanceof LlmError) || !['NO_ADAPTER', 'MODEL_UNAVAILABLE'].includes(error.code)) throw error
+        if (!(error instanceof LlmError)
+          || !['NO_ADAPTER', 'MODEL_UNAVAILABLE', 'UNKNOWN_MODEL', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'AUTH'].includes(error.code)) throw error
         rejection = error.code
       }
       if (stopped(signal, lifetime)) return

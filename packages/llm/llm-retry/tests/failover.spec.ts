@@ -190,6 +190,30 @@ describe('automatic cross-route failover through the agent loop', () => {
     expectReply(agent, 'independent provider')
   })
 
+  it.each(['NO_ADAPTER', 'MODEL_UNAVAILABLE', 'UNKNOWN_MODEL', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'AUTH'])(
+    'skips a candidate rejected with %s and continues to the next configured route', async (code) => {
+      class RejectedAdapter extends RouteAdapter {
+        override resolveModel(): Promise<LlmResolvedModelInfo> {
+          return Promise.reject(new LlmError('candidate unavailable', code))
+        }
+      }
+      const source = new RouteAdapter([new LlmError('quota', 'QUOTA')])
+      const target = new RouteAdapter([response('independent provider')])
+      const ctx = await harness(source, target, {
+        chains: [{ primary, fallbacks: [{ provider: 'unavailable', model: 'candidate' }, backup] }],
+      })
+      ctx.llm.registerAdapter(['unavailable'], new RejectedAdapter([]))
+      const agent = await ctx.agentLoop.create(SessionId(`failover-rejected-${code}`), primary)
+      await send(agent)
+      expect(target.requests).toHaveLength(1)
+      expectReply(agent, 'independent provider')
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/failover-attempt')).toMatchObject([
+        { data: { attempt: { selection: primary, code: 'QUOTA' } } },
+        { data: { attempt: { selection: { provider: 'unavailable', model: 'candidate' }, code } } },
+      ])
+    },
+  )
+
   it('does not extend its deadline to obey an over-budget provider retry instruction', async () => {
     const source = new RouteAdapter([new LlmError('wait too long', 'RATE_LIMIT', { providerRetryAfterMs: 60_000 })])
     const target = new RouteAdapter([response('within budget')])
