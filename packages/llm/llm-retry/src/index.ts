@@ -222,6 +222,9 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       }
       if (fusedSignal.aborted) return
     }
+    if (expiresAt !== undefined && Date.now() + delayMs >= expiresAt) {
+      throw new Error('llm-retry: subagent retry deadline expired during its durability checkpoint')
+    }
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
     if (agent.session.header.origin === 'subagent') {
