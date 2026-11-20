@@ -23,6 +23,7 @@ type State = z.infer<typeof stateSchema>
 type FailurePayload = Parameters<Events['agent/request-error']>[0]
 const ELIGIBLE = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'QUOTA_EXCEEDED', 'RATE_LIMIT', 'OVERLOADED', 'MODEL_UNAVAILABLE', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
 const QUOTA = new Set(['QUOTA', 'ACCOUNT_QUOTA', 'QUOTA_EXCEEDED'])
+const PROVIDER_UNAVAILABLE = new Set([...QUOTA, 'NO_ADAPTER', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'AUTH'])
 
 /** Structural read face avoids a dependency cycle with the optional token-meter consumer. */
 interface RequestPressureMeter {
@@ -255,7 +256,7 @@ export async function installFailover(
       if (stopped(signal, lifetime)) return
       checkBudget()
       if (attempts.some(attempt => routeKey(attempt.selection) === routeKey(candidate))) continue
-      if (attempts.some(attempt => QUOTA.has(attempt.code) && attempt.selection.provider === candidate.provider)) continue
+      if (attempts.some(attempt => PROVIDER_UNAVAILABLE.has(attempt.code) && attempt.selection.provider === candidate.provider)) continue
       const deadline = AbortSignal.timeout(Math.max(1, remaining()))
       const fused = AbortSignal.any([signal, lifetime, deadline])
       let rejection: string | undefined
