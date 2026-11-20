@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { openPairingCoordinatorV2 } from '../src/pairing-coordinator-v2.ts'
 import type { PinGrantV2, PinLedgerV2 } from '../src/pairing-ledger-v2.ts'
+import { validatePairingTranscript, type PairingTranscript, type PairingTranscriptEvidence } from '../src/pairing-transcript.ts'
 import { emptyPinLedgerV2 } from '../src/pairing-restart-v2.ts'
 
 const grant: PinGrantV2 = Object.freeze({
@@ -13,6 +14,7 @@ const identity = { ...grant, hostNotBefore: 1, peerNotBefore: 1, hostNotAfter: 1
 function fixture(
   closeGrantConnections: (id: string) => Promise<true> = async () => true,
   closeConnections: () => Promise<true> = async () => true,
+  verifyTranscript?: () => PairingTranscriptEvidence | undefined,
 ) {
   let record = emptyPinLedgerV2('host')
   let barrier: (() => Promise<void>) | undefined
@@ -20,7 +22,7 @@ function fixture(
     hold(next: () => Promise<void>) { barrier = next },
     marker: () => record.marker,
     open: () => openPairingCoordinatorV2({
-      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections,
+      hostId: 'host', now: () => 2, closeGrantConnections, closeConnections, verifyTranscript,
       verifyCarrier: input => input === carrier ? identity : undefined,
       store: { async update(replace: (current: unknown) => PinLedgerV2): Promise<true> {
         record = replace(record)
@@ -238,3 +240,56 @@ for (const failure of ['storage', 'closure'] as const) {
     await expect(f.open()).rejects.toThrow()
   })
 }
+
+const transcript: PairingTranscript = {
+  version: 1, purpose: 'enrollment', hostRole: 'host', grant, hostNonce: 'c'.repeat(64), peerNonce: 'd'.repeat(64), deadline: 90,
+}
+
+test('validates and detaches exact enrollment data without invoking accessors', () => {
+  const input = { ...transcript, grant: { ...grant } }
+  const result = validatePairingTranscript(input, 'host')
+  input.grant.peerId = 'substitute'
+  expect(result.grant.peerId).toBe('peer')
+  expect(Object.isFrozen(result)).toBe(true)
+  expect(() => validatePairingTranscript({ ...transcript, version: 2 }, 'host')).toThrow()
+  expect(() => validatePairingTranscript({ ...transcript, purpose: 'dispatch' }, 'host')).toThrow()
+  expect(() => validatePairingTranscript({ ...transcript, hostRole: 'device' }, 'host')).toThrow()
+  expect(() => validatePairingTranscript({ ...transcript, peerNonce: transcript.hostNonce }, 'host')).toThrow()
+  expect(() => validatePairingTranscript({ ...transcript, deadline: 101 }, 'host')).toThrow()
+  const accessor = { ...transcript, get peerNonce(): string { throw new Error('unexpected getter') } }
+  expect(() => validatePairingTranscript(accessor, 'host')).toThrow('invalid pairing enrollment transcript')
+})
+
+test('requires trusted peer confirmation and consumes exact channel consent once', async () => {
+  const channel = {}
+  let evidence: PairingTranscriptEvidence | undefined
+  const { owner, access } = await fixture(undefined, undefined, () => evidence).open()
+  expect(() => owner.confirm(carrier, grant)).toThrow()
+  expect(() => owner.confirmTranscript(carrier, transcript)).toThrow()
+  evidence = { channel, confirmed: { ...transcript, peerNonce: 'e'.repeat(64) } }
+  expect(() => owner.confirmTranscript(carrier, transcript)).toThrow()
+  evidence = { channel, confirmed: transcript }
+  const ticket = owner.confirmTranscript(carrier, transcript)
+  evidence = { channel: {}, confirmed: transcript }
+  expect(await access.redeem(ticket, carrier)).toBe(false)
+  evidence = { channel, confirmed: transcript }
+  expect(await access.redeem(ticket, carrier)).toBe(false)
+  expect(await access.redeem(owner.confirmTranscript(carrier, transcript), carrier)).toBe(true)
+  await owner.close()
+})
+
+test('removes an acknowledged grant if transcript evidence changes while insertion is held', async () => {
+  const channel = {}
+  let evidence: PairingTranscriptEvidence = { channel, confirmed: transcript }
+  const f = fixture(undefined, undefined, () => evidence)
+  const { owner, access } = await f.open()
+  const held = Promise.withResolvers<undefined>()
+  f.hold(() => held.promise)
+  const attempt = access.redeem(owner.confirmTranscript(carrier, transcript), carrier)
+  expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  evidence = { channel, confirmed: { ...transcript, grant: { ...grant, peerLeafSha256: 'f'.repeat(64) } } }
+  held.resolve(undefined)
+  expect(await attempt).toBe(false)
+  expect(access.bind(carrier, grant.id, grant.scope)).toBeUndefined()
+  await owner.close()
+})

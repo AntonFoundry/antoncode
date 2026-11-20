@@ -5,7 +5,7 @@ import { withPosixPinLedgerV2Store } from './pairing-posix-store.ts'
 type CoordinatorOptions<Carrier extends object> = Parameters<typeof openPairingCoordinatorV2<Carrier>>[0]
 type Coordinator<Carrier extends object> = Awaited<ReturnType<typeof openPairingCoordinatorV2<Carrier>>>
 type ScopedCoordinator<Carrier extends object> = {
-  readonly owner: Pick<Coordinator<Carrier>['owner'], 'confirm' | 'cancel' | 'revoke'>
+  readonly owner: Pick<Coordinator<Carrier>['owner'], 'confirm' | 'confirmTranscript' | 'cancel' | 'revoke'>
   readonly access: Coordinator<Carrier>['access']
 }
 
@@ -26,7 +26,9 @@ export async function withPosixPairingOwner<Carrier extends object, T>(
     let result: T
     try {
       result = await use(Object.freeze({
-        owner: Object.freeze({ confirm: owner.confirm, cancel: owner.cancel, revoke: owner.revoke }),
+        owner: Object.freeze({
+          confirm: owner.confirm, confirmTranscript: owner.confirmTranscript, cancel: owner.cancel, revoke: owner.revoke,
+        }),
         access,
       }))
     } catch (error: unknown) {
