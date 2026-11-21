@@ -125,6 +125,7 @@ export { SUBAGENT_MODEL_SELECTION_REQUEST_POLICY } from './request-policy.ts'
 export { STRUCTURED_OUTPUT_TOOL } from './structured.ts'
 export { SubagentError } from './error.ts'
 export { assertSubagentMaxDepth, delegationDepthOf } from './depth.ts'
+export { ORCHESTRATOR_ENCOURAGEMENT_GUIDANCE, scrubOrchestratorGuidance } from './encouragement.ts'
 export {
   appendDelegatedPolicyOverrides,
   applyChildComposition,

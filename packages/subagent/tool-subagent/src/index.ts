@@ -15,6 +15,7 @@ import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, LlmCallConfigAdmission } from '@deepseek-ai/dsh-llm'
 import {
+  ORCHESTRATOR_ENCOURAGEMENT_GUIDANCE,
   assertSubagentMaxDepth,
   delegationDepthOf,
   parentAgentOptionsForDelegation,
@@ -65,6 +66,14 @@ export interface Config extends PresetSelectionConfig {
    */
   modelDiscovery?: boolean
   /**
+   * Teach the delegating agent to acknowledge genuinely good subagent work
+   * (and to give honest feedback on weak work) through `send_message`.
+   * Defaults to true. The guidance reaches only a top-level agent's system
+   * prompt; every child's prompt and fork seed omits it, so a child never
+   * reads that its parent was told to praise it.
+   */
+  encourageSubagents?: boolean
+  /**
    * Agent options applied to every child; omitted fields use child-loop defaults.
    */
   agentOptions?: AgentOptions
@@ -97,6 +106,7 @@ export const Config = z.object({
   toolName: z.string().default('subagent'),
   modelSelection: z.boolean().default(false),
   modelDiscovery: z.boolean().default(false),
+  encourageSubagents: z.boolean().default(true),
   // Prevent Schemastery from materializing omitted agentOptions as `{}`.
   agentOptions: z.object({
     provider: z.string(),
@@ -661,6 +671,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         + 'later tasks can recognize it.'
     },
   })
+  if (config.encourageSubagents !== false) {
+    ctx.systemPrompt.section({
+      name: `tool:${toolName}:encouragement`,
+      // Same position as the delegation guidance; the longer name sorts after it.
+      order: ctx.systemPrompt.getSectionOrder('TOOL_SUBAGENT'),
+      // Literal text: the fork-seed scrub removes it by exact match.
+      interpolate: false,
+      text: (context) => {
+        // Orchestrator only: a delegated agent, at any depth, gets nothing.
+        if (context.agent === undefined || mounted === undefined || delegationDepthOf(context.agent) !== 0) return ''
+        const visible = [...delegationTools]
+          .filter(tool => ctx.tools.get(tool.name, context.scope) === tool)
+          .map(tool => tool.name)
+          .sort()
+        if (visible[0] !== toolName || ctx.tools.get('send_message', context.scope) === undefined) return ''
+        return ORCHESTRATOR_ENCOURAGEMENT_GUIDANCE
+      },
+    })
+  }
   ctx.systemPrompt.context({
     name: `tool:${toolName}:depth`,
     order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
