@@ -186,7 +186,9 @@ run(['bun', 'build', '--target', 'node', '--format', 'esm',
   '--outfile', join(resources, 'plugins', 'anton-desktop-tools.js'), 'src/desktop-tools.ts'], bridgeRoot)
 run(['swiftc', '-parse-as-library',
   '-framework', 'Cocoa',
+  '-framework', 'WebKit',
   join(bridgeRoot, 'macos', 'AntonApp.swift'),
+  join(bridgeRoot, 'macos', 'AntonWindow.swift'),
   join(bridgeRoot, 'macos', 'NativeConsentCode.swift'),
   '-o', join(macOS, 'Anton')])
 

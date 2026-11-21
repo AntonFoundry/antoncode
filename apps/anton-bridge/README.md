@@ -110,6 +110,8 @@ from an existing developer `~/.dsh` installation. First launch also installs
 the `anton` CLI launcher into `~/.local/bin` (shared `~/.anton/dsh` home) so a
 terminal — or a repairing agent — reaches the same runtime the app runs.
 
+Open Anton shows the Bridge Web UI in a native window (a `WKWebView` in [AntonWindow.swift](macos/AntonWindow.swift)). While the window is open, Anton has a Dock icon and an app menu with Cmd+W, Cmd+Q, editing shortcuts, and reload; the window keeps its size and position across launches, and clicking the Dock icon reopens it. Closing the window leaves the Bridge, menu-bar item, and recovery watchdog running and returns Anton to menu-bar-only presentation. Pages from any origin other than the Bridge open in the default browser, and Open in Browser shows the current page there. File downloads and sign-in popups that must stay attached to the opening page are not handled in the window yet; use Open in Browser for those.
+
 When the main Harness stays down, Anton starts the recovery profile and launches one automatic repair task through its app-owned `repair` profile. That profile uses the bundled headless runner and the saved default model. The bridge refreshes the repair profile manifest at startup and reports `running`, `done`, or `failed` through `/bridge/api/recovery/state`; Anton returns to the main profile only after `done`.
 
 The app is ad-hoc signed for local development only; it is **not** notarized or

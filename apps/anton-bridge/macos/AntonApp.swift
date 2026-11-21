@@ -69,6 +69,12 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // Polling 127.0.0.1 (not the antoncode.localhost alias) keeps ATS and the
   // system resolver out of the status path entirely.
   private let bridgeURL = URL(string: "http://127.0.0.1:3742")!
+  /// The native window showing the bridge Web UI; created on first open.
+  private lazy var windowController: AntonWindowController = {
+    let controller = AntonWindowController(origin: bridgeURL)
+    controller.onClose = { [weak self] in self?.windowDidClose() }
+    return controller
+  }()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     // Single instance: a second launch (double-open, script launching the
@@ -82,6 +88,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       exit(0)
     }
     NSApp.setActivationPolicy(.accessory)
+    installMainMenu()
     installMenu()
     launchBridge()
     beginStatusPolling()
@@ -206,23 +213,23 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  /// Last time the browser surface was opened, used to collapse bursts.
+  /// Last time the Anton window was opened, used to collapse bursts.
   private var lastOpenedAnton: Date?
 
-  /// Open the bridge's web surface, at most once every few seconds, reporting
-  /// whether the tab was actually opened.
+  /// Show the Anton window, at most once every few seconds, reporting whether
+  /// it was actually shown.
   ///
   /// Every automatic caller here is state-driven (a recovery episode reaching
   /// `.running`, a start/restart the bridge accepted), so a state machine that
-  /// flaps turns directly into a pile of browser tabs. The throttle keeps a
-  /// flap costing a wrong state instead of an unusable browser. Callers that
-  /// latch a "surface shown" flag must latch it on the returned value, or a
-  /// throttled call would leave the flag set with no window on screen.
+  /// flaps would otherwise keep stealing focus. Callers that latch a "surface
+  /// shown" flag must latch it on the returned value, or a throttled call
+  /// would leave the flag set with no window on screen. Showing an existing
+  /// window reloads it so it reflects the profile now being served.
   @discardableResult
   private func openAntonSurface() -> Bool {
     if let last = lastOpenedAnton, Date().timeIntervalSince(last) < 5 { return false }
     lastOpenedAnton = Date()
-    NSWorkspace.shared.open(bridgeURL)
+    showWindow(reload: true)
     return true
   }
 
@@ -230,7 +237,41 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// the window twice is not the flap the throttle exists to absorb.
   @objc private func openAnton() {
     lastOpenedAnton = Date()
-    NSWorkspace.shared.open(bridgeURL)
+    showWindow(reload: false)
+  }
+
+  /// Menu target: the current page in the default browser, as before the
+  /// native window existed.
+  @objc private func openInBrowser() {
+    NSWorkspace.shared.open(windowController.isVisible ? windowController.currentURL : bridgeURL)
+  }
+
+  @objc private func reloadWindow() {
+    windowController.reload()
+  }
+
+  /// While the window is open Anton is a regular app (Dock icon, main menu,
+  /// Cmd+Tab); when it closes Anton returns to menu-bar-only presentation.
+  private func showWindow(reload: Bool) {
+    let wasVisible = windowController.isVisible
+    NSApp.setActivationPolicy(.regular)
+    windowController.show()
+    if reload && wasVisible { windowController.reload() }
+  }
+
+  private func windowDidClose() {
+    NSApp.setActivationPolicy(.accessory)
+  }
+
+  /// Dock icon click with no visible window reopens it.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag { openAnton() }
+    return true
+  }
+
+  /// Closing the window keeps the bridge, menu-bar item, and watchdog running.
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    false
   }
 
   @objc private func startHarness() {
@@ -566,7 +607,12 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
     menu.delegate = self
     menu.autoenablesItems = false
-    menu.addItem(NSMenuItem(title: "Open Anton", action: #selector(openAnton), keyEquivalent: "o"))
+    let open = NSMenuItem(title: "Open Anton", action: #selector(openAnton), keyEquivalent: "o")
+    open.target = self
+    menu.addItem(open)
+    let browser = NSMenuItem(title: "Open in Browser", action: #selector(openInBrowser), keyEquivalent: "")
+    browser.target = self
+    menu.addItem(browser)
     let start = NSMenuItem(title: "Start Harness", action: #selector(startHarness), keyEquivalent: "s")
     start.target = self
     menu.addItem(start)
@@ -596,6 +642,64 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopItem = stop
     restartItem = restart
     updatePresentation()
+  }
+
+  /// The application menu bar shown while the window is open. It supplies
+  /// Cmd+Q, Cmd+W, editing shortcuts (copy, paste, select all, undo) for the
+  /// web view, and reload. Quit uses the same path as the menu-bar item.
+  private func installMainMenu() {
+    let main = NSMenu()
+
+    let appMenu = NSMenu(title: "Anton")
+    let browser = NSMenuItem(title: "Open in Browser", action: #selector(openInBrowser), keyEquivalent: "")
+    browser.target = self
+    appMenu.addItem(browser)
+    appMenu.addItem(NSMenuItem.separator())
+    appMenu.addItem(NSMenuItem(title: "Hide Anton", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+    let hideOthers = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+    hideOthers.keyEquivalentModifierMask = [.command, .option]
+    appMenu.addItem(hideOthers)
+    appMenu.addItem(NSMenuItem.separator())
+    let quit = NSMenuItem(title: "Quit Anton", action: #selector(quitAnton), keyEquivalent: "q")
+    quit.target = self
+    appMenu.addItem(quit)
+    addSubmenu(appMenu, to: main)
+
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+    let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(redo)
+    edit.addItem(NSMenuItem.separator())
+    edit.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+    edit.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+    edit.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+    edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+    addSubmenu(edit, to: main)
+
+    let view = NSMenu(title: "View")
+    let reload = NSMenuItem(title: "Reload", action: #selector(reloadWindow), keyEquivalent: "r")
+    reload.target = self
+    view.addItem(reload)
+    let fullScreen = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+    fullScreen.keyEquivalentModifierMask = [.command, .control]
+    view.addItem(fullScreen)
+    addSubmenu(view, to: main)
+
+    let window = NSMenu(title: "Window")
+    window.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+    window.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+    window.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
+    addSubmenu(window, to: main)
+    NSApp.windowsMenu = window
+
+    NSApp.mainMenu = main
+  }
+
+  private func addSubmenu(_ submenu: NSMenu, to menu: NSMenu) {
+    let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+    item.submenu = submenu
+    menu.addItem(item)
   }
 }
 
