@@ -28,6 +28,11 @@ const contents = join(appRoot, 'Contents')
 const resources = join(contents, 'Resources')
 const macOS = join(contents, 'MacOS')
 
+/** Block briefly without a runtime-specific global, so the script typechecks under plain Node types. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 function run(command: string[], cwd = bridgeRoot): void {
   const [binary, ...args] = command
   if (binary === undefined) throw new Error('run() requires a non-empty command')
@@ -385,7 +390,7 @@ function smokeBootStaging(): void {
 }
 smokeBootStaging()
 // Ensure all file handles from boot smoke are closed before signing
-await Bun.sleep(500)
+sleepSync(500)
 assertNoDanglingSymlinks(appRoot)
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bonjour',
   join(resources, 'bin', 'anton-bonjour-publisher')])
@@ -446,7 +451,7 @@ while (Date.now() < deadline) {
     try { outcome = JSON.parse(readFileSync(resultFile, 'utf8')) as typeof outcome } catch { outcome = {} }
     if (outcome.status === 'ok' || outcome.status === 'failed') break
   }
-  await Bun.sleep(500)
+  sleepSync(500)
 }
 if (outcome.status === 'ok') {
   console.log(`Installed ${installedRoot}: ${outcome.detail ?? 'ok'}`)

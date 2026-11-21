@@ -98,8 +98,8 @@ describe('orchestrator encouragement guidance', () => {
 
   it('never reaches a forked child through the inherited history or its own requests', async () => {
     const adapter = new MockAdapter([
-      { chunks: textResponse('parent done') },
-      { chunks: textResponse('child done') },
+      textResponse('parent done'),
+      textResponse('child done'),
     ])
     const { ctx, parent } = await setup(adapter)
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'parent work' }], source: { kind: 'user' } }))
