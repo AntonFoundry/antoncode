@@ -42,6 +42,9 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var bridge: Process?
   private var c0ntextEngine: Process?
   private var c0ntextApiKey: String?
+  private var c0ntextConfigURL: URL?
+  private var engineRestartSeen = false
+  private var engineRestartDeadline: Date?
   private var nativeConsentSeed: Data?
   private var nativeConsentPanel: NativeConsentPanel?
   private var nativeConsentExpiresAt: Int64 = 0
@@ -214,6 +217,8 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let engineURL = resources.appendingPathComponent("c0ntext/Contents/MacOS/c0ntext-engine")
     let dataDir = support.appendingPathComponent("c0ntext-go", isDirectory: true)
     let modelsDir = resources.appendingPathComponent("c0ntext/Contents/Resources/models", isDirectory: true)
+    let configURL = dataDir.appendingPathComponent("engine-config.json")
+    c0ntextConfigURL = configURL
 
     // Check if engine binary exists
     guard FileManager.default.isExecutableFile(atPath: engineURL.path) else {
@@ -274,6 +279,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if (environment["NVIDIA_API_KEY"] ?? "").isEmpty,
        let key = credentialRef("NVIDIA_API_KEY", in: support.appendingPathComponent("dsh/.credentials.yaml")) {
       environment["NVIDIA_API_KEY"] = key
+    }
+    // The optional config file holds model-provider choices only, never keys.
+    if FileManager.default.fileExists(atPath: configURL.path) {
+      environment["C0NTEXT_CONFIG_FILE"] = configURL.path
     }
     process.environment = environment
 
@@ -475,6 +484,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.pollRecoveryState()
       self?.pollNotifications()
       self?.pollNativeConsent()
+      self?.pollEngineRestartRequest()
     }
   }
 
@@ -517,6 +527,47 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.orderFrontRegardless()
       }
     }.resume()
+  }
+
+  /// The bridge flips a one-shot flag on POST /bridge/api/engine/restart. This
+  /// app owns the engine Process, so it polls the flag and restarts only the
+  /// engine — bridge, Harness and window stay untouched. A 2s debounce folds a
+  /// burst of settings saves into a single restart.
+  private struct RestartFlag: Decodable { let requested: Bool }
+
+  private func pollEngineRestartRequest() {
+    let url = bridgeURL.appendingPathComponent("bridge/api/engine/restart-requested")
+    URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+      guard let self, let data, let response = response as? HTTPURLResponse,
+            (200..<300).contains(response.statusCode),
+            let flag = try? JSONDecoder().decode(RestartFlag.self, from: data) else { return }
+      DispatchQueue.main.async {
+        if flag.requested {
+          if self.engineRestartDeadline == nil {
+            self.engineRestartDeadline = Date().addingTimeInterval(2)
+          }
+        } else if self.engineRestartDeadline != nil {
+          self.engineRestartDeadline = nil
+          self.engineRestartSeen = false
+        }
+        if !self.engineRestartSeen, let deadline = self.engineRestartDeadline, Date() >= deadline {
+          self.engineRestartSeen = true
+          self.engineRestartDeadline = nil
+          self.restartEngineOnly()
+        }
+      }
+    }.resume()
+  }
+
+  /// Terminate and relaunch just the memory engine with the current config file.
+  private func restartEngineOnly() {
+    guard let engine = c0ntextEngine else { return }
+    engine.terminate()
+    c0ntextEngine = nil
+    // Give the process a moment to free port 8090 before relaunching.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+      self?.launchC0ntextEngine()
+    }
   }
 
   /// Notification delivery: pull what the bridge inbox queued (the agent's
