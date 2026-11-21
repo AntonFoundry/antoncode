@@ -316,7 +316,7 @@ export class TestSessions implements ISessions {
 
   /** Calls observed on the service-level face, newest last. */
   readonly calls: {
-    method: 'create' | 'refreshProjections' | 'refresh' | 'search' | 'fork' | 'forkExcluding'
+    method: 'create' | 'refreshProjections' | 'refresh' | 'search' | 'fork' | 'forkExcluding' | 'truncate'
     args: unknown[]
   }[] = []
 
@@ -699,6 +699,17 @@ export class TestSessions implements ISessions {
   fork(opts: Parameters<ISessions['fork']>[0]): Promise<SessionId> {
     this.calls.push({ method: 'fork', args: [opts] })
     return Promise.resolve(opts.sessionId)
+  }
+
+  /**
+   * Recorded truncate stub: the fixture log is not cut (benches asserting the
+   * full flow drive the production service; this face only proves the call).
+   * @param opts - Session id and the first removed event seq.
+   * @returns the requested seq as the kept length.
+   */
+  truncate(opts: Parameters<ISessions['truncate']>[0]): Promise<number> {
+    this.calls.push({ method: 'truncate', args: [opts] })
+    return Promise.resolve(opts.fromSeq)
   }
 
   /**

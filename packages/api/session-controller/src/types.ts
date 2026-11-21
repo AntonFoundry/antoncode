@@ -204,6 +204,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/fork-unavailable': { readonly sessionId: SessionId }
+    'session/truncate-unavailable': {
+      readonly sessionId: SessionId
+      readonly reason: SessionTruncateRefusal
+    }
     'session/migration-required': { readonly sessionId: SessionId }
     'subagent/not-found': {
       readonly parentSessionId: SessionId
@@ -312,6 +316,37 @@ export interface SessionForkRequest {
   /** False asks the Host to check for required migration before forking. Defaults to true. */
   readonly allowMigration?: boolean
 }
+
+/** Delete one message and everything after it from the Session's own log. */
+export interface SessionTruncateRequest {
+  readonly sessionId: SessionId
+  /** Seq of the first removed event; must exist and be greater than 0. */
+  readonly fromSeq: number
+}
+
+/** The durable cut applied by `session/truncate`. */
+export interface SessionTruncateValue {
+  /**
+   * Number of kept events, equal to the first removed seq. It is `fromSeq`,
+   * or `fromSeq - 1` when the removed message opened its turn so the turn's
+   * `turn/start` is removed with it.
+   */
+  readonly length: number
+}
+
+/**
+ * Why `session/truncate` refused: the Agent or a subagent it started is
+ * running or has queued input, the seq is 0 or absent, the cut falls inside a
+ * fork-inherited prefix, the removed tail created a subagent child, or another
+ * owner holds the live Agent.
+ */
+export type SessionTruncateRefusal =
+  | 'running'
+  | 'subagent-running'
+  | 'invalid-seq'
+  | 'inherited'
+  | 'subagent-child'
+  | 'not-reloadable'
 
 /** Identity of a newly forked Session. */
 export interface SessionForkValue {
@@ -684,6 +719,14 @@ declare module '@deepseek-ai/cordis' {
      * @param sessionId - removed Session identity.
      */
     'api-session/removed'(sessionId: SessionId): void
+    /**
+     * A Session's durable log was cut; events at and after `length` no longer
+     * exist, so clients drop cached history and projections and reopen it.
+     * @mode emit
+     * @param sessionId - truncated Session identity.
+     * @param length - number of kept events.
+     */
+    'api-session/truncated'(sessionId: SessionId, length: number): void
     /**
      * One Agent changed running state.
      * @mode emit

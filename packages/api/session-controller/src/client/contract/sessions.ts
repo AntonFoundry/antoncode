@@ -141,6 +141,14 @@ export interface ISessions {
     allowMigration?: boolean
   }): Promise<SessionId>
   /**
+   * Delete one message and everything after it from this Session's own log;
+   * nothing of the removed tail remains for the model, and the history reopens.
+   * @param opts - Session and the seq of the first removed event.
+   * @returns the number of kept events.
+   * @throws when the Host refuses or the request fails.
+   */
+  truncate(opts: { sessionId: SessionId; fromSeq: number }): Promise<number>
+  /**
    * Borrow an already-retained Agent-scoped Context without extending its lifetime.
    * @param id - session id.
    * @returns the live scoped Context, or undefined without a retained generation.

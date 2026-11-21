@@ -46,6 +46,8 @@ import type {
   SessionFollowRequest,
   SessionForkRequest,
   SessionForkValue,
+  SessionTruncateRequest,
+  SessionTruncateValue,
   SessionListRequest,
   SessionListValue,
   SessionOpenWorkspacePathRequest,
@@ -232,6 +234,8 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
+      // A truncation reload resumes the Session and announces `api-session/truncated` instead.
+      if (this.agents.isReloading(session.id)) return
       ctx.emit('api-session/removed', session.id)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
@@ -463,6 +467,17 @@ export class SessionController extends TypertRemoteService {
       }
     }
     return this.commands.fork(request)
+  }
+
+  /**
+   * Delete one message and everything after it from the Session's own log,
+   * then resume it from the shorter log and announce `api-session/truncated`.
+   * @param request - Session and the first removed event seq.
+   * @returns the number of kept events.
+   */
+  @Remote('truncate')
+  truncate(request: SessionTruncateRequest): Promise<SessionTruncateValue> {
+    return this.commands.truncate(request)
   }
 
   /**

@@ -9,6 +9,7 @@ import type {
   SessionControlFrame,
   SessionProjectionHints,
   SessionRenameValue,
+  SessionTruncateValue,
   SessionSummary,
 } from '../../types.ts'
 import { mergeOrderedBaseline } from '../ordered-baseline.ts'
@@ -582,6 +583,39 @@ export class SessionManager {
       } })
     }
     return result
+  }
+
+  /**
+   * Delete one message and everything after it from a Session's own log. A
+   * success resets the Session's cached history and projections like the
+   * `api-session/truncated` relay.
+   * @param sessionId - Session to truncate.
+   * @param fromSeq - seq of the first removed event.
+   * @returns the kept event count, or the Remote failure.
+   */
+  async truncate(sessionId: SessionId, fromSeq: number): Promise<RemoteResult<SessionTruncateValue>> {
+    const result = await this.remote.session.truncate({ sessionId, fromSeq })
+    if (result.ok) this.handleSessionTruncated(sessionId)
+    return result
+  }
+
+  /**
+   * Apply one Host truncation: drop the cached history window and the
+   * projection values whose watermarks may exceed the shorter log, then
+   * reopen a resident Session from the Host.
+   * @param sessionId - truncated Session identity.
+   */
+  handleSessionTruncated(sessionId: SessionId): void {
+    const child = this.addresses.get(sessionId)
+    void this.historyCache?.remove(child === undefined
+      ? { kind: 'session', sessionId }
+      : { kind: 'subagent', parentSessionId: child.parentSessionId, childSessionId: child.childSessionId, mode: child.mode })
+    this.projectionInflight.get(sessionId)?.controller.abort()
+    this.projectionInflight.delete(sessionId)
+    this.projectionLoads.delete(sessionId)
+    this.projectionStores.get(sessionId)?.clear()
+    void this.refreshProjections(sessionId)
+    void this.sessions.get(sessionId)?.resync()
   }
 
   /**

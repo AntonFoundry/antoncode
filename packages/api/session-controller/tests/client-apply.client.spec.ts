@@ -64,6 +64,10 @@ describe('Session Controller Client apply', () => {
     })
     expect(error).toHaveBeenCalledWith(sid('session-1'), 'agent failed')
 
+    const truncated = vi.spyOn(ClientSessions.prototype, 'handleSessionTruncated').mockImplementation(() => {})
+    await emit(mock, 'api-session/truncated', sid('session-1'), 3)
+    await vi.waitFor(() => { expect(truncated).toHaveBeenCalledExactlyOnceWith(sid('session-1')) })
+
     await emit(mock, 'api-session/removed', sid('session-1'))
     await vi.waitFor(() => { expect(sessions.list.getSnapshot().byId[sid('session-1')]).toBeUndefined() })
 

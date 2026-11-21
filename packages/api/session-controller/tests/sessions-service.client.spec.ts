@@ -10,7 +10,7 @@ import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session/typ
 import { ok, streamHandle, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { SessionHistoryCache } from '../src/client/history-cache.ts'
-import { ClientSessions, SessionCreateError, SessionForkError } from '../src/client/sessions/service.ts'
+import { ClientSessions, SessionCreateError, SessionForkError, SessionTruncateError } from '../src/client/sessions/service.ts'
 import { scopeOf } from '../src/client/scope.ts'
 import type {
   SessionAssistantStreamBaseline, SessionFollowFrame, SessionFollowRequest, SessionHistoryRecord,
@@ -1183,5 +1183,38 @@ describe('coverage tails (branch duals)', () => {
     await reference.ready
     expect(b.svc.binding(sid('ghost'))).toBeUndefined()
     expect(b.svc.binding(sid('s1'))).toBe(reference.binding)
+  })
+})
+
+describe('truncate', () => {
+  it('drops cached history and projections, then reopens a resident Session', async ({ bench }) => {
+    const cache: SessionHistoryCache = {
+      read: vi.fn(async () => undefined), replace: vi.fn(async () => {}), append: vi.fn(async () => {}),
+      prepend: vi.fn(async () => {}), remove: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    }
+    const b = bench(cache)
+    b.mock.stream(FOLLOW, followScript(ok({ cursor: -1, records: [], hasMore: false })))
+    await feedList(b, [{ id: 's1' }])
+    using reference = b.svc.retain(sid('s1'), { source: 'controllerOperation' })
+    await reference.ready
+    const follows = b.mock.log.requests(FOLLOW).length
+    b.mock.remote.session.truncate.mockResolvedValueOnce(ok({ length: 3 }))
+
+    await expect(b.svc.truncate({ sessionId: sid('s1'), fromSeq: 4 })).resolves.toBe(3)
+
+    expect(b.mock.remote.session.truncate).toHaveBeenCalledExactlyOnceWith({ sessionId: sid('s1'), fromSeq: 4 })
+    expect(cache.remove).toHaveBeenCalledWith({ kind: 'session', sessionId: sid('s1') })
+    await vi.waitFor(() => { expect(b.mock.log.requests(FOLLOW).length).toBeGreaterThan(follows) })
+    // The Host relay for the same cut is idempotent for a Session without a resident window.
+    b.svc.handleSessionTruncated(sid('absent'))
+  })
+
+  it('raises the Host refusal as a SessionTruncateError', async ({ bench }) => {
+    const b = bench()
+    const error = new RemoteError('session/truncate-unavailable', 'running', { sessionId: sid('s1'), reason: 'running' })
+    b.mock.remote.session.truncate.mockResolvedValueOnce(err(error))
+    const failure = await b.svc.truncate({ sessionId: sid('s1'), fromSeq: 4 }).catch((cause: unknown) => cause)
+    expect(failure).toBeInstanceOf(SessionTruncateError)
+    expect(failure).toMatchObject({ sessionId: 's1', rpcError: error })
   })
 })

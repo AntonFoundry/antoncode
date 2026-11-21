@@ -102,6 +102,22 @@ export class SessionForkError extends Error {
   }
 }
 
+/** Structured session-truncation failure. */
+export class SessionTruncateError extends Error {
+  override readonly name = 'SessionTruncateError'
+
+  /**
+   * @param rpcError - Host business or folded transport error.
+   * @param sessionId - the Session that was not truncated.
+   */
+  constructor(
+    readonly rpcError: RemoteFailure,
+    readonly sessionId: SessionId,
+  ) {
+    super(`session truncate failed: ${rpcError.code}: ${rpcError.message}`)
+  }
+}
+
 /** Identity-stable logical binding for one materialized Client Session. */
 export interface SessionBinding {
   readonly sessionId: SessionId
@@ -403,6 +419,14 @@ export class ClientSessions implements ISessions {
   }
 
   /**
+   * `api-session/truncated` relay: reset and reopen the truncated Session's history.
+   * @param sessionId - truncated Session identity.
+   */
+  handleSessionTruncated(sessionId: Parameters<SessionManager['handleSessionTruncated']>[0]): void {
+    this.manager.handleSessionTruncated(sessionId)
+  }
+
+  /**
    * Apply one remotely forwarded running-state change.
    * @param args - Session identity and current Agent running state.
    */
@@ -487,6 +511,21 @@ export class ClientSessions implements ISessions {
       if (!renamed.ok) throw new Error(`fork child rename failed: ${renamed.error.code}: ${renamed.error.message}`)
     }
     return childId
+  }
+
+  /**
+   * Delete one message and everything after it from this Session's own log;
+   * nothing of the removed tail remains for the model. On resolution the
+   * Host has resumed the Session from the shorter log and this client is
+   * reopening its history.
+   * @param opts - Session and the seq of the first removed event.
+   * @returns the number of kept events.
+   * @throws {SessionTruncateError} with the Session id.
+   */
+  async truncate(opts: { sessionId: SessionId; fromSeq: number }): Promise<number> {
+    const result = await this.manager.truncate(opts.sessionId, opts.fromSeq)
+    if (!result.ok) throw new SessionTruncateError(result.error, opts.sessionId)
+    return result.value.length
   }
 
   /**

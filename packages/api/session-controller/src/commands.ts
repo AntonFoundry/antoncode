@@ -27,6 +27,7 @@ import {
   ApiSessionAgentController,
   ApiSessionCwdConflict,
   ApiSessionPresetConflict,
+  ApiSessionNotReloadable,
   ApiSessionSubagentOwnership,
   apiSessionSubagentOwnershipError,
   hasApiSessionSubagentOwner,
@@ -45,6 +46,9 @@ import type {
   SessionPromptValue,
   SessionRenameRequest,
   SessionRenameValue,
+  SessionTruncateRefusal,
+  SessionTruncateRequest,
+  SessionTruncateValue,
   SessionSelectModelRequest,
   SessionSelectModelValue,
   SessionUpdateQueueRequest,
@@ -79,6 +83,91 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
     boundary = next.seq
   }
   return boundary
+}
+
+/** Turn and step scaffolding that only exists to deliver the next user message. */
+const MESSAGE_PREAMBLE: ReadonlySet<SessionEvent['type']> = new Set([
+  'turn/start', 'step/start', 'agent/inbox/spliced', 'system/message',
+])
+
+/**
+ * Choose the durable cut for removing the event at `fromSeq` and its tail.
+ * The cut moves back over the scaffolding that delivered the message (its
+ * inbox splice, `turn/start`, `step/start`, and per-turn system message), so
+ * removing a turn's opening message removes the whole turn.
+ * @param events - complete stored log.
+ * @param minimum - smallest legal kept length (past any fork seed).
+ * @param fromSeq - first event the caller removes.
+ * @returns the kept length, or the refusal reason.
+ */
+function truncationCut(
+  events: readonly SessionEvent[],
+  minimum: number,
+  fromSeq: number,
+): number | SessionTruncateRefusal {
+  if (fromSeq === 0 || fromSeq >= events.length) return 'invalid-seq'
+  if (fromSeq < minimum) return 'inherited'
+  const floor = Math.max(minimum, 1)
+  let cut = fromSeq
+  for (const event of events.slice(floor, fromSeq).reverse()) {
+    if (!MESSAGE_PREAMBLE.has(event.type)) break
+    cut--
+  }
+  if (events.slice(cut).some(event => event.type === 'subagent/catalog')) return 'subagent-child'
+  return cut
+}
+
+/**
+ * Inbox splices that empty both inbox targets at the cut. Every item still
+ * pending in the kept prefix was delivered or canceled in the removed tail
+ * (truncation refuses while input is queued), so resuming without these
+ * would deliver removed messages again.
+ * @param kept - the kept log prefix.
+ * @param nextSeq - seq of the first appended splice.
+ * @returns zero, one, or two removal splices.
+ */
+function clearInboxSplices(kept: readonly SessionEvent[], nextSeq: number): SessionEvent[] {
+  const pending = { 'next-turn': 0, 'next-step': 0 }
+  for (const event of kept) {
+    if (event.type !== 'agent/inbox/spliced') continue
+    const { target, start, removedCount = 0, inserted } = event.data
+    const length = pending[target]
+    const removed = Math.max(0, Math.min(removedCount, length - Math.min(start, length)))
+    pending[target] = length - removed + inserted.length
+  }
+  const time = Date.now()
+  const splices: SessionEvent[] = []
+  for (const target of ['next-turn', 'next-step'] as const) {
+    if (pending[target] === 0) continue
+    splices.push({
+      type: 'agent/inbox/spliced', seq: SessionSeq(nextSeq + splices.length), time,
+      data: { target, start: 0, removedCount: pending[target], inserted: [] },
+    })
+  }
+  return splices
+}
+
+function truncationRefusalMessage(
+  reason: SessionTruncateRefusal,
+  sessionId: SessionId,
+  fromSeq: number,
+  eventCount: number,
+): string {
+  switch (reason) {
+    case 'invalid-seq':
+      return `event ${String(fromSeq)} cannot be deleted from session "${sessionId}" (it must be between 1 and ${String(eventCount - 1)})`
+    case 'inherited':
+      return `event ${String(fromSeq)} of session "${sessionId}" was inherited from the conversation it was branched from`
+    case 'subagent-child':
+      return `the messages after event ${String(fromSeq)} of session "${sessionId}" started a subagent whose conversation would be orphaned`
+    case 'running':
+    case 'subagent-running':
+    case 'not-reloadable':
+      return `session "${sessionId}" cannot be truncated now (${reason})`
+    /* v8 ignore next -- closed refusal union. */
+    default:
+      return assertNever(reason)
+  }
 }
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
@@ -259,7 +348,7 @@ export class SessionCommandController {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-      await this.ctx.agents.create({
+      this.agents.adopt(await this.ctx.agents.create({
         sessionId: childId,
         seed,
         inheritedEventCount: SessionLogOffset(boundary + 1),
@@ -272,7 +361,7 @@ export class SessionCommandController {
         },
         agentOptions: { provider, model },
         setup: composition.setup,
-      })
+      }))
     } catch (error) {
       throw new RemoteError(
         'gateway/internal',
@@ -292,6 +381,77 @@ export class SessionCommandController {
       }
     }
     return { sessionId: childId }
+  }
+
+  /**
+   * Delete the event at `fromSeq` and every later event from the Session's own
+   * durable log, then resume the Session from the shorter log so the next
+   * model request and every projection see only the kept prefix. When the
+   * removed message opened its turn, the turn's `turn/start` goes with it.
+   * Refuses while the Agent, or a subagent it started, runs or has queued
+   * input; when `fromSeq` is 0 or absent; when the cut falls inside a
+   * fork-inherited prefix; and when the removed tail created a subagent child,
+   * whose Session would lose its parent catalog entry. Ordinary forks hold a
+   * copy of their inherited prefix and are unaffected.
+   * @param request - Session and the first removed seq.
+   * @returns the number of kept events.
+   */
+  async truncate(request: SessionTruncateRequest): Promise<SessionTruncateValue> {
+    const { sessionId } = request
+    if (!Number.isSafeInteger(request.fromSeq) || request.fromSeq < 0) {
+      throw new RemoteError('gateway/bad-request', 'fromSeq must be a non-negative safe integer', {})
+    }
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence === undefined) {
+      throw new RemoteError('gateway/internal', 'truncation is unavailable: this deployment mounts no session persistence', {})
+    }
+    const refusal = (reason: SessionTruncateRefusal, message: string): RemoteError =>
+      new RemoteError('session/truncate-unavailable', message, { sessionId, reason })
+    const agent = await this.resolveAgent(sessionId)
+    if (agent.status === 'running' || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) {
+      throw refusal('running', `session "${sessionId}" is running or has queued input; stop it before deleting messages`)
+    }
+    if (this.ctx.agents.list().some(child => child !== agent && this.ctx.agents.isOwnedBy(child.id, agent)
+      && child.status === 'running')) {
+      throw refusal('subagent-running', `a subagent started by session "${sessionId}" is still running`)
+    }
+    const checkCut = (events: readonly SessionEvent[], header: SessionHeader, inherited: number): number => {
+      const cut = truncationCut(events, header.isSeeded ? inherited + 1 : 0, request.fromSeq)
+      if (typeof cut === 'string') throw refusal(cut, truncationRefusalMessage(cut, sessionId, request.fromSeq, events.length))
+      return cut
+    }
+    {
+      // Refuse before tearing the live Agent down; the write handle below rechecks.
+      using observed = await this.ctx.sessionQuery.observeSession(sessionId)
+      checkCut(observed.events, observed.header, observed.inheritedEventCount)
+    }
+    let length: number | undefined
+    try {
+      await this.agents.reload(sessionId, async () => {
+        const handle = await persistence.open(sessionId, 'write')
+        try {
+          const { events } = await handle.read()
+          const cut = checkCut(events, handle.header, handle.inheritedEventCount)
+          await handle.truncate(SessionLogOffset(cut))
+          const cleared = clearInboxSplices(events.slice(0, cut), cut)
+          if (cleared.length > 0) await handle.append(cleared)
+          await handle.flush()
+          length = cut
+        } finally {
+          await handle.close()
+        }
+      })
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      if (error instanceof ApiSessionNotReloadable) {
+        throw refusal('not-reloadable', error.message)
+      }
+      throw new RemoteError('gateway/internal', `failed to truncate session "${sessionId}": ${String(error)}`, {})
+    }
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- a resolved reload ran the mutation, which set the cut.
+    const kept = length!
+    this.ctx.emit('api-session/truncated', sessionId, kept)
+    return { length: kept }
   }
 
   /**

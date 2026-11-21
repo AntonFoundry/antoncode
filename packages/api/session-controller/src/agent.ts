@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -15,6 +15,14 @@ import type {} from '@deepseek-ai/dsh-typert-registry'
 
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
+
+/** Live Session whose Agent another owner published, so this controller cannot reload it. */
+export class ApiSessionNotReloadable extends Error {
+  /** @param sessionId - the live Session. */
+  constructor(readonly sessionId: SessionId) {
+    super(`session "${sessionId}" is live under another owner`)
+  }
+}
 
 /** Session identity whose lifecycle belongs to subagent routing. */
 export class ApiSessionSubagentOwnership extends Error {
@@ -127,6 +135,9 @@ export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
+  /** Disposers for the Agents this controller created or resumed, by Session. */
+  private readonly handles = new Map<SessionId, AgentHandle>()
+  private readonly reloading = new Set<SessionId>()
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {}
@@ -283,6 +294,75 @@ export class ApiSessionAgentController {
     }
   }
 
+  /**
+   * Retain the disposer of an Agent this controller published so a later
+   * {@link reload} can tear exactly that Agent down.
+   * @param handle - the create or resume result.
+   * @returns the published Agent.
+   */
+  adopt(handle: AgentHandle): Agent {
+    this.handles.set(handle.agent.id, handle)
+    return handle.agent
+  }
+
+  /**
+   * Whether `session/disposed` for this Session belongs to a {@link reload}
+   * rather than the Session leaving the Host.
+   * @param sessionId - the disposed Session.
+   * @returns true while a reload owns the Session.
+   */
+  isReloading(sessionId: SessionId): boolean {
+    return this.reloading.has(sessionId)
+  }
+
+  /**
+   * Run a durable log mutation with no live Agent on the Session, then
+   * resume it from the mutated log. A live Agent must have been published by
+   * this controller; it is disposed first, which drains and releases its
+   * write handle. Concurrent resolves wait for the resumed Agent, and the
+   * Session is resumed from storage even when `mutate` rejects.
+   * @param sessionId - ordinary Session to mutate.
+   * @param mutate - the exclusive durable mutation.
+   * @returns the Agent resumed on the mutated log.
+   * @throws ApiSessionNotReloadable when another owner published the live Agent.
+   */
+  async reload(sessionId: SessionId, mutate: () => Promise<void>): Promise<Agent> {
+    const live = this.ctx.agents.get(sessionId)
+    const handle = this.handles.get(sessionId)
+    if (live !== undefined && handle?.agent !== live) throw new ApiSessionNotReloadable(sessionId)
+    let failure: { readonly error: unknown } | undefined
+    const task = (async (): Promise<Agent> => {
+      this.reloading.add(sessionId)
+      try {
+        if (handle !== undefined && live !== undefined) {
+          this.handles.delete(sessionId)
+          await handle.dispose()
+        }
+        try {
+          await mutate()
+        } catch (error: unknown) {
+          failure = { error }
+        }
+      } finally {
+        this.reloading.delete(sessionId)
+      }
+      return this.resume(sessionId)
+    })()
+    const shared: Promise<Agent> = task.finally(() => {
+      if (this.resumes.get(sessionId) === shared) this.resumes.delete(sessionId)
+    })
+    this.resumes.set(sessionId, shared)
+    let resumed: Agent
+    try {
+      resumed = await shared
+    } catch (error: unknown) {
+      if (failure !== undefined) throw new AggregateError([failure.error, error], `session "${sessionId}": the mutation and the resume both failed`)
+      throw error
+    }
+    if (failure !== undefined) throw failure.error
+    return resumed
+  }
+
   private liveAgent(sessionId: SessionId): ApiSessionAgentResult | undefined {
     const agent = this.ctx.agents.get(sessionId)
     if (agent === undefined) return undefined
@@ -321,11 +401,11 @@ export class ApiSessionAgentController {
     if (published !== undefined && hasApiSessionSubagentOwner(this.ctx, published, live)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
+    return this.adopt(await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -375,11 +455,11 @@ export class ApiSessionAgentController {
     if (!reusable) return this.createMinted(request.cwd, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
-      return (await this.ctx.agents.resume({
+      return this.adopt(await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
-      })).agent
+      }))
     } catch (error: unknown) {
       if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
@@ -450,7 +530,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    return this.adopt(await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -458,7 +538,7 @@ export class ApiSessionAgentController {
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private agentOptions(): AgentOptions {
