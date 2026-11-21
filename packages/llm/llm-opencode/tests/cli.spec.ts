@@ -14,10 +14,11 @@ import {
   findOpenCodeExecutable,
   resolveAdapterOptions,
   DEFAULT_DISCOVERY_TIMEOUT_MS,
-  DEFAULT_MAX_TOKENS,
-  DEFAULT_CONTEXT_WINDOW,
+  type CliTurn,
 } from '@deepseek-ai/dsh-llm-opencode'
+import { DEFAULT_MAX_TOKENS, DEFAULT_CONTEXT_WINDOW } from '@deepseek-ai/dsh-llm-openai'
 import {
+  ReasoningEffortId,
   createUserMessage,
   type GenerateOptions,
   type Message,
@@ -36,7 +37,7 @@ function userText(text: string): Message {
 }
 
 function fakeCliRun(results: Map<string, { code: number | null; stdout: string; stderr: string }>) {
-  return vi.fn(async (executable: string, args: readonly string[], options: {
+  return vi.fn(async (_executable: string, args: readonly string[], options: {
     input?: string
     cwd?: string
     signal?: AbortSignal
@@ -98,10 +99,10 @@ describe('parseCliModels', () => {
     })
     const models = parseCliModels(stdout)
     expect(models).toHaveLength(1)
-    expect(models[0].id).toBe('free-model')
-    expect(models[0].name).toBe('Free Model')
-    expect(models[0].contextWindow).toBe(100000)
-    expect(models[0].variants).toEqual(['low', 'high'])
+    expect(models[0]?.id).toBe('free-model')
+    expect(models[0]?.name).toBe('Free Model')
+    expect(models[0]?.contextWindow).toBe(100000)
+    expect(models[0]?.variants).toEqual(['low', 'high'])
   })
 
   it('drops models with any paid cost tier', () => {
@@ -127,7 +128,7 @@ describe('parseCliModels', () => {
     })
     const models = parseCliModels(stdout)
     expect(models).toHaveLength(1)
-    expect(models[0].id).toBe('free-model')
+    expect(models[0]?.id).toBe('free-model')
   })
 
   it('drops disabled models', () => {
@@ -181,8 +182,8 @@ describe('parseCliModels', () => {
     })
     const models = parseCliModels(stdout)
     expect(models).toHaveLength(1)
-    expect(models[0].variants).toEqual(['xhigh', 'medium'])
-    expect(models[0].contextWindow).toBe(50000)
+    expect(models[0]?.variants).toEqual(['xhigh', 'medium'])
+    expect(models[0]?.contextWindow).toBe(50000)
   })
 
   it('throws on invalid JSON', () => {
@@ -203,7 +204,7 @@ describe('parseCliModels', () => {
     })
     const models = parseCliModels(stdout)
     expect(models).toHaveLength(1)
-    expect(models[0].id).toBe('valid')
+    expect(models[0]?.id).toBe('valid')
   })
 
   it('skips models with id containing invalid characters', () => {
@@ -217,12 +218,12 @@ describe('parseCliModels', () => {
     })
     const models = parseCliModels(stdout)
     expect(models).toHaveLength(1)
-    expect(models[0].id).toBe('valid-id')
+    expect(models[0]?.id).toBe('valid-id')
   })
 })
 
 describe('foldCliEvent', () => {
-  const baseTurn = { text: '', reasoning: '', length: false, nativeTools: [] as string[] }
+  const baseTurn: CliTurn = { text: '', reasoning: '', length: false, nativeTools: [] }
 
   it('accumulates text events', () => {
     const turn = { ...baseTurn }
@@ -398,9 +399,9 @@ describe('OpenCodeCliAdapter stream', () => {
       messages: [userText('weather in Paris')],
       tools: [{ name: 'get_weather', description: 'Get weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }],
     })
-    const toolCall = chunks.find(c => c.type === 'block-end' && c.block.type === 'tool-call')
+    const toolCall = chunks.find((c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end' && c.block.type === 'tool-call')
     expect(toolCall).toBeDefined()
-    expect(toolCall?.block.name).toBe('get_weather')
+    expect(toolCall?.block.type === 'tool-call' ? toolCall.block.name : undefined).toBe('get_weather')
     expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
   })
 
@@ -514,7 +515,7 @@ describe('OpenCodeCliAdapter stream', () => {
       }],
     ]))
     const adapter = makeAdapter(cliRun)
-    await collect(adapter, { provider, model, messages: [userText('hi')], reasoningEffort: 'high' })
+    await collect(adapter, { provider, model, messages: [userText('hi')], reasoningEffort: ReasoningEffortId('high') })
     // The CLI runner should have been called with the variant suffix
     expect(cliRun).toHaveBeenCalledWith(
       '/fake/opencode',
