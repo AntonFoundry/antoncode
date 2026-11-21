@@ -1009,6 +1009,66 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests).toHaveLength(0)
   })
 
+  /**
+   * Provide a subagent service whose stalled-child resume is observable and can
+   * fail, and whose descendant join holds every round back until opened.
+   */
+  function provideResumableChildren(ctx: Context, outcome: 'resumed' | 'failed' | 'nothing' = 'resumed') {
+    const gate = Promise.withResolvers<boolean>()
+    const resumeStalledChildren = vi.fn((_root: Agent, _options: { scope: string }): Promise<unknown> => outcome === 'failed'
+      ? Promise.reject(new Error('catalog unavailable'))
+      : Promise.resolve({ resumed: outcome === 'nothing' ? [] : ['child-1'], skipped: [], failed: [] }))
+    const service: Pick<SubagentRuntime, 'waitForChildren'> & { resumeStalledChildren: typeof resumeStalledChildren } = {
+      waitForChildren: () => gate.promise,
+      resumeStalledChildren,
+    }
+    ctx.provide('subagents', service as unknown as SubagentRuntime)
+    return { resumeStalledChildren, openGate: () => { gate.resolve(false) } }
+  }
+
+  it('revives stalled subagents only on a goal resume', async () => {
+    const test = await harness([])
+    const children = provideResumableChildren(test.ctx)
+    const created = test.ctx.goals.create(test.agent, { objective: 'revive the tree', maxGoalRounds: 3 })
+    const paused = test.ctx.goals.pause(test.agent, { id: created.id, revision: created.revision })
+    const edited = test.ctx.goals.edit(test.agent, { id: paused.id, revision: paused.revision }, { maxGoalRounds: 4 })
+    await test.agent.whenIdle()
+    expect(children.resumeStalledChildren).not.toHaveBeenCalled()
+
+    test.ctx.goals.resume(test.agent, { id: edited.id, revision: edited.revision })
+
+    await vi.waitFor(() => { expect(children.resumeStalledChildren).toHaveBeenCalledTimes(1) })
+    expect(children.resumeStalledChildren).toHaveBeenCalledWith(test.agent, { scope: 'all-stalled' })
+  })
+
+  it('rearms a disarmed goal after a session resume through the same path', async () => {
+    const test = await harness([])
+    const children = provideResumableChildren(test.ctx, 'nothing')
+    const created = test.ctx.goals.create(test.agent, { objective: 'rearm', maxGoalRounds: 2 })
+    await agentEvents(test.ctx, test.agent).serial('agent/created', { source: 'resume' })
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ activation: 'disarmed' })
+
+    test.ctx.goals.resume(test.agent, created)
+
+    await vi.waitFor(() => { expect(children.resumeStalledChildren).toHaveBeenCalledWith(test.agent, { scope: 'all-stalled' }) })
+  })
+
+  it('still drives the goal when reviving subagents fails', async () => {
+    const test = await harness([textResponse('round despite failed revive')])
+    const children = provideResumableChildren(test.ctx, 'failed')
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    const created = test.ctx.goals.create(test.agent, { objective: 'survive a failed revive', maxGoalRounds: 1 })
+    const paused = test.ctx.goals.pause(test.agent, { id: created.id, revision: created.revision })
+
+    test.ctx.goals.resume(test.agent, { id: paused.id, revision: paused.revision })
+    await vi.waitFor(() => { expect(warn.mock.calls.flat().join(' ')).toContain('could not resume stalled subagents') })
+    children.openGate()
+
+    await waitForGoal(test.ctx, test.agent, goal => goal?.roundsStarted === 1)
+    await waitForRequests(test.adapter, 1)
+    expect(children.resumeStalledChildren).toHaveBeenCalledTimes(1)
+  })
+
   it('disarms and cancels an admitted round before driver teardown completes', async () => {
     const test = await harness(['hang'])
     test.ctx.goals.create(test.agent, { objective: 'survive plugin unload' })

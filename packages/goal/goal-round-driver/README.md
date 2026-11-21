@@ -56,6 +56,8 @@ A round starts only at whole-agent idle and, when the subagent service is loaded
 
 Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts.
 
+A goal resume — the Web button, `/goal resume`, or `update_goal` — also revives the session's stalled subagents and teammates: when the subagent service is loaded, the driver calls `resumeStalledChildren` with scope `all-stalled` before scheduling the next round, so the round's descendant join observes the revived children. A child the user or an ancestor stopped on purpose stays stopped, and a failed revive is logged without blocking the goal.
+
 -----
 
 <a id="understand-the-implementation"></a>
