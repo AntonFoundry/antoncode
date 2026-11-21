@@ -31,6 +31,8 @@ const harnessWebSocketUrl = `ws://127.0.0.1:${harnessPort}`
 const bridgeUrl = `http://antoncode.localhost:${bridgePort}`
 
 let harnessProcess: Bun.Subprocess | undefined
+/** Set by the settings UI; consumed once by the Mac app's engine restart poll. */
+let engineRestartRequested = false
 /** Serializes bridge lifecycle requests so two callers cannot replace one child concurrently. */
 let harnessLifecycle: Promise<void> = Promise.resolve()
 const startedAt = new Date().toISOString()
@@ -1037,6 +1039,18 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
       return challenge === undefined ? new Response(null, { status: 204 }) : json(challenge)
     }
     if (pathname === '/bridge/api/status' && request.method === 'GET') return json(await status())
+    // One-shot engine-restart flag. The Mac app owns the engine Process; it
+    // polls this and restarts only the engine. The flag clears once observed.
+    if (pathname === '/bridge/api/engine/restart-requested' && request.method === 'GET') {
+      const requested = engineRestartRequested
+      engineRestartRequested = false
+      return json({ requested })
+    }
+    if (pathname === '/bridge/api/engine/restart' && request.method === 'POST') {
+      if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
+      engineRestartRequested = true
+      return json({ requested: true })
+    }
     if (pathname === '/bridge/api/recovery/state' && request.method === 'GET') {
       if (!sameOrigin(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
       return json({ profile, repair: repairStatus })
