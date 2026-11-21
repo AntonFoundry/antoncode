@@ -48,6 +48,26 @@ so every new turn uses the selected engine. An explicit
 `ANTON_CONTEXT_ENDPOINT` environment variable takes precedence, which is
 useful for development and deployment automation.
 
+### Restart and stop never kill running work
+
+`POST /bridge/api/harness/restart`, `/harness/stop`, and the c0ntext endpoint change first ask the
+Harness what runs in any workspace (`GET /api/workspaces/active`, authenticated with the Harness
+launch token). Nothing running: the change runs at once. Turns, subagents or background jobs
+running: the bridge answers `202 {status:"waiting", pending_change}` and runs the change by itself
+when they finish. It polls every 5 seconds, gives up after `waitMs` (default 600000, maximum 3600000)
+with a desktop notification, and reports the wait as `pending_change` and the ending as
+`last_change` (`done`, `gave-up`, `failed`, `cancelled`) in `/bridge/api/status`.
+
+Query parameters: `force=true` proceeds over running work and kills it; `waitMs=0` answers
+`409 harness_busy` with the report instead of waiting; `caller=<sessionId>` names the asking
+session so its own turn does not block the change it asked for. A Harness whose busy read fails
+refuses with `409 harness_busy_unknown` unless forced; a Harness too old to have the route (404)
+proceeds, logged. `POST /bridge/api/harness/pending/cancel` drops a waiting change, and
+`GET /bridge/api/busy` returns the report (`busy` is `null` when the Harness could not answer) for
+callers such as the installer helper. The control page offers `force` when it is refused. `anton
+restart --wait <seconds> | --force` and the `anton_restart`/`anton_stop` tools use the same
+parameters. Durable `schedule` reminders do not count as running work.
+
 `.localhost` resolves to the loopback interface in modern browsers; no hosts
 file change is needed. The explicit `:3742` avoids privileged-port and port
 conflict concerns during development.
