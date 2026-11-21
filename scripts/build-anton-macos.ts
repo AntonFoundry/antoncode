@@ -71,6 +71,41 @@ function firstSourceTypeScript(root: string): string | undefined {
 }
 
 /**
+ * Every symbolic link under `root` whose target does not exist. Links into
+ * development-only or other-platform packages survive the copy without their
+ * targets, and a dangling link makes `codesign --verify --deep` fail.
+ * @param root - directory to scan without following links.
+ * @returns absolute paths of the dangling links.
+ */
+function danglingSymlinks(root: string): string[] {
+  const found: string[] = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name)
+    if (entry.isSymbolicLink()) {
+      if (!existsSync(path)) found.push(path)
+    } else if (entry.isDirectory()) {
+      found.push(...danglingSymlinks(path))
+    }
+  }
+  return found
+}
+
+/** Remove dangling symbolic links the bundle sync copied. */
+function pruneDanglingSymlinks(root: string): void {
+  const dangling = danglingSymlinks(root)
+  for (const path of dangling) rmSync(path)
+  if (dangling.length > 0) console.log(`Removed ${String(dangling.length)} dangling symlinks from the bundle`)
+}
+
+/** Fail before signing when a dangling symbolic link remains. */
+function assertNoDanglingSymlinks(root: string): void {
+  const dangling = danglingSymlinks(root)
+  if (dangling.length > 0) {
+    throw new Error(`Anton bundle contains dangling symlinks:\n${dangling.slice(0, 20).join('\n')}`)
+  }
+}
+
+/**
  * Reject an Anton candidate which cannot run the built Harness or which copied
  * readable first-party implementation TypeScript into its package directories.
  * Generated `.d.ts` declarations and third-party dependencies are allowed.
@@ -184,7 +219,15 @@ appIcon(join(resources, 'Anton.icns'))
 mkdirSync(join(resources, 'plugins'), { recursive: true })
 run(['bun', 'build', '--target', 'node', '--format', 'esm',
   '--outfile', join(resources, 'plugins', 'anton-desktop-tools.js'), 'src/desktop-tools.ts'], bridgeRoot)
+// The launcher must run on every macOS the bundle declares; without an
+// explicit target swiftc uses the build machine's OS as the minimum.
+const minimumSystemVersion = /<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/
+  .exec(readFileSync(join(bridgeRoot, 'macos', 'Info.plist'), 'utf8'))?.[1]
+if (minimumSystemVersion === undefined) throw new Error('Info.plist does not declare LSMinimumSystemVersion')
+const swiftArch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x86_64' : undefined
+if (swiftArch === undefined) throw new Error(`Unsupported macOS architecture: ${process.arch}`)
 run(['swiftc', '-parse-as-library',
+  '-target', `${swiftArch}-apple-macos${minimumSystemVersion}`,
   '-framework', 'Cocoa',
   '-framework', 'WebKit',
   join(bridgeRoot, 'macos', 'AntonApp.swift'),
@@ -252,6 +295,7 @@ const bundledPluginManifest = join(resources, 'c0ntext', 'deepseek-harness-plugi
 if (!existsSync(bundledPluginManifest)) {
   throw new Error(`Bundled c0ntext plugin was not copied to ${bundledPluginManifest}`)
 }
+pruneDanglingSymlinks(appRoot)
 assertLibOnlyHarnessBundle()
 assertNoSecretsInBundle()
 
@@ -316,6 +360,7 @@ function smokeBootStaging(): void {
   }
 }
 smokeBootStaging()
+assertNoDanglingSymlinks(appRoot)
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bonjour',
   join(resources, 'bin', 'anton-bonjour-publisher')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bridge', '-r=designated => identifier "dev.antoncode.anton.bridge"', join(resources, 'bin', 'anton-bridge')])
