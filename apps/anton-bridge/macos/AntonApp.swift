@@ -250,6 +250,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     windowController.reload()
   }
 
+  @objc private func printWindow() {
+    windowController.printPage()
+  }
+
   /// While the window is open Anton is a regular app (Dock icon, main menu,
   /// Cmd+Tab); when it closes Anton returns to menu-bar-only presentation.
   private func showWindow(reload: Bool) {
@@ -664,6 +668,12 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     quit.target = self
     appMenu.addItem(quit)
     addSubmenu(appMenu, to: main)
+
+    let file = NSMenu(title: "File")
+    let print = NSMenuItem(title: "Print…", action: #selector(printWindow), keyEquivalent: "p")
+    print.target = self
+    file.addItem(print)
+    addSubmenu(file, to: main)
 
     let edit = NSMenu(title: "Edit")
     edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))

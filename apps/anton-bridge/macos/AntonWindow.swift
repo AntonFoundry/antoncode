@@ -3,15 +3,32 @@ import WebKit
 
 /// The native Anton window: the bridge's Web UI in a WKWebView.
 ///
-/// The window shows only pages served by the bridge origin. A navigation or
-/// `window.open` to any other origin opens in the default browser and never
-/// replaces the Anton page. Size and position persist through the frame
-/// autosave name. Closing the window keeps the bridge, menu-bar item, and
-/// watchdog running; the app returns to accessory (menu-bar only) presentation.
-final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+/// The window shows only pages served by the bridge origin. A navigation to
+/// any other origin opens in the default browser and never replaces the Anton
+/// page. `window.open` to the bridge origin, an initially blank page, or a
+/// known sign-in host opens a child sign-in window that keeps
+/// `window.opener`; any other popup opens in the default browser. Size and
+/// position persist through the frame autosave name. Closing the window keeps
+/// the bridge, menu-bar item, and watchdog running; the app returns to
+/// accessory (menu-bar only) presentation.
+///
+/// Sign-in: the window uses the app's persistent default website data store.
+/// The first visit to the bridge root carries no session cookie, so the bridge
+/// retries it with the Harness launch token and relays the `HttpOnly;
+/// SameSite=Strict` session cookie, which WebKit stores for later requests.
+/// That cookie is not `Secure` over loopback HTTP, so WebKit accepts it.
+final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
   private let origin: URL
   private var window: NSWindow?
   private var webView: WKWebView?
+  /// Open sign-in windows, retained until they close.
+  private var popups: [PopupWindow] = []
+  /// Hosts whose `window.open` sign-in flows stay in a child window so the
+  /// opener page receives their result. Matched exactly or as a subdomain.
+  private let signInHosts = [
+    "accounts.google.com", "github.com", "login.microsoftonline.com", "login.live.com",
+    "appleid.apple.com", "auth.openai.com", "claude.ai", "console.anthropic.com",
+  ]
   /// Called when the window closes so the app can leave Dock presentation.
   var onClose: (() -> Void)?
 
@@ -40,6 +57,14 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   var currentURL: URL {
     if let url = webView?.url, isBridgeOrigin(url) { return url }
     return origin
+  }
+
+  /// Print the current page through the standard macOS print panel.
+  func printPage() {
+    guard let webView, let window else { return }
+    let operation = webView.printOperation(with: NSPrintInfo.shared)
+    operation.view?.frame = webView.bounds
+    operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
   }
 
   private func load(_ url: URL) {
@@ -83,6 +108,11 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     return scheme == origin.scheme && url.host?.lowercased() == origin.host?.lowercased() && url.port == origin.port
   }
 
+  private func isSignInHost(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+    return signInHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+  }
+
   private func openExternally(_ url: URL) {
     guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
     NSWorkspace.shared.open(url)
@@ -93,12 +123,32 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
     guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
+    if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
     // Subframes keep their own content; only the top-level page is guarded.
     if navigationAction.targetFrame?.isMainFrame == false || isBridgeOrigin(url) {
       return decisionHandler(.allow)
     }
     openExternally(url)
     decisionHandler(.cancel)
+  }
+
+  /// Responses WebKit cannot display, or marked as attachments, become downloads.
+  func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+               decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+    let disposition = (navigationResponse.response as? HTTPURLResponse)?
+      .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+    if !navigationResponse.canShowMIMEType || disposition.hasPrefix("attachment") {
+      return decisionHandler(.download)
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    download.delegate = self
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -112,8 +162,12 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   /// The bridge is still starting or has stopped: show a retrying page rather
   /// than a blank window. The page retries the bridge root every two seconds.
   private func showUnavailable(_ error: Error) {
+    // Only an unreachable bridge shows this page. Downloads and cancelled
+    // loads also fail provisional navigation and must keep the current page.
     let nsError = error as NSError
-    if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+    let unreachable = [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                       NSURLErrorTimedOut, NSURLErrorNotConnectedToInternet]
+    guard nsError.domain == NSURLErrorDomain, unreachable.contains(nsError.code) else { return }
     let target = origin.absoluteString
     let html = """
     <!doctype html><meta charset="utf-8"><title>Anton</title>
@@ -133,14 +187,93 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
 
   // MARK: WKUIDelegate
 
-  /// `window.open` and `target="_blank"`: bridge pages load in this window,
-  /// everything else opens in the default browser. No second web view is
-  /// created, so pages cannot hold a handle to a popup.
+  /// `window.open` and `target="_blank"`. A popup to the bridge origin, a
+  /// blank page that a script navigates itself, or a known sign-in host opens
+  /// in a child window, so the opener page keeps its `window.opener` link and
+  /// receives the sign-in result. Any other link opens in the default browser.
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    guard let url = navigationAction.request.url else { return nil }
-    if isBridgeOrigin(url) { webView.load(navigationAction.request) } else { openExternally(url) }
-    return nil
+    let url = navigationAction.request.url
+    let blank = url == nil || url?.absoluteString.isEmpty == true || url?.absoluteString == "about:blank"
+    guard blank || url.map({ isBridgeOrigin($0) || isSignInHost($0) }) == true else {
+      if let url { openExternally(url) }
+      return nil
+    }
+    let popup = PopupWindow(configuration: configuration, features: windowFeatures, parent: window)
+    popup.webView.uiDelegate = self
+    popup.onClose = { [weak self, weak popup] in self?.popups.removeAll { $0 === popup } }
+    popups.append(popup)
+    popup.show()
+    return popup.webView
+  }
+
+  /// `window.close()` from a sign-in window closes it.
+  func webViewDidClose(_ webView: WKWebView) {
+    popups.first { $0.webView === webView }?.close()
+  }
+
+  func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+               defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+               completionHandler: @escaping @MainActor (String?) -> Void) {
+    let alert = NSAlert()
+    alert.messageText = "Anton"
+    alert.informativeText = prompt
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+    field.stringValue = defaultText ?? ""
+    alert.accessoryView = field
+    alert.window.initialFirstResponder = field
+    completionHandler(alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
+  }
+
+  /// Camera and microphone: only the bridge origin may ask, and the user
+  /// decides each request. macOS then shows its own system permission prompt
+  /// the first time Anton uses the device.
+  func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+               initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+               decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+    guard origin.protocol == self.origin.scheme, origin.host == self.origin.host,
+          origin.port == (self.origin.port ?? 0) else { return decisionHandler(.deny) }
+    let device: String
+    switch type {
+    case .camera: device = "camera"
+    case .microphone: device = "microphone"
+    case .cameraAndMicrophone: device = "camera and microphone"
+    @unknown default: device = "media devices"
+    }
+    let alert = NSAlert()
+    alert.messageText = "Allow Anton to use your \(device)?"
+    alert.addButton(withTitle: "Allow")
+    alert.addButton(withTitle: "Don’t Allow")
+    decisionHandler(alert.runModal() == .alertFirstButtonReturn ? .grant : .deny)
+  }
+
+  // MARK: WKDownloadDelegate
+
+  /// Ask where to save each download; cancelling the panel cancels it.
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = suggestedFilename
+    panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    panel.canCreateDirectories = true
+    let finish: (NSApplication.ModalResponse) -> Void = { response in
+      guard response == .OK, let url = panel.url else { return completionHandler(nil) }
+      // WebKit refuses to overwrite; the panel already confirmed replacement.
+      try? FileManager.default.removeItem(at: url)
+      completionHandler(url)
+    }
+    if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+  }
+
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+    let alert = NSAlert()
+    alert.messageText = "Download failed"
+    alert.informativeText = error.localizedDescription
+    alert.runModal()
   }
 
   func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -175,5 +308,47 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     } else {
       completionHandler(panel.runModal() == .OK ? panel.urls : nil)
     }
+  }
+}
+
+/// A sign-in window opened by `window.open`. It must use the configuration
+/// WebKit passes in, which links it to the opener page. Navigation inside it is
+/// unrestricted because sign-in flows redirect across identity providers.
+final class PopupWindow: NSObject, NSWindowDelegate {
+  let webView: WKWebView
+  private let window: NSWindow
+  var onClose: (() -> Void)?
+
+  init(configuration: WKWebViewConfiguration, features: WKWindowFeatures, parent: NSWindow?) {
+    webView = WKWebView(frame: .zero, configuration: configuration)
+    let width = features.width.map { CGFloat($0.doubleValue) } ?? 520
+    let height = features.height.map { CGFloat($0.doubleValue) } ?? 680
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                      backing: .buffered, defer: false)
+    super.init()
+    window.title = "Sign in"
+    window.isReleasedWhenClosed = false
+    window.tabbingMode = .disallowed
+    window.contentView = webView
+    window.delegate = self
+    if let parent {
+      let origin = NSPoint(x: parent.frame.midX - width / 2, y: parent.frame.midY - height / 2)
+      window.setFrameOrigin(origin)
+    } else {
+      window.center()
+    }
+  }
+
+  func show() {
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func close() {
+    window.close()
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    onClose?()
   }
 }
