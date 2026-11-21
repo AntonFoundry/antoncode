@@ -18,12 +18,6 @@ struct AntonMain {
 /// the Harness will not stay up, presents Agent Mail consent prompts, and
 /// delivers the notifications the agent queues through the bridge.
 final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
-  private enum HarnessState {
-    case running
-    case transitioning
-    case stopped
-  }
-
   private struct BridgeStatus: Decodable {
     let harness: Harness
   }
@@ -327,9 +321,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nativeConsentPanel?.close()
     nativeConsentPanel = nil
     bridge = nil
-    bridgeDeaths.append(Date())
-    bridgeDeaths.removeAll { Date().timeIntervalSince($0) > 300 }
-    if !recoveryMode && bridgeDeaths.count >= 3 {
+    let now = Date()
+    bridgeDeaths.append(now)
+    bridgeDeaths = recentBridgeDeaths(bridgeDeaths, now: now)
+    if shouldEscalateOnBridgeDeath(count: bridgeDeaths.count, recoveryMode: recoveryMode) {
       enterRecovery()
       return
     }
@@ -337,7 +332,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // A bridge that dies on startup (port still held, bad profile) would
     // otherwise respawn as fast as the CPU allows. Back off on consecutive
     // deaths so the loop stays observable and the log stays readable.
-    let delay = min(pow(2.0, Double(bridgeDeaths.count)), 30.0)
+    let delay = bridgeRestartBackoff(deathCount: bridgeDeaths.count)
     let profile = recoveryMode ? "recovery" : "web"
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self, self.bridge == nil, !self.terminatingBridge else { return }
@@ -359,7 +354,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// window reloads it so it reflects the profile now being served.
   @discardableResult
   private func openAntonSurface() -> Bool {
-    if let last = lastOpenedAnton, Date().timeIntervalSince(last) < 5 { return false }
+    if !shouldOpenSurface(lastOpened: lastOpenedAnton, now: Date()) { return false }
     lastOpenedAnton = Date()
     showWindow(reload: true)
     return true
@@ -543,11 +538,11 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Claim ids synchronously so overlapping poll cycles see each
         // other's claims; anything new is delivered, anything already
         // claimed is just acked off the queue.
-        let freshIds = Set(pending.notifications.map(\.id)).subtracting(self.claimedNotificationIds)
-        let fresh = pending.notifications.filter { freshIds.contains($0.id) }
+        let claim = claimNotifications(pending.notifications.map(\.id), claimed: self.claimedNotificationIds)
+        let fresh = pending.notifications.filter { claim.fresh.contains($0.id) }
         self.ackNotifications(pending.notifications.map(\.id))
         guard !fresh.isEmpty else { return }
-        self.claimedNotificationIds.formUnion(Set(fresh.map(\.id)))
+        self.claimedNotificationIds = claim.claimed
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
           guard granted else { return }
@@ -589,16 +584,16 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
           guard let self else { return }
           // One failed poll never flips a running Harness to stopped: the
           // bridge briefly drops connections while the Harness restarts.
-          self.consecutivePollFailures += 1
-          if self.consecutivePollFailures >= 3 {
-            self.setHarnessState(.stopped)
-          }
+          let outcome = applyPollFailure(state: self.harnessState, streak: self.consecutivePollFailures)
+          self.consecutivePollFailures = outcome.failureStreak
+          self.setHarnessState(outcome.state)
         }
         return
       }
       DispatchQueue.main.async {
-        self.consecutivePollFailures = 0
-        self.setHarnessState(status.harness.running ? .running : .stopped)
+        let outcome = applyPollSuccess(running: status.harness.running)
+        self.consecutivePollFailures = outcome.failureStreak
+        self.setHarnessState(outcome.state)
         self.evaluateEscalation()
       }
     }.resume()
@@ -608,16 +603,11 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// a deliberate stop explains. A user stop never escalates on its own; only
   /// a crash-looping harness or bridge does.
   private func evaluateEscalation() {
-    if harnessState == .running {
-      stoppedSince = nil
-      return
-    }
-    if harnessState == .stopped && stoppedSince == nil && !userStopped {
-      stoppedSince = Date()
-    }
-    guard !recoveryMode, !userStopped, let since = stoppedSince,
-          Date().timeIntervalSince(since) > 60 else { return }
-    enterRecovery()
+    let result = resolveEscalation(EscalationInput(
+      state: harnessState, userStopped: userStopped, recoveryMode: recoveryMode,
+      stoppedSince: stoppedSince, now: Date()))
+    stoppedSince = result.stoppedSince
+    if result.enterRecovery { enterRecovery() }
   }
 
   /// Swap the bridge onto the first-party-only recovery profile and open its

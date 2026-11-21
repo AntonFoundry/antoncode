@@ -249,6 +249,7 @@ run(['swiftc', '-parse-as-library',
   join(bridgeRoot, 'macos', 'AntonApp.swift'),
   join(bridgeRoot, 'macos', 'AntonWindow.swift'),
   join(bridgeRoot, 'macos', 'NativeConsentCode.swift'),
+  join(bridgeRoot, 'macos', 'AntonCore', 'Sources', 'AntonCore', 'CoreSupervision.swift'),
   '-o', join(macOS, 'Anton')])
 
 // Harness runs from its built lib/ tree. The workspace's own src/ dirs and
