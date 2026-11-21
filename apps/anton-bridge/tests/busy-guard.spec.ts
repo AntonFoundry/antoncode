@@ -219,6 +219,7 @@ describe('HarnessChangeGate', () => {
     expect(reads).toEqual(['me', 'me', 'me'])
     expect(logs.some(line => line.includes('waiting: 2 turns'))).toBe(true)
     expect(logs.some(line => line.includes('proceeding after 2s'))).toBe(true)
+    expect(instance.lastOutcome()).toMatchObject({ action: 'restart', outcome: 'done' })
   })
 
   it('gives up at the deadline, says so visibly, and never runs', async () => {
@@ -231,6 +232,7 @@ describe('HarnessChangeGate', () => {
     expect(notices.map(notice => notice[0])).toEqual(['Anton restart not done'])
     expect(notices[0]?.[1]).toContain('force')
     expect(logs.some(line => line.includes('gave up'))).toBe(true)
+    expect(instance.lastOutcome()).toMatchObject({ action: 'restart', outcome: 'gave-up', at: 3000 })
   })
 
   it('treats an unreadable answer while waiting as transient', async () => {
@@ -246,7 +248,9 @@ describe('HarnessChangeGate', () => {
     expect(instance.cancel()).toBe(false)
     const run = vi.fn(() => Promise.resolve(1))
     await instance.request('restart', run, { waitMs: 600_000 })
+    expect(instance.lastOutcome()).toBeUndefined()
     expect(instance.cancel()).toBe(true)
+    expect(instance.lastOutcome()).toMatchObject({ action: 'restart', outcome: 'cancelled' })
     await tick(2)
     expect(run).not.toHaveBeenCalled()
     expect(instance.pending()).toBeUndefined()
@@ -269,5 +273,6 @@ describe('HarnessChangeGate', () => {
     await instance.request('restart', () => Promise.reject(new Error('port in use')), { waitMs: 600_000 })
     await tick()
     expect(notices).toEqual([['Anton restart failed', 'port in use']])
+    expect(instance.lastOutcome()).toMatchObject({ outcome: 'failed', detail: 'port in use' })
   })
 })

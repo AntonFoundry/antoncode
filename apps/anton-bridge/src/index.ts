@@ -720,6 +720,8 @@ async function status() {
     },
     // A restart/stop waiting behind running work; null when none waits.
     pending_change: changeGate.pending() ?? null,
+    // How the latest queued change ended (done, gave-up, failed, cancelled); null before any.
+    last_change: changeGate.lastOutcome() ?? null,
   }
 }
 

@@ -147,6 +147,16 @@ export interface PendingChange {
   readonly report: BusyReport
 }
 
+/** How the latest queued change ended. */
+export interface ChangeOutcome {
+  readonly action: HarnessChange
+  /** `done`: it ran; `gave-up`: the wait expired with work still running; `failed`: it ran and failed; `cancelled`: dropped. */
+  readonly outcome: 'done' | 'gave-up' | 'failed' | 'cancelled'
+  /** Epoch milliseconds the change ended. */
+  readonly at: number
+  readonly detail?: string
+}
+
 /** How the caller wants running work handled. */
 export interface GateOptions {
   /** Proceed even though work is running. */
@@ -209,6 +219,7 @@ interface Slot {
  */
 export class HarnessChangeGate {
   private slot: Slot | undefined
+  private last: ChangeOutcome | undefined
   private nextId = 1
 
   /** @param deps - report reader, polling interval, and sinks. */
@@ -219,6 +230,11 @@ export class HarnessChangeGate {
     return this.slot?.pending
   }
 
+  /** @returns how the most recent queued change ended; changes that ran at once leave no entry. */
+  lastOutcome(): ChangeOutcome | undefined {
+    return this.last
+  }
+
   /**
    * Drop the waiting change.
    * @returns whether one was waiting.
@@ -227,6 +243,7 @@ export class HarnessChangeGate {
     if (this.slot === undefined) return false
     this.slot.cancelled = true
     this.deps.log(`harness ${this.slot.pending.action} cancelled while waiting`)
+    this.last = { action: this.slot.pending.action, outcome: 'cancelled', at: this.now() }
     this.slot = undefined
     return true
   }
@@ -280,6 +297,7 @@ export class HarnessChangeGate {
         const detail = `still ${slot.pending.waitingOn}; not restarting. Retry later or force it.`
         this.deps.log(`harness ${action} gave up: ${detail}`)
         this.deps.notify(`Anton ${action} not done`, detail)
+        this.last = { action, outcome: 'gave-up', at: this.now(), detail }
         if (this.slot === slot) this.slot = undefined
         return
       }
@@ -296,10 +314,12 @@ export class HarnessChangeGate {
       this.deps.log(`harness ${action} proceeding after ${String(Math.round((this.now() - slot.pending.since) / 1000))}s: nothing is running`)
       try {
         await run()
+        this.last = { action, outcome: 'done', at: this.now() }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         this.deps.log(`harness ${action} failed after waiting: ${detail}`)
         this.deps.notify(`Anton ${action} failed`, detail)
+        this.last = { action, outcome: 'failed', at: this.now(), detail }
       }
       return
     }
