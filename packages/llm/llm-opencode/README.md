@@ -1,5 +1,5 @@
 ---
-description: "OpenCode model generation through the local service or direct Zen transports."
+description: "OpenCode model generation through the local CLI, service, or direct Zen transports."
 kind: "package-reference"
 ---
 
@@ -11,9 +11,13 @@ English
 
 Set `transport: service` on the `llm-opencode` profile entry to reuse the running OpenCode service and its saved login. Anton reads the local service registration and Basic password; OpenCode owns the hosted OAuth credentials and refresh. This mode bypasses direct gateway credentials, direct catalog polling, and anonymous gateway fallback. No additional Harness login or Console key is needed.
 
+Set `transport: cli` to generate through the local `opencode run --format json --standalone --agent anton-harness-cli` command. This transport serves OpenCode's free models, including tool-capable turns, with no Zen key or login. Each turn sends the complete Harness transcript on stdin, with offered Harness tools described by the fenced text protocol from `zen-gate.ts`. Fenced calls return to the Harness as tool-call chunks and run only through Harness tools. `transport: auto`, the default, retains credential-based routing.
+
 ## Use this package
 
-The service generates text through `/api/session/:id/generate`. Offered Harness tools are included as text schemas; fenced calls return to the Harness tool executor, and their results are included in the next request. OpenCode's agent loop and tools are not invoked. Image attachments are rejected because this service endpoint accepts text. `transport: auto`, the default, retains credential-based routing.
+The service generates text through `/api/session/:id/generate`. Offered Harness tools are included as text schemas; fenced calls return to the Harness tool executor, and their results are included in the next request. OpenCode's agent loop and tools are not invoked. Image attachments are rejected because this service endpoint accepts text.
+
+The CLI transport invokes `opencode run` with the Harness transcript on stdin. The generated agent requires `ask` permission for every tool, and `opencode run` rejects every ask automatically; a generated plugin also throws from `tool.execute.before`. OpenCode's native tools must never run — two independent guards keep their declarations on the request while blocking execution. A turn that ends with a blocked native call and no fenced call fails with `SERVER`, so the Harness retry policy decides whether to try again. The private project directory holding that configuration is created lazily and removed by `OpenCodeCliAdapter.dispose`. Model discovery reads `opencode api --standalone get /api/model` (OpenCode 2.x) and lists active, zero-cost `opencode` models.
 
 For tool-capable service use, copy [the backend agent](examples/anton-harness.md) to `~/.config/opencode/agents/anton-harness.md` and [the companion plugin](examples/anton-harness.ts) to `~/.config/opencode/plugins/anton-harness.ts`, then set `agent: anton-harness` alongside `transport: service`. The companion appends Harness delegation instructions for that agent and sets `tool_choice: none` on its transient-generation HTTP requests. Native declarations remain present, but the model requests Harness tools through fenced text, which the adapter parses and the Harness executes. OpenCode transient generation returns only text and discards native tool calls; without the companion, a native call can appear as an empty response or an introductory sentence. Other agents and primary, title, and compaction requests keep their normal behavior.
 
@@ -33,9 +37,15 @@ Direct requests carry OpenCode's client identity with real Harness identifiers: 
 
 Generation uses `POST /api/session/:id/generate` on the service path. The Harness owns its agent turn and does not invoke OpenCode's `/prompt` agent loop. A service without transient generation fails rather than silently switching to OpenCode tool execution. A missing service leaves the model list empty until discovery succeeds; an incorrect service password produces `AUTH`.
 
-The `llm-opencode:` settings section accepts `transport`, `agent`, `serverURL`, `username`, `serviceFile`, `passwordFile`, `passwordEnv`, `autoStart`, `directory`, `displayName`, `apiKeyEnv`, `oauthRef`, `zenBaseURL`, `inferenceBaseURL`, `catalogURL`, `catalogRefreshMs`, `maxTokens`, `defaultContextWindow`, `requestTimeoutMs`, and `retryPolicy`. Set `autoStart: false` to require a separately running service. Connection facts resolve for each request so restarting the OpenCode service does not require restarting Harness. The direct catalog refreshes at mount and on `catalogRefreshMs` (eight hours by default); a failed refresh keeps the last good snapshot.
+The `llm-opencode:` settings section accepts `transport`, `agent`, `serverURL`, `username`, `serviceFile`, `passwordFile`, `passwordEnv`, `autoStart`, `directory`, `displayName`, `apiKeyEnv`, `oauthRef`, `zenBaseURL`, `inferenceBaseURL`, `catalogURL`, `catalogRefreshMs`, `maxTokens`, `defaultContextWindow`, `requestTimeoutMs`, `retryPolicy`, `executable`, and `discoveryTimeoutMs`. Set `autoStart: false` to require a separately running service. Connection facts resolve for each request so restarting the OpenCode service does not require restarting Harness. The direct catalog refreshes at mount and on `catalogRefreshMs` (eight hours by default); a failed refresh keeps the last good snapshot.
 
 Authentication failures on this route name their fix in the failed turn: anonymous rejections point at login (`dsh opencode-login` or the Models-page button), a rejected workspace session at re-running it, and a rejected bearer key at the stored key or login. UI-driven login runs the same device flow server-side (`ZenLoginFlow`, provided as `ctx.opencodeOAuth`) and persists through the credentials seam — the CLI stays for headless use.
+
+### Settings specific to the CLI transport
+
+- `transport: 'cli'` — selects the CLI transport (also set via `OPENCODE_TRANSPORT=cli`).
+- `executable` — explicit path to the `opencode` binary; when absent, the adapter searches `PATH`, `~/.opencode/bin/opencode`, `/opt/homebrew/bin/opencode`, and `/usr/local/bin/opencode` before falling back to bare `opencode`.
+- `discoveryTimeoutMs` — ceiling for one `opencode api --standalone get /api/model` discovery command (default `30000` ms).
 
 ## Model Experience
 
@@ -53,11 +63,26 @@ Text-mode tool definitions and quoted historical tool traffic consume prompt tok
 
 Cache reuse depends on the selected Zen gateway or OpenCode service and model. Switching transports or changing the flattened history, tool protocol, or system text changes the serialized prefix and can prevent reuse.
 
+### CLI transport
+
+#### What the model sees
+
+Each turn sends the full Harness transcript on stdin to a fresh `opencode run --format json --standalone --agent anton-harness-cli` invocation. The agent's system prompt (written to a private project directory) instructs the model to reply in plain text or request a Harness tool with a fenced ```tool block. The offered Harness tools are appended to the system prompt as fenced ```tool JSON definitions. The model answers with the same fence grammar, which the adapter parses back into Harness tool-call chunks. Native OpenCode tool declarations are present on the request but blocked by two independent guards: the generated agent requires `ask` permission for every tool (which `opencode run` rejects automatically), and a generated plugin throws from `tool.execute.before`.
+
+#### Token effect
+
+The complete transcript is resent on every turn; tool definitions ride the system prompt as fenced text. The CLI's JSON stream includes optional `step_finish` events carrying token usage (input, output, reasoning, cache). No separate reasoning block is provided by the CLI; any reasoning text arrives as `reasoning` events and is yielded as a reasoning block before the text block.
+
+#### KV Cache effect
+
+Each `opencode run` invocation is a fresh OpenCode session; the server sees no history from previous turns. KV cache reuse is therefore limited to what the model's own context window retains within a single turn.
+
 ## Known Limitations and Deferred Work
 
 - The transient generation API accepts text rather than Harness tool schemas or image attachments. Service turns carry tool schemas through the text protocol and require the backend agent and companion described above. Image attachments are rejected.
 - Live-verified 2026-10-16: the inference gateway answers `FreeTierError` to harness-runtime requests even with a valid workspace session, byte-exact client headers, catalog-correct protocol, and gate-shaped bodies on both wire protocols — only genuine OpenCode network stacks pass the client check. The local-service path therefore remains the working free path (text-only); the workspace session still owns discovery narrowing, paid-model turns, silent refresh, and exact failure guidance.
 - Automatic startup searches `PATH`, `~/.opencode/bin`, and the usual Homebrew executable locations; `OPENCODE_EXECUTABLE` can name another path. If the CLI is absent, start the service separately or configure a reachable `serverURL`. The provider does not stop the service.
+- The CLI transport requires the OpenCode CLI installed locally. It does not support image attachments. Each turn is a fresh OpenCode session with no cross-turn KV cache. A turn that ends with a blocked native tool and no fenced call fails with `SERVER`; the Harness retry policy governs retries.
 
 ### Dev Note
 
