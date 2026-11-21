@@ -423,6 +423,8 @@ const installer = spawn('/bin/sh', [join(harnessRoot, 'scripts', 'anton-install-
     ANTON_INSTALLED: installedRoot,
     ANTON_RESULT: resultFile,
     ANTON_IN_PLACE: inPlaceSwap ? '1' : '0',
+    // Lets the helper ignore the invoking turn when it asks what is still running.
+    ANTON_CALLER_SESSION: process.env.DSH_SESSION_ID ?? '',
     // A terminal caller watches the result below; a tool call needs a moment to return first.
     ANTON_STARTUP_DELAY: process.stdout.isTTY ? '0' : '3',
   },

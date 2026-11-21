@@ -12,6 +12,9 @@
 #   ANTON_INSTALLED  destination bundle (/Applications/Anton.app)
 #   ANTON_RESULT     JSON status file, written at every stage
 #   ANTON_IN_PLACE   "1": swap only; leave the running app alone and do not launch
+#   ANTON_CALLER_SESSION  session that invoked the install; its own turn is not "busy work"
+#   ANTON_FORCE      "1": do not wait for running work, quit immediately
+#   ANTON_BUSY_WAIT  seconds to wait for running work before giving up (default 1800)
 #   ANTON_STARTUP_DELAY  seconds to wait before touching anything (default 3),
 #                    so the invoking tool call can return its result first
 #
@@ -25,6 +28,10 @@ RESULT=${ANTON_RESULT:-/tmp/anton-install-result.json}
 IN_PLACE=${ANTON_IN_PLACE:-0}
 DELAY=${ANTON_STARTUP_DELAY:-3}
 BRIDGE_STATUS=http://127.0.0.1:3742/bridge/api/status
+BUSY_URL=http://127.0.0.1:3742/bridge/api/busy
+FORCE=${ANTON_FORCE:-0}
+BUSY_WAIT=${ANTON_BUSY_WAIT:-1800}
+CALLER=${ANTON_CALLER_SESSION:-}
 PATTERN='Anton\.app/Contents/'
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -56,6 +63,12 @@ wait_until() {
   done
   "$@"
 }
+# True while the harness reports a turn, subagent or background job in any
+# workspace. An unreachable bridge or an unparseable answer is "not busy": a
+# dead bridge has nothing running to protect.
+busy_report() { curl --silent --max-time 3 "$BUSY_URL${CALLER:+?caller=$CALLER}" 2>/dev/null; }
+is_busy() { busy_report | grep -q '"busy":true'; }
+not_busy() { ! is_busy; }
 not_running() { ! running; }
 bridge_down() { ! bridge_up; }
 
@@ -65,6 +78,13 @@ case "$STAGING" in *.anton-staging.app) ;; *) fail "refusing unexpected staging 
 log "installer started (in-place=$IN_PLACE); waiting ${DELAY}s"
 record starting "waiting for the invoking tool call to return"
 sleep "$DELAY"
+
+if [ "$IN_PLACE" != "1" ] && running && [ "$FORCE" != "1" ] && is_busy; then
+  log "work is running in other workspaces; waiting up to ${BUSY_WAIT}s instead of interrupting it"
+  record waiting "waiting for running turns, subagents and background jobs to finish"
+  wait_until "$BUSY_WAIT" not_busy || fail "still busy after ${BUSY_WAIT}s: $(busy_report | cut -c1-300); rerun with ANTON_FORCE=1 to override"
+  log "no running work; continuing"
+fi
 
 if [ "$IN_PLACE" != "1" ] && running; then
   log "quitting running Anton"
