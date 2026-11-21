@@ -86,6 +86,8 @@ import {
 } from './projection.ts'
 import { subagentCatalogProjectionDefinition } from './catalog.ts'
 import { deliverSubagentPrompt } from './internal.ts'
+import { resumeStalledDescendants } from './resume-tree.ts'
+import type { ResumeTreeOptions, SubagentResumeReport } from './resume-tree.ts'
 
 export type {} from './catalog.ts'
 export * from './out-of-process.ts'
@@ -140,6 +142,10 @@ export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.t
 export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
+export { classifyChildTurns, RESUME_CONTINUATION_TEXT } from './resume-tree.ts'
+export type {
+  ChildTurnVerdict, ResumeScope, ResumeSkipReason, ResumeTreeOptions, SettledReason, StalledCause, SubagentResumeReport,
+} from './resume-tree.ts'
 
 /** Exact live ancestor Agent authorizing one control operation on a child. */
 export type SubagentAncestorAuthority = Extract<SubagentInterruptAuthority, { readonly kind: 'ancestor' }>
@@ -210,6 +216,13 @@ export interface Config {
   maxActiveSubagents: Volatile<number>
   /** Default delegation depth for tools without an explicit limit; defaults to 1. */
   maxDepth: Volatile<number>
+  /**
+   * Whether loading a stored Session revives children the stopped host left
+   * mid-turn; defaults to `true`. Deliberately stopped children stay stopped.
+   */
+  resumeOnRestart: Volatile<boolean>
+  /** Oldest stall, in milliseconds, restart recovery still revives; defaults to 24 hours. */
+  resumeOnRestartWindowMs: Volatile<number>
 }
 
 /** Named provider registry with managed activations, durable discovery, and local child messaging. */
@@ -217,6 +230,8 @@ export class SubagentRuntime extends TypertRemoteService {
   static Config = z.object({
     maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(1).volatile(),
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
+    resumeOnRestart: z.boolean().default(true).volatile(),
+    resumeOnRestartWindowMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(86_400_000).volatile(),
   })
   static inject = ['workingDirectory', 'sessionProjections']
   /** Stable process-local identity for service replacement checks. */
@@ -230,6 +245,8 @@ export class SubagentRuntime extends TypertRemoteService {
   private readonly managedSubjects = new ManagedSubjects()
   private manager: SubagentManager | undefined
   private dismissTails = new Map<SessionId, Promise<void>>()
+  /** Children whose resume continuation is being delivered, shared by overlapping passes. */
+  private readonly resumeInFlight = new Set<SessionId>()
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
    * keys its carrier by this exact service instance, whose own context filter
@@ -260,6 +277,33 @@ export class SubagentRuntime extends TypertRemoteService {
     // Archive admission: this runtime is the owner that knows which live
     // children descend from a Session and how a parent stops them.
     ctx.inject(['agents'], (agentsCtx: Context) => { installSubagentArchiveAdmission(agentsCtx) })
+    // Restart recovery: a stored Session loaded into this process may own
+    // children the stopped host left mid-turn. The listener never awaits, so
+    // recovery cannot delay or fail the Agent's own creation.
+    ctx.inject(['agents'], (agentsCtx: Context) => {
+      agentsCtx.on('agent/created', ({ agent, source }) => {
+        if (source !== 'resume' || !this.config.resumeOnRestart.get()) return undefined
+        this.recoverAfterRestart(agentsCtx, agent)
+        return undefined
+      })
+    })
+  }
+
+  /** Revive host-stopped children of a resumed Agent, reporting instead of throwing. */
+  private recoverAfterRestart(agentsCtx: Context, agent: Agent): void {
+    const run = async (): Promise<void> => {
+      const report = await this.resumeStalledChildren(agent, {
+        scope: 'host-stop',
+        maxAgeMs: this.config.resumeOnRestartWindowMs.get(),
+      })
+      if (report.resumed.length > 0 || report.failed.length > 0) {
+        this.ctx.logger.info(`subagents: restart recovery of "${agent.id}" resumed ${report.resumed.length}, failed ${report.failed.length}`)
+      }
+    }
+    void agentsCtx.agents.withoutInitiator(run).catch((error: unknown) => {
+      // Missing session query or catalog projection means this deployment cannot recover; say so once per Agent.
+      this.ctx.logger.warn(`subagents: restart recovery of "${agent.id}" skipped: ${error instanceof Error ? error.message : String(error)}`)
+    })
   }
 
   protected async [Service.init](): Promise<void> {
@@ -502,6 +546,29 @@ export class SubagentRuntime extends TypertRemoteService {
       this.modelSwitchGuards.add(owned)
       return () => { active = false; this.modelSwitchGuards.delete(owned) }
     }, 'subagents.registerModelSwitchGuard()')
+  }
+
+  /**
+   * Resume every stalled continuable descendant of an exact live Agent by
+   * delivering the same `continue` a human would send. Children that are
+   * running, finished, or stopped on purpose (by the user or an ancestor's
+   * `interrupt_agent`) are left alone, and an overlapping or repeated call
+   * never starts a child twice. A child that cannot take the message is
+   * reported and does not block the rest.
+   * @param root - exact live Agent whose descendants are revived.
+   * @param options - `all-stalled` revives every stall; `host-stop` only what a stopped host left behind.
+   * @returns resumed, skipped, and failed children.
+   * @throws {@link SubagentError} when `root` is stale or discovery services are unavailable.
+   */
+  resumeStalledChildren(root: Agent, options: ResumeTreeOptions): Promise<SubagentResumeReport> {
+    const manager = this.requireManager()
+    return resumeStalledDescendants(
+      this.ctx,
+      root,
+      this.resumeInFlight,
+      (parent, childId, content, source, signal) => manager.queuePrompt(parent, childId, content, source, signal),
+      options,
+    )
   }
 
   /**
