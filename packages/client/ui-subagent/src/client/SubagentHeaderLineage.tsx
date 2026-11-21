@@ -11,6 +11,8 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
+import { ResumeStalledControl, type ResumeStalledResult } from './ResumeStalledControl.tsx'
+import { stalledChildCount } from './stalled-children.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
 import css from './SubagentHeaderLineage.module.css'
@@ -26,6 +28,11 @@ export interface SubagentCatalogInjected {
   openChild: (address: SubagentAddress) => void
   openChildAside: (address: SubagentAddress) => void
   refreshProjection: (parentSessionId: SessionId) => void
+}
+
+/** The header-action verb that revives a session's stalled subagents. */
+export interface SubagentResumeInjected {
+  resumeStalled: (sessionId: SessionId) => Promise<ResumeStalledResult>
 }
 
 /** Full props for the session-header lineage renderer. */
@@ -753,7 +760,8 @@ function CatalogDropdown({
 
 /** Full props for the root-session catalog entry in the header actions band. */
 export type SubagentCatalogActionProps =
-  PropsRuntime<'conversation.session.header.actions'> & SubagentCatalogInjected & PropsLocale<typeof NS>
+  PropsRuntime<'conversation.session.header.actions'> & SubagentCatalogInjected & SubagentResumeInjected
+  & PropsLocale<typeof NS>
 
 /**
  * Session-header catalog action for root sessions: the descendant count and
@@ -764,22 +772,33 @@ export type SubagentCatalogActionProps =
  * @returns The count dropdown, or null on a child session.
  */
 export function SubagentCatalogAction({
-  sessionId, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t,
+  sessionId, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, resumeStalled, t,
 }: SubagentCatalogActionProps) {
   const isChild = useSessions(state => state.byId[sessionId]?.origin === 'subagent')
+  const statuses = useSessionStatus(value => value)
+  // Offer the resume control when the Client can see stalled children; the
+  // Host makes the exact call and reports what it left alone.
+  const stalled = useSessions(state => stalledChildCount(
+    state.projectionsBySession[sessionId]?.values.subagentCatalog ?? [],
+    state.byId,
+    id => (statuses.get(id)?.running ?? state.byId[id]?.running) === true,
+  ))
   if (isChild) return null
   return (
-    <CatalogDropdown
-      key={sessionId}
-      rootSessionId={sessionId}
-      variant="count"
-      useSessions={useSessions}
-      useSessionStatus={useSessionStatus}
-      openChild={openChild}
-      openChildAside={openChildAside}
-      refreshProjection={refreshProjection}
-      t={t}
-    />
+    <>
+      <CatalogDropdown
+        key={sessionId}
+        rootSessionId={sessionId}
+        variant="count"
+        useSessions={useSessions}
+        useSessionStatus={useSessionStatus}
+        openChild={openChild}
+        openChildAside={openChildAside}
+        refreshProjection={refreshProjection}
+        t={t}
+      />
+      <ResumeStalledControl sessionId={sessionId} count={stalled} resumeStalled={resumeStalled} t={t} />
+    </>
   )
 }
 

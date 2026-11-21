@@ -12,7 +12,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
 import {
-  SubagentHeaderLineage, type SubagentCatalogInjected,
+  SubagentHeaderLineage, type SubagentCatalogInjected, type SubagentResumeInjected,
 } from '../src/client/SubagentHeaderLineage.tsx'
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
@@ -55,6 +55,17 @@ function sessionsWith(sessions: SessionSummary[]) {
       actionCalls.push({ method: 'refreshProjections', args: [parentSessionId] })
       return Promise.resolve()
     },
+    /** Only the live parent has a bound Client Session; its resume verb records the call. */
+    binding: (id: SessionId) => id === sid('parent')
+      ? {
+        session: {
+          resumeStalledSubagents: () => {
+            actionCalls.push({ method: 'resumeStalledSubagents', args: [] })
+            return Promise.resolve({ ok: true as const, value: { resumed: [sid('c1')], skipped: [], failed: [] } })
+          },
+        },
+      }
+      : undefined,
   }
 }
 
@@ -86,6 +97,9 @@ async function fullBench(sessions: SessionSummary[]) {
     },
   } as never)
   ctx.provide('remote', { $on: () => () => {} } as never)
+  // The sidebar chat seat registers only once both of its host services exist.
+  ctx.provide('resources', { register: () => () => {} } as never)
+  ctx.provide('sidebarRightTabs', { register: () => () => {} } as never)
   ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope } as never)
   await provideSlotFaces(ctx)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
@@ -139,7 +153,21 @@ describe('apply', () => {
     const actionEntry = ctx.slots.entries('conversation.session.header.actions')
       .find(entry => entry.options.id === 'subagent-catalog')!
     expect(actionEntry.options.order).toBe(10)
-    expect(actionEntry.inject).toBe(catalogEntry.inject)
+    // It carries the same navigation verbs plus the resume verb the lineage seat has no use for.
+    const headerActions = (actionEntry.inject as unknown as (id: SessionId) => SubagentCatalogInjected & SubagentResumeInjected)(sid('parent'))
+    expect(Object.keys(headerActions).sort()).toEqual([...Object.keys(actions), 'resumeStalled'].sort())
+    expect(Object.keys(actions)).not.toContain('resumeStalled')
+    face.actionCalls.length = 0
+
+    // The resume verb goes through the bound Client Session of the session it is asked about.
+    expect(await headerActions.resumeStalled(sid('parent'))).toEqual({
+      ok: true, value: { resumed: [sid('c1')], skipped: [], failed: [] },
+    })
+    expect(face.actionCalls).toEqual([{ method: 'resumeStalledSubagents', args: [] }])
+    // A session with no bound Client Session fails locally instead of throwing.
+    expect(await headerActions.resumeStalled(sid('missing'))).toEqual({
+      ok: false, error: { code: 'session-unavailable', message: 'session "missing" is unavailable' },
+    })
 
     const composerEntry = ctx.slots.entries('conversation.composer')
       .find(entry => entry.component === SubagentReadOnlyComposer)!

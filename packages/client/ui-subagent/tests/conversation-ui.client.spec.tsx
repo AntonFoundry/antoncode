@@ -151,8 +151,14 @@ function hoverCatalog(trigger: HTMLElement): void {
  * sessions) — exactly one renders per form. The actions seat sees the same
  * session the lineage renders.
  */
-function HeaderCatalog(props: SubagentHeaderLineageProps) {
-  const actionProps: SubagentCatalogActionProps = { ...props, sessionId: props.lineageSessionId }
+function HeaderCatalog(
+  { resumeStalled, ...props }: SubagentHeaderLineageProps & { resumeStalled?: SubagentCatalogActionProps['resumeStalled'] },
+) {
+  const actionProps: SubagentCatalogActionProps = {
+    ...props,
+    sessionId: props.lineageSessionId,
+    resumeStalled: resumeStalled ?? (() => Promise.resolve({ ok: true, value: { resumed: [], skipped: [], failed: [] } })),
+  }
   return (
     <>
       <SubagentHeaderLineage {...props} />
@@ -160,6 +166,64 @@ function HeaderCatalog(props: SubagentHeaderLineageProps) {
     </>
   )
 }
+
+describe('resume stalled subagents in the header', () => {
+  const RESUME_ONE = '恢复 1 个停滞的子智能体'
+  /** One continuable child that is not running, with the projected values the Client holds for it. */
+  function stalledFixture(values: NonNullable<SessionSummary['projectionValues']>, over: Partial<SessionSummary> = {}) {
+    const entries = [{ id: CHILD, mode: 'continuable' as const, label: 'worker', activity: 'inactive' as const }]
+    const summaries = {
+      [PARENT]: summary(PARENT, 1),
+      [CHILD]: { ...summary(CHILD, 1), projectionValues: values, ...over },
+    }
+    return props(catalog({ entries }), {}, summaries)
+  }
+
+  it('offers the control for a failed child and resumes through the root session', async () => {
+    const resumeStalled = vi.fn(() => Promise.resolve({ ok: true as const, value: { resumed: [CHILD], skipped: [], failed: [] } }))
+    render(<HeaderCatalog {...stalledFixture({ subagentOutcome: { stopReason: 'error', seq: 1 } })} resumeStalled={resumeStalled} />)
+
+    fireEvent.click(screen.getByRole('button', { name: RESUME_ONE }))
+
+    expect(resumeStalled).toHaveBeenCalledWith(PARENT)
+    expect((await screen.findByRole('status')).textContent).toBe('已恢复 1 个子智能体')
+  })
+
+  it('offers the control for a child stopped inside an unfinished turn', () => {
+    render(<HeaderCatalog {...stalledFixture({ subagentTiming: { settledMs: 0, active: { since: 1, through: 2 } } })} />)
+    expect(screen.getByRole('button', { name: RESUME_ONE })).toBeTruthy()
+  })
+
+  it.each([
+    ['finished', { subagentOutcome: { stopReason: 'completed' as const, seq: 1 } }],
+    ['stopped by the user', { subagentOutcome: { stopReason: 'aborted' as const, seq: 1 } }],
+  ])('does not offer the control for a child that %s', (_name, values) => {
+    render(<HeaderCatalog {...stalledFixture(values)} />)
+    expect(screen.queryByRole('button', { name: RESUME_ONE })).toBeNull()
+  })
+
+  it('does not offer the control while the child is running', () => {
+    const input = stalledFixture({ subagentOutcome: { stopReason: 'error', seq: 1 } }, { running: true })
+    render(<HeaderCatalog {...input} />)
+    expect(screen.queryByRole('button', { name: RESUME_ONE })).toBeNull()
+  })
+
+  it('does not offer the control inside a subagent session', () => {
+    const input = stalledFixture({ subagentOutcome: { stopReason: 'error', seq: 1 } })
+    const state = input.useSessions(snapshot => snapshot)
+    render(<HeaderCatalog {...input} useSessions={select => select({
+      ...state, byId: { ...state.byId, [PARENT]: { ...summary(PARENT, 1), origin: 'subagent', parentId: 'grand' as SessionId } },
+    })} />)
+    expect(screen.queryByRole('button', { name: RESUME_ONE })).toBeNull()
+  })
+
+  it('follows live status over the stored summary', () => {
+    const input = stalledFixture({ subagentOutcome: { stopReason: 'error', seq: 1 } })
+    const statuses: SessionStatusSnapshot = new Map([[CHILD, { running: true, completionUnread: false, pendingInteraction: undefined }]])
+    render(<HeaderCatalog {...input} useSessionStatus={select => select(statuses)} />)
+    expect(screen.queryByRole('button', { name: RESUME_ONE })).toBeNull()
+  })
+})
 
 describe('SubagentHeaderLineage', () => {
   it('shows current catalog-only child status before Host list discovery', () => {

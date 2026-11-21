@@ -50,6 +50,14 @@ export const zh = {
   'readonly.title': '此子智能体暂时只读',
   'readonly.oneShot.body': '一次性任务不支持后续消息，可在这里查看完整执行记录。',
   'readonly.body': '父会话当前不在线，重新打开父会话后即可继续发送消息。',
+  'resume.one': '恢复 {count} 个停滞的子智能体',
+  'resume.other': '恢复 {count} 个停滞的子智能体',
+  'resume.pending': '正在恢复…',
+  'resume.done.one': '已恢复 {count} 个子智能体',
+  'resume.done.other': '已恢复 {count} 个子智能体',
+  'resume.none': '没有可恢复的子智能体：其余的已完成或被主动停止',
+  'resume.failed': '{count} 个恢复失败',
+  'resume.error': '无法恢复子智能体：{message}',
 } as const
 
 /** English dictionary, key-identical to the Chinese source of truth. */
@@ -99,6 +107,14 @@ export const en: Record<SubagentKey, string> = {
   'readonly.title': 'This subagent is read-only for now',
   'readonly.oneShot.body': 'One-shot tasks do not accept follow-ups; review the full execution record here.',
   'readonly.body': 'The parent session is offline; reopen it to continue sending messages.',
+  'resume.one': 'Resume {count} stalled subagent',
+  'resume.other': 'Resume {count} stalled subagents',
+  'resume.pending': 'Resuming…',
+  'resume.done.one': 'Resumed {count} subagent',
+  'resume.done.other': 'Resumed {count} subagents',
+  'resume.none': 'Nothing to resume: the others finished or were stopped on purpose',
+  'resume.failed': '{count} could not be resumed',
+  'resume.error': 'Could not resume subagents: {message}',
 }
 
 /** Key domain of the `subagent` namespace (zh is the source of truth). */
@@ -151,6 +167,14 @@ export const ja = {
   'readonly.title': 'このサブエージェントは現在読み取り専用です',
   'readonly.oneShot.body': '単発タスクは追加のメッセージを受け付けません。ここで実行記録の全体を確認できます。',
   'readonly.body': '親セッションがオフラインです。再度開いてメッセージの送信を続けてください。',
+  'resume.one': '停止したサブエージェント{count}件を再開',
+  'resume.other': '停止したサブエージェント{count}件を再開',
+  'resume.pending': '再開しています…',
+  'resume.done.one': 'サブエージェント{count}件を再開しました',
+  'resume.done.other': 'サブエージェント{count}件を再開しました',
+  'resume.none': '再開できるものはありません。残りは完了済みか、意図的に停止されています',
+  'resume.failed': '{count}件は再開できませんでした',
+  'resume.error': 'サブエージェントを再開できませんでした: {message}',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -200,6 +224,14 @@ export const es = {
   'readonly.title': 'Este subagente es de solo lectura por ahora',
   'readonly.oneShot.body': 'Las tareas únicas no aceptan seguimientos; revise el registro de ejecución completo aquí.',
   'readonly.body': 'La sesión para padres está fuera de línea; Vuelva a abrirlo para continuar enviando mensajes.',
+  'resume.one': 'Reanudar {count} subagente detenido',
+  'resume.other': 'Reanudar {count} subagentes detenidos',
+  'resume.pending': 'Reanudando…',
+  'resume.done.one': 'Se reanudó {count} subagente',
+  'resume.done.other': 'Se reanudaron {count} subagentes',
+  'resume.none': 'No hay nada que reanudar: el resto terminó o se detuvo a propósito',
+  'resume.failed': 'No se pudieron reanudar {count}',
+  'resume.error': 'No se pudieron reanudar los subagentes: {message}',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -249,6 +281,14 @@ export const fr = {
   'readonly.title': 'Ce sous-agent est actuellement en lecture seule',
   'readonly.oneShot.body': 'Les tâches ponctuelles n’acceptent pas de messages de suivi ; consultez leur journal d’exécution complet ici.',
   'readonly.body': 'La session parente est hors ligne ; rouvrez-la pour continuer à envoyer des messages.',
+  'resume.one': 'Reprendre {count} sous-agent bloqué',
+  'resume.other': 'Reprendre {count} sous-agents bloqués',
+  'resume.pending': 'Reprise en cours…',
+  'resume.done.one': '{count} sous-agent repris',
+  'resume.done.other': '{count} sous-agents repris',
+  'resume.none': 'Rien à reprendre : les autres sont terminés ou ont été arrêtés volontairement',
+  'resume.failed': 'Reprise impossible pour {count}',
+  'resume.error': 'Impossible de reprendre les sous-agents : {message}',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -298,6 +338,14 @@ export const de = {
   'readonly.title': 'Dieser Subagent ist derzeit schreibgeschützt',
   'readonly.oneShot.body': 'Einmalige Aufgaben akzeptieren keine Folgeaufgaben; Sehen Sie sich hier den vollständigen Ausführungsbericht an.',
   'readonly.body': 'Die übergeordnete Sitzung ist offline. Öffnen Sie es erneut, um weiterhin Nachrichten zu senden.',
+  'resume.one': '{count} angehaltenen Subagenten fortsetzen',
+  'resume.other': '{count} angehaltene Subagenten fortsetzen',
+  'resume.pending': 'Wird fortgesetzt…',
+  'resume.done.one': '{count} Subagent fortgesetzt',
+  'resume.done.other': '{count} Subagenten fortgesetzt',
+  'resume.none': 'Nichts fortzusetzen: Die übrigen sind beendet oder wurden absichtlich gestoppt',
+  'resume.failed': '{count} konnten nicht fortgesetzt werden',
+  'resume.error': 'Subagenten konnten nicht fortgesetzt werden: {message}',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -347,6 +395,14 @@ export const ru = {
   'readonly.title': 'Этот субагент пока доступен только для чтения.',
   'readonly.oneShot.body': 'Одноразовые задачи не допускают последующих действий; просмотреть полную запись выполнения можно здесь.',
   'readonly.body': 'Родительский сеанс находится в автономном режиме; откройте его повторно, чтобы продолжить отправку сообщений.',
+  'resume.one': 'Возобновить {count} остановившегося субагента',
+  'resume.other': 'Возобновить остановившихся субагентов: {count}',
+  'resume.pending': 'Возобновление…',
+  'resume.done.one': 'Возобновлён {count} субагент',
+  'resume.done.other': 'Возобновлено субагентов: {count}',
+  'resume.none': 'Возобновлять нечего: остальные завершены или остановлены намеренно',
+  'resume.failed': 'Не удалось возобновить: {count}',
+  'resume.error': 'Не удалось возобновить субагентов: {message}',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -396,4 +452,12 @@ export const pt = {
   'readonly.title': 'Este subagente é somente leitura por enquanto',
   'readonly.oneShot.body': 'Tarefas únicas não aceitam acompanhamentos; revise o registro completo da execução aqui.',
   'readonly.body': 'A sessão pai está offline; reabra-o para continuar enviando mensagens.',
+  'resume.one': 'Retomar {count} subagente parado',
+  'resume.other': 'Retomar {count} subagentes parados',
+  'resume.pending': 'Retomando…',
+  'resume.done.one': '{count} subagente retomado',
+  'resume.done.other': '{count} subagentes retomados',
+  'resume.none': 'Nada para retomar: os demais terminaram ou foram parados de propósito',
+  'resume.failed': '{count} não puderam ser retomados',
+  'resume.error': 'Não foi possível retomar os subagentes: {message}',
 } satisfies Record<keyof typeof en, string>

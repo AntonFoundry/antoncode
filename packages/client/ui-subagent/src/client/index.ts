@@ -3,7 +3,9 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { SubagentCatalogAction, SubagentHeaderLineage, type SubagentCatalogInjected } from './SubagentHeaderLineage.tsx'
+import {
+  SubagentCatalogAction, SubagentHeaderLineage, type SubagentCatalogInjected, type SubagentResumeInjected,
+} from './SubagentHeaderLineage.tsx'
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
@@ -24,8 +26,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 export type {
-  SubagentCatalogActionProps, SubagentCatalogInjected, SubagentHeaderLineageProps,
+  SubagentCatalogActionProps, SubagentCatalogInjected, SubagentHeaderLineageProps, SubagentResumeInjected,
 } from './SubagentHeaderLineage.tsx'
+export type { ResumeStalledResult } from './ResumeStalledControl.tsx'
 export type {
   SubagentReadOnlyComposerProps, SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
@@ -71,6 +74,15 @@ export function apply(ctx: ClientContext): void {
       void ctx.sessions.refreshProjections(parentSessionId)
     },
   })
+  const resumeActions = (parentSessionId: SessionId): SubagentCatalogInjected & SubagentResumeInjected => ({
+    ...catalogActions(parentSessionId),
+    resumeStalled: async (sessionId) => {
+      const binding = ctx.sessions.binding(sessionId)
+      return binding === undefined
+        ? { ok: false, error: { code: 'session-unavailable', message: `session "${sessionId}" is unavailable` } }
+        : await binding.session.resumeStalledSubagents()
+    },
+  })
   ctx.slots.inject(
     'conversation.session.header.lineage',
     () => ctx.slots.register({
@@ -88,7 +100,7 @@ export function apply(ctx: ClientContext): void {
       // navigation (-20).
       order: 10,
       locale: NS,
-      inject: catalogActions,
+      inject: resumeActions,
     }, SubagentCatalogAction),
   )
   ctx.slots.inject(
