@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { InboxState, InboxTarget } from '@deepseek-ai/dsh-agent/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+import type { SubagentAddress, SubagentResumeStalledReceipt } from '@deepseek-ai/dsh-subagent/client'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
@@ -384,6 +384,18 @@ export class Session implements SessionFace {
       this.notifier.markDirty()
     }
     return result
+  }
+
+  /**
+   * Revive this session's stalled continuable subagents in one call, instead of
+   * sending `continue` to each child. The Host delivers exactly that message,
+   * leaves running, finished, and deliberately stopped children alone, and
+   * answers with what it did; the children's own state arrives through their
+   * projections, so nothing local changes here.
+   * @returns the Host's resumed, skipped, and failed children.
+   */
+  resumeStalledSubagents(): Promise<RemoteResult<SubagentResumeStalledReceipt>> {
+    return this.remote.subagents.resumeStalled(this.sessionId)
   }
 
   /**

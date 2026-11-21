@@ -559,6 +559,27 @@ describe('prompt and cancel errors', () => {
     })
   })
 
+  it('revives stalled subagents through the Host and reports what it did', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const receipt = { resumed: ['child-a'], skipped: [{ id: 'child-b', reason: 'user-stopped' }], failed: [] }
+    mock.remote.subagents.resumeStalled.mockResolvedValue(ok(receipt))
+    await session.open()
+
+    expect(await session.resumeStalledSubagents()).toEqual({ ok: true, value: receipt })
+
+    expect(mock.log.calls('subagents/resumeStalled').map(call => call.args)).toEqual([[SID]])
+    expect(session.getSnapshot().promptError).toBeNull()
+  })
+
+  it('returns a resume failure to the caller without touching the prompt error strip', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    mock.remote.subagents.resumeStalled.mockResolvedValue(err(new RemoteError('subagent/parent-unavailable', 'not live', { parentSessionId: SID })))
+    await session.open()
+
+    expect(await session.resumeStalledSubagents()).toMatchObject({ ok: false, error: { code: 'subagent/parent-unavailable' } })
+    expect(session.getSnapshot().promptError).toBeNull()
+  })
+
   it('rejects staged files instead of dropping them from subagent continuations', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID, { address: CHILD, parentAvailable: true })
     await session.open()
