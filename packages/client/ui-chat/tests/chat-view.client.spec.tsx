@@ -78,6 +78,7 @@ const useResource = (() => ({ status: 'none' as const, value: undefined, failure
 
 const sentActions = {
   removeFrom: async () => {},
+  deleteFrom: async () => {},
   reportRemoveFailure: () => {},
   useSession: (select => select({ running: false, removed: false } as never)) as ChatNodeViewProps['useSession'],
   useAccess: () => false,

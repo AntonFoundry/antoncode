@@ -135,6 +135,30 @@ describe('Chat apply wiring', () => {
     expect(b.runtime.slots.entries('shell.overlay').some(entry => entry.options.id === 'chat.message-action-notice')).toBe(false)
   })
 
+  it.each(['deleted', 'deleteFailed', 'running'] as const)('deletes the selected message in this conversation and publishes %s', async (outcome) => {
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    await b.runtime.sessions.add({ id: SID })
+    using reference = b.runtime.sessions.retain(SID)
+    const truncate = vi.spyOn(b.runtime.ctx.sessions, 'truncate').mockImplementation(async (opts) => {
+      if (outcome === 'deleteFailed') throw new Error('truncate refused')
+      return opts.fromSeq - 1
+    })
+    if (outcome === 'running') {
+      const snapshot = reference.binding.session.getSnapshot()
+      vi.spyOn(reference.binding.session, 'getSnapshot').mockReturnValue({ ...snapshot, running: true })
+    }
+    const row = b.runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'user')!
+    const deleteFrom = row.inject!(SID as never).deleteFrom as SentMessageActionsInjected['deleteFrom']
+    const face = b.runtime.slots.entries('shell.overlay').find(entry => entry.options.id === 'chat.message-action-notice')!.inject!()
+    await deleteFrom(7)
+    if (outcome === 'running') expect(truncate).not.toHaveBeenCalled()
+    else expect(truncate).toHaveBeenCalledExactlyOnceWith({ sessionId: SID, fromSeq: 7 })
+    expect((face.hooks as MessageActionNoticeInjected['hooks']).messageActionNotice.getSnapshot()?.outcome)
+      .toBe(outcome === 'running' ? 'deleteFailed' : outcome)
+    expect(b.runtime.ctx.uiWorkspace.openSession).not.toHaveBeenCalled()
+  })
+
   it('keeps presentation-policy helpers out of the public browser entry', async () => {
     const entry = await import('../src/client/index.ts')
     expect(entry).not.toHaveProperty('derivePresentationPolicy')

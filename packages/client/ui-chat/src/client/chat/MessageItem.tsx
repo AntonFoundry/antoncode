@@ -331,7 +331,7 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
  * bubble without asking for it.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderFactorySlot, loadImage, renderSlotChain, t, removeFrom, reportRemoveFailure, useSession, useAccess,
+  node, renderFactorySlot, loadImage, renderSlotChain, t, removeFrom, deleteFrom, reportRemoveFailure, useSession, useAccess,
 }: SentMessageActionsInjected & ChatNodeViewProps<'user' | 'steering'> & {
   /** Bound by the `user` keyed registration, the only entry that declares the seat. */
   renderSlotChain: PropsRenderSlots<'conversation.chat.user.before'>['renderSlotChain']
@@ -349,7 +349,8 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       {...data.referenceLabels === undefined ? {} : { referenceLabels: data.referenceLabels }}
       {...data.skillNames === undefined ? {} : { skillNames: data.skillNames }}
       actions={text => (
-        <SentMessageActions node={node} text={text} removeFrom={removeFrom} reportRemoveFailure={reportRemoveFailure}
+        <SentMessageActions node={node} text={text} removeFrom={removeFrom} deleteFrom={deleteFrom}
+          reportRemoveFailure={reportRemoveFailure}
           useSession={useSession} useAccess={useAccess} className={css.actions} t={t} />
       )}
     />

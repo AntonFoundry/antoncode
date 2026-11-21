@@ -28,6 +28,7 @@ import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 const sentActions = {
   removeFrom: async () => {},
+  deleteFrom: async () => {},
   reportRemoveFailure: () => {},
   useSession: (select => select({ running: false, removed: false } as never)) as ChatNodeViewProps['useSession'],
   useAccess: () => false,

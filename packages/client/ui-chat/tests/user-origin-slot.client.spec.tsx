@@ -21,6 +21,7 @@ import { unusedImageLoader } from './reasoning-component-fixture.tsx'
 
 const sentActions = {
   removeFrom: async () => {},
+  deleteFrom: async () => {},
   reportRemoveFailure: () => {},
   useSession: (select => select({ running: false, removed: false } as never)) as ChatNodeViewProps['useSession'],
   useAccess: () => false,

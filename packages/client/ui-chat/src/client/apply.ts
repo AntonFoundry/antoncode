@@ -209,6 +209,20 @@ export function apply(ctx: Context): void {
       if (created !== undefined) ctx.uiWorkspace.openSession(created)
       messageOutcome(outcome)
     },
+    deleteFrom: async (seq) => {
+      const snapshot = ctx.sessions.binding(sessionId)?.session.getSnapshot()
+      if (snapshot === undefined || snapshot.running || snapshot.removed) {
+        messageOutcome('deleteFailed')
+        return
+      }
+      try {
+        await ctx.sessions.truncate({ sessionId, fromSeq: seq })
+        messageOutcome('deleted')
+      } catch (error) {
+        messageOutcome('deleteFailed')
+        ctx.logger.warn('ui-chat: unable to delete sent message: %s', error)
+      }
+    },
   }))
   ctx.slots.registerFactory({
     name: 'conversation.chat.user.content', scope: 'session', locale: NS,
