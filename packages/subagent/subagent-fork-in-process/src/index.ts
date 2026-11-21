@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scrubOrchestratorGuidance } from '@deepseek-ai/dsh-subagent'
 import type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,
@@ -40,6 +41,7 @@ export const Config: z<Config> = z.object({
  * last `turn/end`. The in-flight turn is excluded; before any completed turn the child starts
  * fresh. Because live sequence numbers equal array indexes, the result remains a valid seed
  * beginning at sequence zero.
+ * The orchestrator-only acknowledgement guidance is removed from rendered system prompts.
  * @param parent - the agent whose session log to slice.
  * @returns the seed events, contiguous from seq 0; empty when no turn has completed.
  */
@@ -49,7 +51,9 @@ function completedTurnPrefix(parent: Agent): SessionEvent[] {
   const lastEnd = events.findLast(e => e.type === 'turn/end')
   if (lastEnd === undefined) return []
   // seq === array index (the append contract), so slice up to and including it.
-  return events.slice(0, lastEnd.seq + 1)
+  // The parent's rendered system prompt is part of the prefix; the orchestrator-only
+  // acknowledgement guidance must not reach the child through it.
+  return scrubOrchestratorGuidance(events.slice(0, lastEnd.seq + 1))
 }
 
 /**
