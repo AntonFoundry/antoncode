@@ -23,7 +23,7 @@ class HeldAdapter extends LlmAdapter {
   async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.requests.push(options)
     await this.gate.promise
-    yield { type: 'finish', reason: { kind: 'completed' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 

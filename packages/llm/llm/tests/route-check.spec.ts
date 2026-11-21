@@ -14,7 +14,7 @@ class HeldAdapter extends LlmAdapter {
   }
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.requests.push(options)
-    yield { type: 'finish', reason: { kind: 'completed' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 

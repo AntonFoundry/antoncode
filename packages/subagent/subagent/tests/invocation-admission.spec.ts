@@ -20,7 +20,7 @@ class HeldAdapter extends LlmAdapter {
   readonly gate = Promise.withResolvers<undefined>()
   async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
     await this.gate.promise
-    yield { type: 'finish', reason: { kind: 'completed' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 

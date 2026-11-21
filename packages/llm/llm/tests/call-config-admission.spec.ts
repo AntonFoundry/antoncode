@@ -8,7 +8,7 @@ class HeldAdapter extends LlmAdapter {
   readonly proceed = Promise.withResolvers<undefined>()
   constructor(private readonly fail = false) { super() }
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    this.entered.resolve()
+    this.entered.resolve(undefined)
     await this.proceed.promise
     if (this.fail) throw new LlmError('unavailable', 'MODEL_UNAVAILABLE')
     return { provider, id: model, name: model }
@@ -25,7 +25,7 @@ describe('registration-bound call metadata admission', () => {
     const adapter = new HeldAdapter()
     const registration = ctx.llm.registerAdapter(['test'], adapter)
     const admission = ctx.llm.captureCallConfigAdmission('test')
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     const resolved = await admission.resolve(config)
     expect(resolved).toEqual(config)
     expect(Object.isFrozen(resolved)).toBe(true)
@@ -45,7 +45,7 @@ describe('registration-bound call metadata admission', () => {
     await adapter.entered.promise
     registration.replace([])
     registration.replace(['test'])
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     await expect(pending).rejects.toMatchObject({ code: 'LLM_ADAPTER_CHANGED' })
     await ctx.fiber.dispose()
   })
@@ -91,7 +91,7 @@ describe('registration-bound call metadata admission', () => {
     ctx.llm.registerAdapter(['test'], adapter)
     const admission = ctx.llm.captureCallConfigAdmission('test')
     await expect(admission.resolve({ ...config, provider: 'other' })).rejects.toMatchObject({ code: 'INVALID_ARGS' })
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     await expect(admission.resolve(config)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' })
     await ctx.fiber.dispose()
   })
@@ -106,7 +106,7 @@ describe('registration-bound call metadata admission', () => {
     const pending = admission.resolve(candidate)
     await adapter.entered.promise
     candidate.model = 'other'
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     await expect(pending).resolves.toMatchObject({ model: 'one' })
     await ctx.fiber.dispose()
   })
@@ -122,7 +122,7 @@ describe('registration-bound call metadata admission', () => {
     await owner.dispose()
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['test'], new HeldAdapter())
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     await expect(pending).rejects.toMatchObject({ code: 'LLM_ADAPTER_CHANGED' })
     expect(() => { admission.assertCurrent() }).toThrow('changed during metadata evaluation')
     await ctx.fiber.dispose()
@@ -227,7 +227,7 @@ describe('registration-bound call metadata admission', () => {
     registration.replace(['test'])
     const reason = new Error('cancelled')
     controller.abort(reason)
-    adapter.proceed.resolve()
+    adapter.proceed.resolve(undefined)
     await expect(pending).rejects.toBe(reason)
     await ctx.fiber.dispose()
   })

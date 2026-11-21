@@ -216,7 +216,7 @@ describe('automatic route availability', () => {
     const { ctx } = await setupAutomatic()
     registerAvailabilityAdapter(ctx)
     let returned = false
-    vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(async (spec, admission) => {
+    vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(async (_spec, admission) => {
       const child = { model: { current: () => routes[0] } } as Agent
       admission?.(child)
       returned = true
