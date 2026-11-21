@@ -116,6 +116,17 @@ export interface SubagentPromptReceipt {
 }
 
 /** Uniform acknowledgement that one interrupt request was admitted. */
+/** Durable parent/child address of one catalog dismissal. */
+export interface SubagentCatalogDismissRequest {
+  readonly parentSessionId: SessionId
+  readonly childSessionId: SessionId
+}
+
+/** Acknowledgement that the dismissal is durable or was already recorded. */
+export interface SubagentCatalogDismissReceipt {
+  readonly dismissed: true
+}
+
 export interface SubagentInterruptReceipt {
   readonly accepted: true
 }

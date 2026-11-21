@@ -11,6 +11,8 @@ export type SubagentCatalogEntry =
   & {
     readonly id: SessionId
     readonly createdAt: number
+    /** Present when the parent dismissed this child from its listings; its Session is kept. */
+    readonly dismissed?: true
   }
   & (
     | { readonly mode: 'one-shot'; readonly label?: string }

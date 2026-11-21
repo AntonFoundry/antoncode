@@ -40,6 +40,7 @@ import type {
 import { attachStructuredRuntime } from './structured.ts'
 import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
+import { SUBAGENT_MODEL_SELECTION_REQUEST_POLICY } from './request-policy.ts'
 import { ActivationPool, ChildLock, activationAgent, captureLocalResult, observeLocalFailure, requireLocalActivation } from './activation.ts'
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
 
@@ -75,6 +76,8 @@ interface SubagentHost {
   observeActivation(provider: string, childId: SessionId, parent: Agent): ActivationObserver
   /** Capture follow-up admission before locking or asynchronous reconstruction. */
   captureContinuation(parent: Agent, childId: SessionId): (child: Agent) => void
+  /** Bind managed-child identity to an unpublished local child's scope. */
+  registerManagedSubject(owner: Context, child: Agent, parent: Agent): void
 }
 
 /** Inputs shared by fresh and resumed Activation materialization. */
@@ -910,6 +913,8 @@ export class SubagentManager {
       const { create } = inputs
       let structured: StructuredAttachment | undefined
       const setup = async (childCtx: Context, child: Agent): Promise<void> => {
+        this.host.registerManagedSubject(childCtx, child, parent)
+        childCtx.agents.requireRequestRouteGuardIfKnown(childCtx, child, SUBAGENT_MODEL_SELECTION_REQUEST_POLICY)
         // Only fresh creation appends the descriptor and delegated policy after
         // the inherited marker; a cold resume replays those persisted events.
         if (inputs.composition.agentPreset !== undefined) {

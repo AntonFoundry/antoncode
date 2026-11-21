@@ -35,6 +35,12 @@ export type SubagentCatalogEvent =
     | { readonly version: 2; readonly mode: 'external'; readonly label?: string }
   )
 
+/** Parent-owned curation fact hiding one direct child from catalog listings. */
+export interface SubagentCatalogDismissEvent {
+  readonly childId: SessionId
+  readonly dismissedAt: number
+}
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
@@ -42,6 +48,11 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - versioned parent-owned catalog entry.
      */
     'subagent/catalog': SubagentCatalogEvent
+    /**
+     * A direct child hidden from the parent's catalog listings; its Session and history are kept.
+     * @param data - dismissed child and dismissal time.
+     */
+    'subagent/catalog/dismiss': SubagentCatalogDismissEvent
   }
 }
 
@@ -49,6 +60,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 export interface SubagentCatalogState {
   readonly inheritedEventCount: SessionLogOffset
   readonly head?: ChunkedList<SubagentCatalogEvent> | undefined
+  /** Own dismissed child ids in first-dismissal order; inherited facts are excluded. */
+  readonly dismissed: readonly SessionId[]
 }
 
 const sessionIdSchema = z.string() as unknown as z.ZodType<SessionId>
@@ -78,24 +91,30 @@ const viewSchema = z.array(z.union([
   oneShotCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: oneShotCatalogSchema.shape.childCreatedAt,
+    dismissed: z.literal(true).optional(),
   }),
   externalCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: externalCatalogSchema.shape.childCreatedAt,
+    dismissed: z.literal(true).optional(),
   }),
   continuableCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: continuableCatalogSchema.shape.childCreatedAt,
+    dismissed: z.literal(true).optional(),
   }),
   unknownCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: unknownCatalogSchema.shape.childCreatedAt,
+    dismissed: z.literal(true).optional(),
   }),
 ])) as z.ZodType<SubagentCatalogEntry[]>
 const stateSchema: z.ZodType<SubagentCatalogState> = z.object({
   inheritedEventCount: z.number().int().nonnegative() as unknown as z.ZodType<SessionLogOffset>,
   head: chunkedListSchema(eventDataSchema).optional(),
+  dismissed: z.array(sessionIdSchema),
 }).strict()
+const dismissEventSchema = z.object({ childId: sessionIdSchema, dismissedAt: z.number().int().nonnegative() }).strict()
 
 /**
  * Materialize complete and unknown-mode child identities from parent catalog events.
@@ -104,9 +123,10 @@ const stateSchema: z.ZodType<SubagentCatalogState> = z.object({
  */
 function subagentCatalogEntries(state: SubagentCatalogState): SubagentCatalogEntry[] {
   const entries: SubagentCatalogEntry[] = []
+  const dismissed = new Set(state.dismissed)
   for (const data of iterateChunkedList(state.head)) {
     const { version: _version, childId, childCreatedAt, ...descriptor } = data
-    entries.push({ id: childId, createdAt: childCreatedAt, ...descriptor })
+    entries.push({ id: childId, createdAt: childCreatedAt, ...descriptor, ...dismissed.has(childId) ? { dismissed: true as const } : {} })
   }
   return entries
 }
@@ -115,12 +135,17 @@ function subagentCatalogEntries(state: SubagentCatalogState): SubagentCatalogEnt
 export const subagentCatalogProjectionDefinition = {
   key: 'subagentCatalog',
   stateSchema,
-  init: (_header: SessionHeader, inheritedEventCount: SessionLogOffset) => ({ inheritedEventCount }),
+  init: (_header: SessionHeader, inheritedEventCount: SessionLogOffset): SubagentCatalogState => ({ inheritedEventCount, dismissed: [] }),
   apply: (state, event: SessionEvent) => {
-    if (event.type !== 'subagent/catalog' || event.seq < state.inheritedEventCount) return state
+    if (event.seq < state.inheritedEventCount) return state
+    if (event.type === 'subagent/catalog/dismiss') {
+      const { childId } = dismissEventSchema.parse(event.data)
+      return state.dismissed.includes(childId) ? state : { ...state, dismissed: [...state.dismissed, childId] }
+    }
+    if (event.type !== 'subagent/catalog') return state
     return { ...state, head: appendChunkedList(state.head, eventDataSchema.parse(event.data)) }
   },
-  stateVersion: 6,
+  stateVersion: 7,
   wire: { viewSchema, view: subagentCatalogEntries },
 } satisfies ProjectionDefinition<'subagentCatalog', SubagentCatalogState>
 
@@ -161,4 +186,13 @@ export function establishExternalCatalogChild(parent: Session, childId: SessionI
     mode: 'external',
     label,
   })
+}
+
+/**
+ * Hide one direct child from its parent's catalog listings without touching its Session.
+ * @param parent - durable direct parent receiving the curation fact.
+ * @param childId - direct child to hide.
+ */
+export function appendCatalogDismiss(parent: Session, childId: SessionId): void {
+  parent.append('subagent/catalog/dismiss', { childId, dismissedAt: Date.now() })
 }

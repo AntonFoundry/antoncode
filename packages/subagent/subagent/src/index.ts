@@ -45,6 +45,8 @@ import {
   rejectPrompt, validateControlRequest,
 } from './control.ts'
 import type {
+  SubagentCatalogDismissReceipt,
+  SubagentCatalogDismissRequest,
   SubagentDelivery,
   SubagentInterruptReceipt,
   SubagentPromptReceipt,
@@ -72,8 +74,10 @@ import { assertSubagentMaxDepth } from './depth.ts'
 import { createActivationObserver, createLifecycleEmitter } from './lifecycle.ts'
 import type { ActivationObserver, LifecycleEmitter } from './lifecycle.ts'
 import SubagentManager from './manager.ts'
+import { ManagedSubjects } from './managed-subject.ts'
 import { listChildren as listSubagentChildren, listDescendants as listSubagentDescendants } from './list-children.ts'
 import type { SubagentDescendantListEntry } from './list-children.ts'
+import { dismissCatalogChild as runCatalogDismissal } from './dismiss-child.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
 import type { SubagentCatalogEntry } from './projection-types.ts'
 import {
@@ -117,6 +121,7 @@ export type {
   OneShotSubagentDescriptorData,
   SubagentDescriptorData,
 } from './descriptor.ts'
+export { SUBAGENT_MODEL_SELECTION_REQUEST_POLICY } from './request-policy.ts'
 export { STRUCTURED_OUTPUT_TOOL } from './structured.ts'
 export { SubagentError } from './error.ts'
 export { assertSubagentMaxDepth, delegationDepthOf } from './depth.ts'
@@ -213,13 +218,17 @@ export class SubagentRuntime extends TypertRemoteService {
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
   })
   static inject = ['workingDirectory', 'sessionProjections']
-  private readonly continuationGuards = new Set<SubagentContinuationGuard>()
-  private continuationGuardRevision = 0
+  /** Stable process-local identity for service replacement checks. */
+  readonly identity: symbol = Symbol('subagents')
   private providers = new Map<string, SubagentProvider>()
   private readonly activationGuards = new Set<SubagentActivationGuard>()
   private activationGuardRevision = 0
-  private manager: SubagentManager | undefined
+  private readonly continuationGuards = new Set<SubagentContinuationGuard>()
+  private continuationGuardRevision = 0
   private readonly modelSwitchGuards = new Set<SubagentModelSwitchGuard>()
+  private readonly managedSubjects = new ManagedSubjects()
+  private manager: SubagentManager | undefined
+  private dismissTails = new Map<SessionId, Promise<void>>()
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
    * keys its carrier by this exact service instance, whose own context filter
@@ -239,6 +248,7 @@ export class SubagentRuntime extends TypertRemoteService {
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
         captureContinuation: (parent, childId) => this.captureContinuation(parent, childId),
+        registerManagedSubject: (owner, child, parent) => { this.managedSubjects.register(owner, child, parent) },
       }, () => this.config.maxActiveSubagents.get())
       this.manager = manager
       childCtx.effect(() => () => {
@@ -257,6 +267,15 @@ export class SubagentRuntime extends TypertRemoteService {
     await sessionProjections.register(subagentTimingProjectionDefinition)
     await sessionProjections.register(subagentIdentityProjectionDefinition)
     await sessionProjections.register(subagentOutcomeProjectionDefinition)
+  }
+
+  /**
+   * Read process-local identity for a local managed child.
+   * @param child - exact Agent object, not a Session id.
+   * @returns the direct parent captured at materialization, or undefined for an unmarked Agent.
+   */
+  managedRouteSubject(child: Agent): Agent | undefined {
+    return this.managedSubjects.parent(child)
   }
 
   /**
@@ -823,6 +842,37 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new RemoteError('gateway/internal', 'subagent interrupt failed', {}, { cause: error })
     }
     return { accepted: true }
+  }
+
+  /**
+   * Remote face of durable catalog dismissal: append one `subagent/catalog/dismiss`
+   * event to the parent Session so every catalog reader — the web picker and
+   * `list_agents` alike — stops listing the child. The child's own Session,
+   * its history, and continuation delivery stay untouched. The parent need not
+   * be live: a cold write handle appends through session persistence.
+   * Serialized per parent; an already-dismissed child resolves without writing.
+   * @param request - durable parent/child address.
+   * @returns the dismissal acknowledgement after durability.
+   * @throws {RemoteError} `gateway/bad-request` for an empty id,
+   *   `subagent/unauthorized` when the parent does not own the child,
+   *   otherwise `gateway/internal`.
+   */
+  @Remote('dismissCatalogChild')
+  dismissCatalogChild(request: SubagentCatalogDismissRequest): Promise<SubagentCatalogDismissReceipt> {
+    validateControlRequest('subagent.dismiss', request)
+    return this.enqueueDismissal(request.parentSessionId, () =>
+      runCatalogDismissal(this.ctx, request))
+  }
+
+  /** Serialize dismissal writes per parent Session; completed tails drop out. */
+  private enqueueDismissal<T>(parentSessionId: SessionId, operation: () => Promise<T>): Promise<T> {
+    const previous = this.dismissTails.get(parentSessionId) ?? Promise.resolve()
+    const result = previous.then(operation)
+    const tail = result.then(() => undefined, () => undefined)
+    this.dismissTails.set(parentSessionId, tail)
+    return result.finally(() => {
+      if (this.dismissTails.get(parentSessionId) === tail) this.dismissTails.delete(parentSessionId)
+    })
   }
 
   /**

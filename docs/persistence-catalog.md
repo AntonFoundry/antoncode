@@ -66,6 +66,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:step/end` | event | `e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05` | [`{ type: "step/end" }`](#persistence-type-sha256-e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05) |
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`{ type: "step/start" }`](#persistence-type-sha256-4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986) |
 | `event:subagent/catalog` | event | `53750b9abf61efb7992b0aadc3e247ec927449c63266df28230fd1139f5590ac` | [`{ type: "subagent/catalog" }`](#persistence-type-sha256-53750b9abf61efb7992b0aadc3e247ec927449c63266df28230fd1139f5590ac) |
+| `event:subagent/catalog/dismiss` | event | `519ec221efb16f162e65ff57bb09bdc9d50406e4a46e4291ecee8cb31e9a1d63` | [`{ type: "subagent/catalog/dismiss" }`](#persistence-type-sha256-519ec221efb16f162e65ff57bb09bdc9d50406e4a46e4291ecee8cb31e9a1d63) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`{ type: "subagent/descriptor" }`](#persistence-type-sha256-b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`{ type: "subagent/model-selection-policy" }`](#persistence-type-sha256-a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc) |
 | `event:system/message` | event | `69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1` | [`{ type: "system/message" }`](#persistence-type-sha256-69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1) |
@@ -991,7 +992,21 @@ Source: [`packages/core/session/src/types.ts:305`](../packages/core/session/src/
 'subagent/catalog': SubagentCatalogEvent
 ```
 
-Source: [`packages/subagent/subagent/src/catalog.ts:44`](../packages/subagent/subagent/src/catalog.ts)
+Source: [`packages/subagent/subagent/src/catalog.ts:50`](../packages/subagent/subagent/src/catalog.ts)
+
+<a id="subagentcatalogdismiss--log-only"></a>
+
+#### `subagent/catalog/dismiss` — log-only
+
+```ts persistence-catalog
+/**
+ * A direct child hidden from the parent's catalog listings; its Session and history are kept.
+ * @param data - dismissed child and dismissal time.
+ */
+'subagent/catalog/dismiss': SubagentCatalogDismissEvent
+```
+
+Source: [`packages/subagent/subagent/src/catalog.ts:55`](../packages/subagent/subagent/src/catalog.ts)
 
 <a id="subagentdescriptor--log-only"></a>
 
@@ -2780,6 +2795,14 @@ SHA-256: `bf16d2e98a7f13894ded2cffe5ce857bf473954a0e3c0ed9bc7739e2e1c7b78a`
 SHA-256: `44c8c77aa9aa100b0d74d2deee85474b29faa6eee0ac0f662f7abe9931ddd7f2`
 
 `"subagent/catalog"`
+
+<a id="persistence-type-sha256-e19ea6a4a2a47112cd4944d4ace7e744ae98b561c672bcf95c057cb714bb5a15"></a>
+
+### `"subagent/catalog/dismiss"`
+
+SHA-256: `e19ea6a4a2a47112cd4944d4ace7e744ae98b561c672bcf95c057cb714bb5a15`
+
+`"subagent/catalog/dismiss"`
 
 <a id="persistence-type-sha256-5ebce1317eacd2c148456627a09668e927ee15c204f0643f5ea76b46b54a2647"></a>
 
@@ -5123,6 +5146,23 @@ One of:
 - [`{ type: "text-delta" }`](#persistence-type-sha256-95080295115fbd83544520ba247b68a03790131f6a2eac323d388758cb542f65)
 - [`{ type: "finish" }`](#persistence-type-sha256-a2b49331716ba0a7078b026d145306a70eae64b7313c3e6204bd931e75ec3bb1)
 - [`{ type: "usage" }`](#persistence-type-sha256-f1a96afe7503ac1817de769cd0ba13d9b80111c7034c50106b3344ecc14cc515)
+
+<a id="persistence-type-sha256-b71a9e406bcaed0bd67d7a997d5d024ed8e4bedfc76f5a7c67850ebc94d742c8"></a>
+
+<a id="persistence-type-packagessubagentsubagentsrccatalogtssubagentcatalogdismissevent"></a>
+
+<a id="persistence-type-subagentcatalogdismissevent"></a>
+
+### `SubagentCatalogDismissEvent`
+
+SHA-256: `b71a9e406bcaed0bd67d7a997d5d024ed8e4bedfc76f5a7c67850ebc94d742c8`
+
+Sources: [`packages/subagent/subagent/src/catalog.ts:39`](../packages/subagent/subagent/src/catalog.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `childId` | required | `string` |
+| `dismissedAt` | required | `number` |
 
 <a id="persistence-type-sha256-f731ffe80810b0289b3e694d8f40af6f01865c02a622ee457be90ca808b66e87"></a>
 
@@ -9479,6 +9519,22 @@ SHA-256: `53750b9abf61efb7992b0aadc3e247ec927449c63266df28230fd1139f5590ac`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"subagent/catalog"` |
+
+<a id="persistence-type-sha256-519ec221efb16f162e65ff57bb09bdc9d50406e4a46e4291ecee8cb31e9a1d63"></a>
+
+<a id="persistence-type-eventsubagentcatalogdismiss"></a>
+
+### `{ type: "subagent/catalog/dismiss" }`
+
+SHA-256: `519ec221efb16f162e65ff57bb09bdc9d50406e4a46e4291ecee8cb31e9a1d63`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`SubagentCatalogDismissEvent`](#persistence-type-sha256-b71a9e406bcaed0bd67d7a997d5d024ed8e4bedfc76f5a7c67850ebc94d742c8) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"subagent/catalog/dismiss"` |
 
 <a id="persistence-type-sha256-b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5"></a>
 

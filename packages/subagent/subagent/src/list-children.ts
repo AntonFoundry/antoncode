@@ -66,7 +66,18 @@ export async function listChildren(
   parentSessionId: SessionId,
   signal?: AbortSignal,
 ): Promise<SubagentCatalogEntry[]> {
-  return (await observeCatalog(ctx, parentSessionId, signal)).entries
+  return (await observeCatalog(ctx, parentSessionId, signal)).entries.filter(entry => entry.dismissed !== true)
+}
+
+/**
+ * Read every catalog row, including dismissed ones, for dismissal validation.
+ * @param ctx - context carrying the Session query service.
+ * @param parentSessionId - Session whose catalog is read.
+ * @returns all direct-child rows in catalog event order.
+ * @throws {@link SubagentError} when query or catalog projection is unavailable.
+ */
+export async function observeCatalogEntries(ctx: Context, parentSessionId: SessionId): Promise<SubagentCatalogEntry[]> {
+  return (await observeCatalog(ctx, parentSessionId)).entries
 }
 
 /**
@@ -153,7 +164,8 @@ export async function listDescendants(
       throw error
     }
     assertListingNotCancelled(signal)
-    return children
+    // A dismissed child and its branch leave every listing; their Sessions are kept.
+    return { ...children, entries: children.entries.filter(entry => entry.dismissed !== true) }
   }
   const stack = (await readChildren(rootSessionId)).entries
     .map(entry => ({ entry, parentId: rootSessionId, depth: 1 }))
