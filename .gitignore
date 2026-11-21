@@ -104,3 +104,6 @@ packages/test-support/client-runtime/src/*.d.ts.map
 /command-code-session-*.md
 /command-code-session-*.html
 /kimi*_session*.md
+
+# SwiftPM build outputs (apps/anton-bridge/macos/AntonCore)
+apps/anton-bridge/macos/AntonCore/.build/

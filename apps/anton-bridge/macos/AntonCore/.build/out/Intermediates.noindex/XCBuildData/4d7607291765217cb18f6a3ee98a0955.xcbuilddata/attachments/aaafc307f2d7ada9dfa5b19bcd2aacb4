@@ -1,4 +1,0 @@
-module AntonCore {
-header "AntonCore-Swift.h"
-export *
-}
