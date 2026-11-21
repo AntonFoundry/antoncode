@@ -116,6 +116,12 @@ export interface ResumeTreeOptions {
   readonly scope: ResumeScope
   /** Ignore stalls whose turn began longer ago than this many milliseconds; omitted means no limit. */
   readonly maxAgeMs?: number
+  /**
+   * Attempt and elapsed-time budget of automatic restart recovery; honored only
+   * with scope `host-stop`. With this budget a pass also refuses children whose
+   * stalled turn holds a tool call without a recorded result.
+   */
+  readonly restartBudget?: RestartRecoveryBudget
   /** Cancellation checked between children and while reading catalogs. */
   readonly signal?: AbortSignal
 }
@@ -127,6 +133,95 @@ export type ResumeSkipReason =
   | 'not-host-stop'
   | 'too-old'
   | 'parent-not-live'
+  /** The host-stop chain already spent `maxAttempts`. */
+  | 'attempts-exhausted'
+  /** The host-stop chain began more than `maxElapsedMs` ago. */
+  | 'budget-elapsed'
+  /** The stalled turn started a tool call whose outcome was never recorded. */
+  | 'unknown-tool-outcome'
+
+/**
+ * Budget of automatic restart recovery, evaluated against the child's durable
+ * log only, so it carries across any number of host restarts.
+ *
+ * The host-stop chain is the trailing run of turns that ended open,
+ * `interrupted`, or `aborted` by disposal. Attempts spent are one per chain
+ * turn plus one per `llm/retry` or `llm/failover-attempt` event inside those
+ * turns; a pass resumes only while attempts spent stay below `maxAttempts`.
+ * Elapsed time is wall-clock time from the first chain turn's `turn/start` to
+ * the pass, so host downtime counts against `maxElapsedMs`.
+ */
+export interface RestartRecoveryBudget {
+  /** Attempts the whole chain may spend, counting the attempt this pass would start. */
+  readonly maxAttempts: number
+  /** Milliseconds after the chain began past which recovery stops. */
+  readonly maxElapsedMs: number
+}
+
+/** Outcome of checking one stalled child against a {@link RestartRecoveryBudget}. */
+export type RestartRecoveryVerdict =
+  | { readonly kind: 'resume'; readonly attemptsSpent: number; readonly elapsedMs: number }
+  | {
+    readonly kind: 'refuse'
+    readonly reason: 'attempts-exhausted' | 'budget-elapsed' | 'unknown-tool-outcome'
+    readonly attemptsSpent: number
+    readonly elapsedMs: number
+    /** Tool names whose call has no recorded result; empty unless `unknown-tool-outcome`. */
+    readonly unknownTools: readonly string[]
+  }
+
+const RETRY_ATTEMPT_EVENTS: ReadonlySet<string> = new Set(['llm/retry', 'llm/failover-attempt'])
+
+/** Whether a closed turn's ending is one a stopped host produces. */
+function hostStopEnding(event: SessionEvent & { type: 'turn/end' }): boolean {
+  const reason = event.data.reason
+  return reason.kind === 'interrupted' || (reason.kind === 'aborted' && reason.reason.kind === 'disposed')
+}
+
+/**
+ * Check a host-stopped child against the restart recovery budget.
+ * @param events - the child's own event suffix, oldest first, whose last turn is host-stopped.
+ * @param budget - attempt and elapsed-time limits.
+ * @param now - pass time in epoch milliseconds.
+ * @returns `resume`, or `refuse` with the limit or unknown tool outcome that stops recovery.
+ */
+export function assessRestartRecovery(
+  events: readonly SessionEvent[],
+  budget: RestartRecoveryBudget,
+  now: number,
+): RestartRecoveryVerdict {
+  let attemptsSpent = 0
+  let chainStart = now
+  let lastTurn = true
+  const pending = new Map<string, string>()
+  let index = events.length - 1
+  // The trailing turn is open (no turn/end) or host-stopped; walk turn by turn.
+  while (index >= 0) {
+    const tail = events[index]
+    if (tail?.type === 'turn/end' && !hostStopEnding(tail)) break
+    let turnStart = -1
+    for (let cursor = tail?.type === 'turn/end' ? index - 1 : index; cursor >= 0; cursor -= 1) {
+      const event = events[cursor]
+      if (event === undefined) continue
+      if (event.type === 'turn/start') { turnStart = cursor; break }
+      if (event.type === 'turn/end') break
+      if (RETRY_ATTEMPT_EVENTS.has(event.type)) attemptsSpent += 1
+      if (lastTurn && event.type === 'tool/result') pending.set(event.data.message.toolCallId, '')
+      if (lastTurn && event.type === 'tool/call' && !pending.has(event.data.callId)) pending.set(event.data.callId, event.data.name)
+    }
+    if (turnStart < 0) break
+    attemptsSpent += 1
+    chainStart = events[turnStart]?.time ?? chainStart
+    lastTurn = false
+    index = turnStart - 1
+  }
+  const elapsedMs = Math.max(0, now - chainStart)
+  const unknownTools = [...pending.values()].filter(name => name !== '')
+  if (unknownTools.length > 0) return { kind: 'refuse', reason: 'unknown-tool-outcome', attemptsSpent, elapsedMs, unknownTools }
+  if (attemptsSpent >= budget.maxAttempts) return { kind: 'refuse', reason: 'attempts-exhausted', attemptsSpent, elapsedMs, unknownTools }
+  if (elapsedMs > budget.maxElapsedMs) return { kind: 'refuse', reason: 'budget-elapsed', attemptsSpent, elapsedMs, unknownTools }
+  return { kind: 'resume', attemptsSpent, elapsedMs }
+}
 
 /** What one resume pass did. */
 export interface SubagentResumeReport {
@@ -136,6 +231,8 @@ export interface SubagentResumeReport {
   readonly skipped: readonly { readonly id: SessionId; readonly reason: ResumeSkipReason }[]
   /** Children whose delivery failed; the pass continues past each failure. */
   readonly failed: readonly { readonly id: SessionId; readonly message: string }[]
+  /** Children restart recovery refused because a tool call's outcome is unknown; each needs a human decision. */
+  readonly unknownToolOutcomes: readonly { readonly id: SessionId; readonly tools: readonly string[] }[]
 }
 
 /** The host message a resumed child receives: the same words a human would type. */
@@ -186,6 +283,7 @@ export async function resumeStalledDescendants(
   const resumed: SessionId[] = []
   const skipped: { id: SessionId; reason: ResumeSkipReason }[] = []
   const failed: { id: SessionId; message: string }[] = []
+  const unknownToolOutcomes: { id: SessionId; tools: readonly string[] }[] = []
   for (const entry of await listDescendants(ctx, root.id, signal)) {
     if (entry.kind !== 'child' || entry.mode !== 'continuable') continue
     if (signal.aborted) break
@@ -195,9 +293,11 @@ export async function resumeStalledDescendants(
       continue
     }
     let verdict: ChildTurnVerdict
+    let ownEvents: readonly SessionEvent[]
     try {
       using observation = await query.observeSession(id, { signal, projectionMode: 'none' })
-      verdict = classifyChildTurns(observation.events.slice(observation.inheritedEventCount))
+      ownEvents = observation.events.slice(observation.inheritedEventCount)
+      verdict = classifyChildTurns(ownEvents)
     } catch (error: unknown) {
       failed.push({ id, message: error instanceof Error ? error.message : String(error) })
       continue
@@ -214,6 +314,14 @@ export async function resumeStalledDescendants(
       skipped.push({ id, reason: 'too-old' })
       continue
     }
+    if (options.scope === 'host-stop' && options.restartBudget !== undefined) {
+      const budget = assessRestartRecovery(ownEvents, options.restartBudget, Date.now())
+      if (budget.kind === 'refuse') {
+        skipped.push({ id, reason: budget.reason })
+        if (budget.reason === 'unknown-tool-outcome') unknownToolOutcomes.push({ id, tools: budget.unknownTools })
+        continue
+      }
+    }
     const parent = agents.get(entry.parentId)
     if (parent === undefined) {
       skipped.push({ id, reason: 'parent-not-live' })
@@ -226,5 +334,5 @@ export async function resumeStalledDescendants(
       failed.push({ id, message: error instanceof Error ? error.message : String(error) })
     }
   }
-  return { resumed, skipped, failed }
+  return { resumed, skipped, failed, unknownToolOutcomes }
 }

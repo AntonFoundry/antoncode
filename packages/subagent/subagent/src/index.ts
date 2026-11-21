@@ -142,9 +142,10 @@ export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.t
 export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
-export { classifyChildTurns, RESUME_CONTINUATION_TEXT } from './resume-tree.ts'
+export { assessRestartRecovery, classifyChildTurns, RESUME_CONTINUATION_TEXT } from './resume-tree.ts'
 export type {
-  ChildTurnVerdict, ResumeScope, ResumeSkipReason, ResumeTreeOptions, SettledReason, StalledCause, SubagentResumeReport,
+  ChildTurnVerdict, RestartRecoveryBudget, RestartRecoveryVerdict, ResumeScope, ResumeSkipReason,
+  ResumeTreeOptions, SettledReason, StalledCause, SubagentResumeReport,
 } from './resume-tree.ts'
 
 /** Exact live ancestor Agent authorizing one control operation on a child. */
@@ -218,11 +219,20 @@ export interface Config {
   maxDepth: Volatile<number>
   /**
    * Whether loading a stored Session revives children the stopped host left
-   * mid-turn; defaults to `true`. Deliberately stopped children stay stopped.
+   * mid-turn; defaults to `false` (opt-in). Deliberately stopped and dismissed
+   * children stay stopped.
    */
   resumeOnRestart: Volatile<boolean>
   /** Oldest stall, in milliseconds, restart recovery still revives; defaults to 24 hours. */
   resumeOnRestartWindowMs: Volatile<number>
+  /**
+   * Attempts one host-stop chain may spend across restarts, counting recovery
+   * turns and recorded LLM retry and failover attempts; defaults to 8, the
+   * `llm-retry` failover default.
+   */
+  resumeOnRestartMaxAttempts: Volatile<number>
+  /** Wall-clock milliseconds from the chain's first turn, host downtime included, after which recovery stops; defaults to 1 hour. */
+  resumeOnRestartMaxElapsedMs: Volatile<number>
 }
 
 /** Named provider registry with managed activations, durable discovery, and local child messaging. */
@@ -230,8 +240,10 @@ export class SubagentRuntime extends TypertRemoteService {
   static Config = z.object({
     maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(1).volatile(),
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
-    resumeOnRestart: z.boolean().default(true).volatile(),
+    resumeOnRestart: z.boolean().default(false).volatile(),
     resumeOnRestartWindowMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(86_400_000).volatile(),
+    resumeOnRestartMaxAttempts: z.number().step(1).min(1).max(64).default(8).volatile(),
+    resumeOnRestartMaxElapsedMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(3_600_000).volatile(),
   })
   static inject = ['workingDirectory', 'sessionProjections']
   /** Stable process-local identity for service replacement checks. */
@@ -295,7 +307,14 @@ export class SubagentRuntime extends TypertRemoteService {
       const report = await this.resumeStalledChildren(agent, {
         scope: 'host-stop',
         maxAgeMs: this.config.resumeOnRestartWindowMs.get(),
+        restartBudget: {
+          maxAttempts: this.config.resumeOnRestartMaxAttempts.get(),
+          maxElapsedMs: this.config.resumeOnRestartMaxElapsedMs.get(),
+        },
       })
+      for (const { id, tools } of report.unknownToolOutcomes) {
+        this.ctx.logger.warn(`subagents: restart recovery left "${id}" stopped: tool call outcome unknown (${tools.join(', ')}); send the child a message to continue`)
+      }
       if (report.resumed.length > 0 || report.failed.length > 0) {
         this.ctx.logger.info(`subagents: restart recovery of "${agent.id}" resumed ${report.resumed.length}, failed ${report.failed.length}`)
       }
