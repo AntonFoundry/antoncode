@@ -190,6 +190,25 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
+  /// One reference from Anton's credentials document (`refs:` map, or the older
+  /// flat `KEY: value` layout). Mirrors the bridge's reader; returns nil when
+  /// the file or reference is absent or empty. The value is never logged.
+  private func credentialRef(_ name: String, in file: URL) -> String? {
+    guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+    let pattern = "^[ \\t]*" + NSRegularExpression.escapedPattern(for: name) + ":[ \\t]*(.*)$"
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]),
+          let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+          let range = Range(match.range(at: 1), in: text) else { return nil }
+    var value = text[range].trimmingCharacters(in: .whitespaces)
+    if let quote = value.first, quote == "\"" || quote == "'", value.count >= 2, value.last == quote {
+      value = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+    } else if let hash = value.range(of: #"\s+#.*$"#, options: .regularExpression) {
+      value.removeSubrange(hash)
+      value = value.trimmingCharacters(in: .whitespaces)
+    }
+    return value.isEmpty ? nil : value
+  }
+
   /// Start the built-in c0ntext memory engine from the bundled c0ntext.app.
   /// The engine runs on loopback port 8090 with the user's data directory.
   private func launchC0ntextEngine() {
@@ -254,6 +273,13 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         .replacingOccurrences(of: "=", with: "")
       environment["C0NTEXT_API_KEY"] = apiKey
       c0ntextApiKey = apiKey
+    }
+    // Hosted embedding/rerank models (NVIDIA NIM) are enabled by the same key the
+    // user already gave Anton for its NVIDIA provider; without one the engine
+    // stays on its bundled local models. An existing environment value wins.
+    if (environment["NVIDIA_API_KEY"] ?? "").isEmpty,
+       let key = credentialRef("NVIDIA_API_KEY", in: support.appendingPathComponent("dsh/.credentials.yaml")) {
+      environment["NVIDIA_API_KEY"] = key
     }
     process.environment = environment
 
