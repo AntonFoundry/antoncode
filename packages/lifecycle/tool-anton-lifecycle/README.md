@@ -9,7 +9,7 @@ English
 
 ## Summary
 
-Inspect Anton runtime health and request start, stop, or restart through the Anton Bridge supervisor. Each operation has a bounded HTTP request and reports transport failures. Stop and restart terminate the calling runtime when accepted, so they may end the model turn without a normal result.
+Inspect Anton runtime health and request start, stop, or restart through the Anton Bridge supervisor. Each operation has a bounded HTTP request and reports transport failures. Stop and restart terminate the calling runtime when they run, so they may end the model turn without a normal result; while other work runs in any workspace they wait instead.
 
 ## Table of Contents
 
@@ -28,6 +28,8 @@ Model-facing lifecycle controls for an Anton deployment. The plugin registers `a
 ## What it does
 
 The bridge owns the harness child process and the local c0ntext engine. This package does not spawn or supervise either service itself. `anton_status` reports health, `anton_start` starts the runtime, and `anton_stop` / `anton_restart` ask the supervisor to terminate the current runtime process. Stop and restart intentionally end the current model turn when the bridge carries them out; a rendered result normally means the request was refused or the bridge became unreachable.
+
+Stop and restart never kill other running work. The bridge asks the Harness what runs in every workspace (turns, subagents, background jobs; see the [activity report](../../api/workspace-controller/README.md#activity-report)) and, when anything does, queues the change and answers at once, so the tool returns `status: "waiting"` with what it waits on instead of ending the turn. The queued change runs by itself when nothing runs, gives up after `wait_seconds` (default 600) with a user notification, and is visible as `pending_change` in `anton_status`. The calling session names itself, so its own running turn does not block the change it asked for; its own background jobs do. `wait_seconds: 0` refuses instead of queueing, and `force: true` proceeds over running work and kills it, which the tool description reserves for an explicit user request.
 
 The endpoint defaults to `http://127.0.0.1:3742`. `bridgeEndpointEnv` defaults to `ANTON_BRIDGE_ENDPOINT`, and a non-empty environment value overrides `bridgeEndpoint`. Registration fails loudly for a non-HTTP(S) endpoint. Each tool has its own timeout and propagates the caller's cancellation signal.
 
@@ -59,7 +61,7 @@ This is a named function plugin exporting `name`, `inject`, `Config`, and `apply
 
 #### What the model sees
 
-The four tool schemas and model-facing descriptions are generated in the [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-anton-lifecycle). The tools take no arguments and return the bridge's structured JSON payload.
+The four tool schemas and model-facing descriptions are generated in the [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-anton-lifecycle). `anton_status` and `anton_start` take no arguments; `anton_stop` and `anton_restart` take optional `force` and `wait_seconds`. All return the bridge's structured JSON payload.
 
 #### Token effect
 
@@ -73,7 +75,7 @@ The schema prefix remains stable while endpoint and enablement policy are unchan
 
 #### What the model sees
 
-Successful status/start calls return the bridge's JSON result. Stop/restart may terminate the caller before a result can be rendered; refusal, timeout, or an unreachable bridge produces an explicit diagnostic rather than a false success.
+Successful status/start calls return the bridge's JSON result. Stop/restart answer `status: "waiting"` when running work holds them back, and otherwise may terminate the caller before a result can be rendered; refusal, timeout, or an unreachable bridge produces an explicit diagnostic rather than a false success.
 
 #### Token effect
 

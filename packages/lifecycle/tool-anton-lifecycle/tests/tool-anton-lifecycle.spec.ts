@@ -53,6 +53,7 @@ function stubExec(): ToolRunContext {
 
 interface RegisteredTool {
   name: string
+  description: string
   execute: (args: unknown, exec: ToolRunContext) => Promise<unknown>
 }
 
@@ -158,5 +159,57 @@ describe('self-terminating calls', () => {
     })
     const [, , , restart] = register({ bridgeEndpoint: base })
     await expect(restart!.execute({}, stubExec())).rejects.toThrow('refused')
+  })
+})
+
+describe('gated stop and restart', () => {
+  const asAgent = (id: string): ToolRunContext => Object.assign(stubExec(), { agent: { id } })
+
+  it.each([
+    { name: 'anton_stop', index: 2, path: '/bridge/api/harness/stop' },
+    { name: 'anton_restart', index: 3, path: '/bridge/api/harness/restart' },
+  ])('$name names the calling session and forwards force and wait', async ({ index, path }) => {
+    const { base, requests } = await startBridge(OK_JSON)
+    const tool = register({ bridgeEndpoint: base })[index]!
+    await tool.execute({}, asAgent('session-1'))
+    await tool.execute({ force: true, wait_seconds: 90 }, asAgent('session-1'))
+    await tool.execute({ wait_seconds: 0 }, stubExec())
+    expect(requests.map(request => request.path)).toEqual([
+      `${path}?caller=session-1`,
+      `${path}?caller=session-1&force=true&waitMs=90000`,
+      `${path}?waitMs=0`,
+    ])
+  })
+
+  it.each([
+    { name: 'anton_stop', index: 2 },
+    { name: 'anton_restart', index: 3 },
+  ])('$name returns the bridge waiting answer instead of claiming success', async ({ index }) => {
+    const waiting = { status: 'waiting', pending_change: { action: 'restart', waitingOn: '2 turns running in "api"' } }
+    const { base } = await startBridge((_request, response) => {
+      response.writeHead(202, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(waiting))
+    })
+    const tool = register({ bridgeEndpoint: base })[index]!
+    await expect(tool.execute({}, stubExec())).resolves.toEqual(waiting)
+  })
+
+  it.each([2, 3])('a busy refusal throws with the bridge detail', async (index) => {
+    const { base } = await startBridge((_request, response) => {
+      response.writeHead(409, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: 'harness_busy', detail: '1 job running' }))
+    })
+    const tool = register({ bridgeEndpoint: base })[index]!
+    await expect(tool.execute({ wait_seconds: 0 }, stubExec())).rejects.toThrow('1 job running')
+  })
+
+  it('tells the model a restart may wait and that force kills work', () => {
+    const descriptions = register({})
+      .filter(tool => tool.name === 'anton_stop' || tool.name === 'anton_restart')
+    for (const { description } of descriptions) {
+      expect(description).toContain('"waiting"')
+      expect(description).toContain('wait_seconds')
+      expect(description).toContain('`force`')
+    }
   })
 })

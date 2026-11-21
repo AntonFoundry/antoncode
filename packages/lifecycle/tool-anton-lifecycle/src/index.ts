@@ -6,7 +6,9 @@
  *
  * `anton_stop` and `anton_restart` terminate the very process executing the call, so their
  * contracts state the self-termination semantics explicitly: the current turn ends mid-call and
- * only refusal or delay produces a rendered result.
+ * only refusal or delay produces a rendered result. They never kill other running work: while
+ * turns, subagents or background jobs run in any workspace the bridge queues the change behind
+ * them, and the call returns a `waiting` result at once.
  *
  * @module @deepseek-ai/dsh-tool-anton-lifecycle
  */
@@ -85,11 +87,11 @@ type BridgePayload = Record<string, JsonValue>
 /**
  * Render one bridge payload as its verbatim JSON text. The payloads are already compact,
  * model-oriented status objects produced by the bridge, so no reshaping happens here.
- * @param _args - unused; these tools take no arguments.
+ * @param _args - unused; the payload is rendered the same whatever the call asked.
  * @param value - the parsed bridge response.
  * @returns one text block carrying the payload's JSON.
  */
-function renderPayload(_args: Record<string, never>, value: Record<string, JsonValue>): { type: 'text'; text: string }[] {
+function renderPayload(_args: object, value: Record<string, JsonValue>): { type: 'text'; text: string }[] {
   return [{ type: 'text', text: JSON.stringify(value) }]
 }
 
@@ -119,6 +121,41 @@ async function bridgeRequest(base: string, path: string, method: 'GET' | 'POST',
 /** The shared output schema: every tool returns whatever structured status JSON the bridge produced. */
 const BRIDGE_OUTPUT = { type: 'object', additionalProperties: true } as const
 
+/** How a stop or restart treats work running in other sessions. */
+interface GatedArgs {
+  readonly force?: boolean
+  readonly wait_seconds?: number
+}
+
+/**
+ * Build the bridge path for a gated change. The calling session is named so its own running
+ * turn does not block the change it asked for; its background jobs and other sessions still do.
+ * @param action - which change.
+ * @param args - the model's force and wait choices.
+ * @param exec - execution context naming the calling agent.
+ * @returns the control path with its query.
+ */
+function gatedPath(action: 'stop' | 'restart', args: GatedArgs, exec: ToolRunContext): string {
+  const query = new URLSearchParams()
+  const caller = exec.agent?.id
+  if (caller !== undefined) query.set('caller', caller)
+  if (args.force === true) query.set('force', 'true')
+  if (args.wait_seconds !== undefined) query.set('waitMs', String(Math.round(args.wait_seconds * 1000)))
+  return `/bridge/api/harness/${action}${query.size === 0 ? '' : `?${query.toString()}`}`
+}
+
+/** The model-facing schema shared by `anton_stop` and `anton_restart`. */
+const GATED_PARAMETERS = {
+  force: {
+    type: 'boolean',
+    description: 'Proceed now even though other turns, subagents or background jobs are running, killing them. Only when the user explicitly said to force it.',
+  },
+  wait_seconds: {
+    type: 'number',
+    description: 'How long the bridge keeps the change queued behind running work, in seconds (default 600). 0 refuses instead of queueing.',
+  },
+} as const
+
 /**
  * Execute `anton_status`: report bridge, harness, and engine health verbatim.
  * @param config - deployment configuration supplying the endpoint.
@@ -145,17 +182,19 @@ async function startExecute(config: Config, exec: ToolRunContext): Promise<Bridg
  * the bridge stops THIS process mid-call — so the response path below only renders when the stop
  * was refused (externally managed, bridge down).
  * @param config - deployment configuration supplying the endpoint.
+ * @param args - the model's force and wait choices.
  * @param exec - execution context providing the caller's cancellation signal.
- * @returns a refusal note when readable; normally the process dies before any return.
+ * @returns `waiting` when queued behind running work, a refusal note when readable; otherwise the process dies before any return.
  */
-async function stopExecute(config: Config, exec: ToolRunContext): Promise<BridgePayload> {
+async function stopExecute(config: Config, args: GatedArgs, exec: ToolRunContext): Promise<BridgePayload> {
   // Deliberately not routed through bridgeRequest: a refused stop must throw loud, while our own
   // death mid-fetch surfaces as a network error that still means the stop was carried out.
   const base = endpoint(config)
   try {
-    const response = await fetch(`${base}/bridge/api/harness/stop`, { method: 'POST', signal: AbortSignal.any([exec.signal, AbortSignal.timeout(TIMEOUT_MS.stop)]) })
+    const response = await fetch(`${base}${gatedPath('stop', args, exec)}`, { method: 'POST', signal: AbortSignal.any([exec.signal, AbortSignal.timeout(TIMEOUT_MS.stop)]) })
     if (!response.ok) throw new Error(`Anton Bridge refused the stop (${response.status}): ${await response.text()}`)
-    return { status: 'stopped', result: await response.json() as BridgePayload }
+    const result = await response.json() as BridgePayload
+    return result.status === 'waiting' ? result : { status: 'stopped', result }
   } catch (error: unknown) {
     if (error instanceof Error && error.message.startsWith('Anton Bridge refused')) throw error
     return { status: 'stop_requested', detail: error instanceof Error ? error.message : String(error) }
@@ -166,16 +205,15 @@ async function stopExecute(config: Config, exec: ToolRunContext): Promise<Bridge
  * Execute `anton_restart`: cycle the harness so freshly deployed code takes effect. As with
  * `anton_stop`, the bridge terminates THIS process mid-call; only refusal or delay renders.
  * @param config - deployment configuration supplying the endpoint.
+ * @param args - the model's force and wait choices.
  * @param exec - execution context providing the caller's cancellation signal.
- * @returns the post-restart status when the call somehow completes; usually never returns.
+ * @returns `waiting` when queued behind running work, the post-restart status when the call somehow completes; usually never returns.
  */
-async function restartExecute(config: Config, exec: ToolRunContext): Promise<BridgePayload> {
+async function restartExecute(config: Config, args: GatedArgs, exec: ToolRunContext): Promise<BridgePayload> {
   const base = endpoint(config)
   try {
-    return {
-      status: 'restarted',
-      result: await bridgeRequest(base, '/bridge/api/harness/restart', 'POST', exec.signal, TIMEOUT_MS.restart),
-    }
+    const result = await bridgeRequest(base, gatedPath('restart', args, exec), 'POST', exec.signal, TIMEOUT_MS.restart)
+    return result.status === 'waiting' ? result : { status: 'restarted', result }
   } catch (error: unknown) {
     // Expected outcome: our own process died mid-request. A refusal throws inside bridgeRequest
     // with the "refused" prefix, so it re-throws below instead of masquerading as success.
@@ -220,22 +258,22 @@ export function apply(ctx: Context, config: Config): void {
   if (config.stopToolEnabled !== false) {
     ctx.tools.register(defineTool({
       name: 'anton_stop',
-      description: 'Shut down the agent runtime service. WARNING: you ARE that process — calling this ends your current turn and conversation immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task.',
-      parameters: {},
+      description: 'Shut down the agent runtime service. WARNING: you ARE that process — once it runs, your current turn and conversation end immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the stop is queued behind them and this call returns status "waiting" with what it waits on; it then runs by itself when they finish, or gives up after wait_seconds (default 600). `force` proceeds over running work and kills it: use it only when the user explicitly says so.',
+      parameters: GATED_PARAMETERS,
       output: { schema: BRIDGE_OUTPUT, render: renderPayload },
       isConcurrencySafe: () => false,
-      execute: (_args, exec) => stopExecute(config, exec),
+      execute: (args, exec) => stopExecute(config, args, exec),
     }))
   }
 
   if (config.restartToolEnabled !== false) {
     ctx.tools.register(defineTool({
       name: 'anton_restart',
-      description: 'Restart the agent runtime service so freshly deployed code takes effect. Call this ONLY after a build/deploy step completed (e.g. a plugin or bundle was rebuilt), never mid-task: it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per deployment.',
-      parameters: {},
+      description: 'Restart the agent runtime service so freshly rebuilt code takes effect. Call this ONLY after a build step completed (e.g. a plugin or bundle was rebuilt), never mid-task: once it runs it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per rebuild. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the restart is queued behind them and this call returns status "waiting" with what it waits on, without restarting yet. The restart then runs by itself when they finish, or gives up after wait_seconds (default 600) and notifies the user. After a "waiting" result, finish your turn and stop your own background jobs so it can proceed; do not call again. `force` restarts now and kills the running work: use it only when the user explicitly says so.',
+      parameters: GATED_PARAMETERS,
       output: { schema: BRIDGE_OUTPUT, render: renderPayload },
       isConcurrencySafe: () => false,
-      execute: (_args, exec) => restartExecute(config, exec),
+      execute: (args, exec) => restartExecute(config, args, exec),
     }))
   }
 }
