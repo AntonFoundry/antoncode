@@ -1,5 +1,6 @@
 import Cocoa
 import Security
+import ServiceManagement
 import UserNotifications
 
 @main
@@ -56,6 +57,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var stopItem: NSMenuItem?
   private var restartItem: NSMenuItem?
   private var recoveryItem: NSMenuItem?
+  private var loginItem: NSMenuItem?
   private var pollTimer: Timer?
   private var harnessState: HarnessState = .transitioning
   private var consecutivePollFailures = 0
@@ -695,7 +697,33 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuWillOpen(_ menu: NSMenu) {
+    refreshLaunchAtLoginItem()
     refreshHarnessState()
+  }
+
+  /// Whether macOS will start Anton at login. `.requiresApproval` means the
+  /// user registered it but still has to allow it in System Settings, so it
+  /// is shown as off with a hint rather than as a working login item.
+  private func refreshLaunchAtLoginItem() {
+    let status = SMAppService.mainApp.status
+    loginItem?.state = status == .enabled ? .on : .off
+    loginItem?.toolTip = status == .requiresApproval
+      ? "Allow Anton in System Settings > General > Login Items" : nil
+  }
+
+  @objc private func toggleLaunchAtLogin() {
+    let service = SMAppService.mainApp
+    do {
+      if service.status == .enabled {
+        try service.unregister()
+      } else {
+        try service.register()
+        if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+      }
+    } catch {
+      showError("Anton could not change its login item: \(error.localizedDescription)")
+    }
+    refreshLaunchAtLoginItem()
   }
 
   @objc private func quitAnton() {
@@ -737,6 +765,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let openLog = NSMenuItem(title: "Open bridge.log", action: #selector(openBridgeLog), keyEquivalent: "")
     openLog.target = self
     menu.addItem(openLog)
+    let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+    login.target = self
+    menu.addItem(login)
+    loginItem = login
     menu.addItem(NSMenuItem.separator())
     let quit = NSMenuItem(title: "Quit Anton", action: #selector(quitAnton), keyEquivalent: "q")
     quit.target = self
