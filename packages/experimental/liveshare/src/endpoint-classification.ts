@@ -254,6 +254,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'subagents/dismissCatalogChild': 'owner-only', // owner subagent catalog curation
   'subagents/interruptByParent': 'owner-only', // owner subagents
   'subagents/prompt': 'owner-only', // owner subagents
+  'subagents/resumeStalled': 'owner-only', // owner subagents
 
   // Owner share management stays on the owner's own page; a `share-viewer` Peer is refused first.
   'liveshareShares/audit': 'owner-only',

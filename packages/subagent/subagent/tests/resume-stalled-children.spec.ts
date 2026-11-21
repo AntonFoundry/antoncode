@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -15,7 +16,7 @@ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-j
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import { textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import SubagentRuntime, { classifyChildTurns } from '../src/index.ts'
+import SubagentRuntime, { classifyChildTurns, SubagentError } from '../src/index.ts'
 import type { ChildTurnVerdict, ResumeTreeOptions, SubagentResumeReport } from '../src/index.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
@@ -421,5 +422,86 @@ describe('restart recovery', () => {
     await booted.ctx.agents.resume({ resumeSessionId: SessionId('parent'), agentOptions: { provider: 'mock', model: 'mock' } })
     await vi.waitFor(() => { expect(warnings.join(' ')).toContain('restart recovery of "parent" skipped') })
     expect(booted.ctx.agents.get(SessionId('parent'))).toBeDefined()
+  })
+})
+
+describe('subagents.resumeStalled Remote', () => {
+  async function failure(operation: Promise<unknown>): Promise<RemoteError> {
+    const error = await operation.then(() => undefined, (thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(RemoteError)
+    return error as RemoteError
+  }
+
+  it('answers with the resumed, skipped, and failed children and nothing else', async () => {
+    const booted = await boot()
+    const { ctx, parent, adapter } = booted
+    adapter.hangOn.add('hang by user')
+    const finished = await start(booted, 'finish quickly')
+    const failed = await start(booted, 'fail now')
+    const byUser = await start(booted, 'hang by user')
+    await vi.waitFor(() => { expect(adapter.prompts).toHaveLength(3) })
+    ctx.subagents.interrupt(byUser.childId, { kind: 'user', parentSessionId: parent.id })
+    for (const child of [finished, failed, byUser]) await settled(booted, child.childId)
+
+    const receipt = await ctx.subagents.resumeStalled(parent.id)
+
+    expect(Object.keys(receipt).sort()).toEqual(['failed', 'resumed', 'skipped'])
+    expect(receipt.resumed).toEqual([failed.childId])
+    expect(receipt.failed).toEqual([])
+    expect(Object.fromEntries(receipt.skipped.map(entry => [entry.id, entry.reason]))).toEqual({
+      [finished.childId]: 'completed',
+      [byUser.childId]: 'user-stopped',
+    })
+  })
+
+  it('is idempotent: a second press starts nothing twice', async () => {
+    const booted = await boot()
+    const { ctx, parent, adapter } = booted
+    const failed = await start(booted, 'fail now')
+    await settled(booted, failed.childId)
+
+    const [first, second] = await Promise.all([ctx.subagents.resumeStalled(parent.id), ctx.subagents.resumeStalled(parent.id)])
+
+    expect([...first.resumed, ...second.resumed]).toEqual([failed.childId])
+    await vi.waitFor(async () => {
+      const events = (await loadStoredSession(ctx.sessionPersistence, failed.childId)).events
+      expect(events.at(-1)?.type).toBe('turn/end')
+    })
+    const third = await ctx.subagents.resumeStalled(parent.id)
+    expect(third.resumed).toEqual([])
+    expect(adapter.prompts.filter(prompt => prompt === 'continue')).toHaveLength(1)
+  })
+
+  it('has nothing to resume for a session without stalled children', async () => {
+    const booted = await boot()
+    expect(await booted.ctx.subagents.resumeStalled(booted.parent.id)).toEqual({ resumed: [], skipped: [], failed: [] })
+  })
+
+  it('rejects an empty id as a bad request', async () => {
+    const { ctx } = await boot()
+    expect((await failure(ctx.subagents.resumeStalled(SessionId('')))).code).toBe('gateway/bad-request')
+  })
+
+  it('refuses a session no live Agent carries', async () => {
+    const { ctx } = await boot()
+    const error = await failure(ctx.subagents.resumeStalled(SessionId('nobody')))
+    expect(error.code).toBe('subagent/parent-unavailable')
+    expect(error.details).toEqual({ parentSessionId: 'nobody' })
+  })
+
+  it('maps a stale live Agent to unauthorized and anything else to an internal failure', async () => {
+    const { ctx, parent } = await boot()
+    const resume = vi.spyOn(ctx.subagents, 'resumeStalledChildren')
+    resume.mockRejectedValueOnce(new SubagentError('stale', 'UNAUTHORIZED'))
+    expect((await failure(ctx.subagents.resumeStalled(parent.id))).code).toBe('subagent/unauthorized')
+    resume.mockRejectedValueOnce(new Error('disk gone'))
+    const internal = await failure(ctx.subagents.resumeStalled(parent.id))
+    expect(internal.code).toBe('gateway/internal')
+    expect(internal.message).not.toContain('disk gone')
+  })
+
+  it('reports a deployment without the session query as an internal failure', async () => {
+    const { ctx, parent } = await boot({ sessionQuery: false })
+    expect((await failure(ctx.subagents.resumeStalled(parent.id))).code).toBe('gateway/internal')
   })
 })

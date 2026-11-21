@@ -52,6 +52,7 @@ import type {
   SubagentPromptReceipt,
   SubagentPromptRequest,
   SubagentPromptRequestId,
+  SubagentResumeStalledReceipt,
 } from './control-types.ts'
 import type {
   ContinuableCreateRequest,
@@ -930,6 +931,46 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new RemoteError('gateway/internal', 'subagent interrupt failed', {}, { cause: error })
     }
     return { accepted: true }
+  }
+
+  /**
+   * Remote face of {@link resumeStalledChildren}: the one control a human
+   * presses to revive every stalled continuable descendant of a live session,
+   * instead of sending `continue` to each child. It delivers exactly what that
+   * message would, leaves running, finished, and deliberately stopped children
+   * alone, and is safe to call repeatedly: an overlapping call sees the first
+   * call's effects and starts nothing twice.
+   * @param sessionId - live session whose descendants are revived.
+   * @returns the resumed, skipped, and failed children.
+   * @throws {RemoteError} `gateway/bad-request` for an empty id,
+   *   `subagent/parent-unavailable` when no live Agent carries the session,
+   *   `subagent/unauthorized` when the live Agent is stale, otherwise `gateway/internal`.
+   */
+  @Remote('resumeStalled')
+  async resumeStalled(sessionId: SessionId): Promise<SubagentResumeStalledReceipt> {
+    validateControlRequest('subagent.resumeStalled', { sessionId })
+    const root = this.ctx.get('agents')?.get(sessionId)
+    if (root === undefined) {
+      throw new RemoteError(
+        'subagent/parent-unavailable',
+        `session "${sessionId}" is not live`,
+        { parentSessionId: sessionId },
+      )
+    }
+    try {
+      const { resumed, skipped, failed } = await this.resumeStalledChildren(root, { scope: 'all-stalled' })
+      return { resumed, skipped, failed }
+    } catch (error: unknown) {
+      if (error instanceof SubagentError && error.code === 'UNAUTHORIZED') {
+        throw new RemoteError(
+          'subagent/unauthorized',
+          'session is no longer the live Agent',
+          { childSessionId: sessionId },
+          { cause: error },
+        )
+      }
+      throw new RemoteError('gateway/internal', 'resuming stalled subagents failed', {}, { cause: error })
+    }
   }
 
   /**

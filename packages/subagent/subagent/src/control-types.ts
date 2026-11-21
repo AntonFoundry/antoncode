@@ -132,6 +132,20 @@ export interface SubagentInterruptReceipt {
 }
 
 /**
+ * Outcome of resuming the stalled descendants of one session in a single pass.
+ * A child the user or an ancestor stopped on purpose is reported as skipped,
+ * never resumed.
+ */
+export interface SubagentResumeStalledReceipt {
+  /** Children that accepted the continuation, in catalog pre-order. */
+  readonly resumed: readonly SessionId[]
+  /** Children left alone; `reason` is the host's classification (for example `running`, `completed`, `user-stopped`). */
+  readonly skipped: readonly { readonly id: SessionId; readonly reason: string }[]
+  /** Children that could not take the continuation; the pass continued past each. */
+  readonly failed: readonly { readonly id: SessionId; readonly message: string }[]
+}
+
+/**
  * Failure details the control surface answers with. Prompts and interrupts
  * share these failures with the Client Remote result.
  */
