@@ -14591,6 +14591,19 @@ importers:
         specifier: 4.4.3
         version: 4.4.3
 
+  packages/mcp/mcp-memory-server:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.31.0
+        version: 1.31.0(supports-color@9.4.0)(zod@4.4.3)
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
   packages/mcp/mcp-resources:
     dependencies:
       '@deepseek-ai/dsh-util-values':

@@ -16,6 +16,7 @@ export interface ProductPackagePolicy {
  * Optional integrations may be reached by an optional bundle without becoming default capabilities.
  */
 export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolicy>> = {
+  'packages/mcp/mcp-memory-server': { category: 'optional', reason: 'stdio MCP server launched directly by external coding agents, never mounted as a dsh profile runtime row' },
   'packages/context/resume-note': { category: 'optional', reason: 'Opt-in crash-resume notice enabled by a profile row.' },
   'packages/interaction/tool-agent-queue': { category: 'optional', reason: 'Model tools mounted by an agent preset beside the queue service.' },
   'packages/web/web-search-browser': { category: 'optional', reason: 'Browser search provider selected instead of an API provider.' },
