@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  createBusyReader, describeBusy, HarnessChangeGate, parseBusyReport,
+  createBusyReader, DEFAULT_CHANGE_WAIT_MS, describeBusy, HarnessChangeGate, MAX_CHANGE_WAIT_MS, parseBusyReport, parseGateOptions,
   type BusyRead, type BusyReport,
 } from '../src/busy-guard.ts'
 
@@ -11,6 +11,25 @@ const busy = (counts: Record<string, number> = { turn: 2, job: 1 }): BusyReport 
   counts,
   workspaces: [{ id: 'w1', title: 'api', path: '/work/api', sessions: [{ sessionId: 's1', activity: [{ kind: 'turn' }] }] }],
   unattributed: [],
+})
+
+describe('parseGateOptions', () => {
+  const parse = (query: string) => parseGateOptions(new URLSearchParams(query))
+
+  it('waits the default time, does not force, and names no caller unless asked', () => {
+    expect(parse('')).toEqual({ force: false, waitMs: DEFAULT_CHANGE_WAIT_MS })
+    expect(parse('caller=s1&force=true')).toEqual({ force: true, waitMs: DEFAULT_CHANGE_WAIT_MS, caller: 's1' })
+    expect(parse('force=1').force).toBe(true)
+    expect(parse('force=yes').force).toBe(false)
+    expect(parse('caller=')).not.toHaveProperty('caller')
+  })
+
+  it('takes a bounded wait, where zero refuses instead of waiting, and ignores a malformed one', () => {
+    expect(parse('waitMs=0').waitMs).toBe(0)
+    expect(parse('waitMs=5000').waitMs).toBe(5000)
+    expect(parse('waitMs=999999999').waitMs).toBe(MAX_CHANGE_WAIT_MS)
+    for (const bad of ['waitMs=-1', 'waitMs=soon', 'waitMs=Infinity']) expect(parse(bad).waitMs).toBe(DEFAULT_CHANGE_WAIT_MS)
+  })
 })
 
 describe('describeBusy', () => {

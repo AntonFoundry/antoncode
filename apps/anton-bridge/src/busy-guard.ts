@@ -157,6 +157,27 @@ export interface GateOptions {
   readonly caller?: string
 }
 
+/** Default for how long a restart or stop waits behind running work. */
+export const DEFAULT_CHANGE_WAIT_MS = 10 * 60_000
+/** Ceiling a caller may ask for. */
+export const MAX_CHANGE_WAIT_MS = 60 * 60_000
+
+/**
+ * Read how the caller wants running work handled from the request query:
+ * `force=true` proceeds over it, `waitMs=<n>` bounds the wait (0 refuses
+ * instead of waiting), `caller=<sessionId>` names the asking session so its
+ * own turn does not block the change.
+ * @param query - the request's query parameters.
+ * @returns gate options with the default wait applied; a malformed `waitMs` falls back to the default.
+ */
+export function parseGateOptions(query: URLSearchParams): GateOptions {
+  const force = query.get('force')
+  const requested = Number(query.get('waitMs') ?? DEFAULT_CHANGE_WAIT_MS)
+  const waitMs = Number.isFinite(requested) && requested >= 0 ? Math.min(requested, MAX_CHANGE_WAIT_MS) : DEFAULT_CHANGE_WAIT_MS
+  const caller = query.get('caller')
+  return { force: force === 'true' || force === '1', waitMs, ...caller === null || caller === '' ? {} : { caller } }
+}
+
 /** What the gate did with a request. */
 export type GateResult<T> =
   | { readonly kind: 'ran'; readonly value: T }

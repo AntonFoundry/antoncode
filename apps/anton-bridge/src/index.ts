@@ -9,6 +9,8 @@ import { isDesktopPath, lanChallengeResponse, lanDecision, readLanAccess } from 
 import { removeObsoleteToolsRow, upsertDesktopToolsRow } from './profile-migration.ts'
 import { NativeChallengeInbox } from './consent-challenges.ts'
 import { signForwardedMailRequest } from './consent-forward.ts'
+import { createBusyReader, HarnessChangeGate, parseGateOptions } from './busy-guard.ts'
+import type { BusyRead, GateResult } from './busy-guard.ts'
 
 // Kept only in process memory. Absent for standalone bridge launches.
 const nativeConsentKey = readNativeConsentKey()
@@ -716,7 +718,64 @@ async function status() {
       endpoint: contextEndpoint,
       configured_in: process.env.ANTON_CONTEXT_ENDPOINT === undefined ? configPath : 'ANTON_CONTEXT_ENDPOINT',
     },
+    // A restart/stop waiting behind running work; null when none waits.
+    pending_change: changeGate.pending() ?? null,
   }
+}
+
+/** Asks the Harness what is running; the guard for every restart and stop. */
+const readBusy = createBusyReader({ harnessUrl, launchToken: () => harnessLaunchToken, running: harnessRunning })
+
+/** Runs a restart or stop at once when nothing runs; otherwise queues it behind running work. */
+const changeGate = new HarnessChangeGate({
+  read: readBusy,
+  pollMs: 5_000,
+  log: message => console.info(`Anton Bridge: ${message}`),
+  notify: (title, body) => {
+    pendingNotifications.push({ id: `change-${Date.now()}`, title: title.slice(0, 200), body: body.slice(0, 2000) })
+    if (pendingNotifications.length > 20) pendingNotifications.splice(0, pendingNotifications.length - 20)
+  },
+})
+
+/**
+ * Answer a gated restart or stop: the change's own result, a `202` while it
+ * waits behind running work, or a `409` naming what runs and how to force.
+ * @param result - what the gate did.
+ * @param ran - the response for a change that ran.
+ * @returns the HTTP response.
+ */
+async function gateResponse<T extends Record<string, unknown>>(
+  result: GateResult<T>,
+  ran: (value: T) => Promise<Response>,
+): Promise<Response> {
+  if (result.kind === 'ran') return await ran(result.value)
+  if (result.kind === 'waiting') {
+    return json({
+      status: 'waiting',
+      pending_change: result.pending,
+      hint: 'The change runs by itself once nothing is running, or gives up at the deadline. '
+        + 'POST /bridge/api/harness/pending/cancel drops it; repeat the request with force=true to proceed now.',
+    }, { status: 202 })
+  }
+  return json({
+    error: result.reason === 'busy' ? 'harness_busy' : 'harness_busy_unknown',
+    detail: result.detail,
+    ...result.report === undefined ? {} : { report: result.report },
+    hint: 'Pass force=true to proceed anyway, or waitMs=<n> to wait for the work to finish.',
+  }, { status: 409 })
+}
+
+/**
+ * Compact answer to "is anything running?" for callers that gate their own
+ * actions on it, such as the app installer. `busy` is null when the Harness
+ * runs but could not say.
+ * @param read - one busy read.
+ * @returns the JSON body.
+ */
+function busySummary(read: BusyRead): Record<string, unknown> {
+  if (read.kind === 'report') return { busy: read.report.busy, read: read.kind, ...read.report }
+  if (read.kind === 'unavailable') return { busy: null, read: read.kind, reason: read.reason }
+  return { busy: false, read: read.kind }
 }
 
 /**
@@ -814,7 +873,7 @@ function controlPage(): Response {
 const status = document.querySelector('#status');
 const endpoint = document.querySelector('#endpoint');
 async function refresh(){const r=await fetch('/bridge/api/status'); const s=await r.json(); status.textContent=JSON.stringify(s,null,2); endpoint.value=s.context.endpoint;}
-async function action(path){const r=await fetch(path,{method:'POST'}); const body=await r.json(); if(!r.ok) alert(body.error || 'Request failed'); await refresh();}
+async function action(path){let r=await fetch(path,{method:'POST'}); let body=await r.json(); if(r.status===409&&body.report&&confirm((body.detail||'Work is running')+'. Force it anyway?')){r=await fetch(path+'?force=true',{method:'POST'}); body=await r.json();} if(r.status===202)alert('Waiting: '+(body.pending_change&&body.pending_change.waitingOn)); else if(!r.ok) alert([body.error,body.detail].filter(Boolean).join(': ') || 'Request failed'); await refresh();}
 document.querySelector('#start').onclick=()=>action('/bridge/api/harness/start');
 document.querySelector('#stop').onclick=()=>action('/bridge/api/harness/stop');
 document.querySelector('#saveEndpoint').onclick=async()=>{const r=await fetch('/bridge/api/context/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contextEndpoint:endpoint.value})});const body=await r.json();if(!r.ok)alert(body.error||'Request failed');await refresh();};
@@ -988,7 +1047,14 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
         const contextEndpoint = typeof payload === 'object' && payload !== null
           ? (payload as { contextEndpoint?: unknown }).contextEndpoint
           : undefined
-        return json({ ...(await withHarnessLifecycle(() => configureContextEndpoint(contextEndpoint))), status: await status() })
+        // Validate before gating: a change that waits must not fail later on a bad value.
+        if (typeof contextEndpoint !== 'string') throw new Error('contextEndpoint must be a string')
+        normalizeContextEndpoint(contextEndpoint)
+        const result = await changeGate.request(
+          'context-endpoint', () => withHarnessLifecycle(() => configureContextEndpoint(contextEndpoint)),
+          parseGateOptions(new URL(request.url).searchParams),
+        )
+        return await gateResponse(result, async value => json({ ...value, status: await status() }))
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'unable_to_configure_context_endpoint' }, { status: 400 })
       }
@@ -1008,7 +1074,10 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
     if (pathname === '/bridge/api/harness/restart' && request.method === 'POST') {
       if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
       try {
-        return json({ ...(await withHarnessLifecycle(restartHarness)), status: await status() })
+        const result = await changeGate.request(
+          'restart', () => withHarnessLifecycle(restartHarness), parseGateOptions(new URL(request.url).searchParams),
+        )
+        return await gateResponse(result, async value => json({ ...value, status: await status() }))
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'unable_to_restart_harness' }, { status: 503 })
       }
@@ -1017,11 +1086,25 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
     if (pathname === '/bridge/api/harness/stop' && request.method === 'POST') {
       if (!sameOrigin(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
       try {
-        await withHarnessLifecycle(stopHarness)
-        return json({ stopped: true, status: await status() })
+        const result = await changeGate.request(
+          'stop', () => withHarnessLifecycle(async () => { await stopHarness(); return { stopped: true } }),
+          parseGateOptions(new URL(request.url).searchParams),
+        )
+        return await gateResponse(result, async value => json({ ...value, status: await status() }))
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'unable_to_stop_harness' }, { status: 409 })
       }
+    }
+
+    if (pathname === '/bridge/api/harness/pending/cancel' && request.method === 'POST') {
+      if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
+      return json({ cancelled: changeGate.cancel(), status: await status() })
+    }
+
+    if (pathname === '/bridge/api/busy' && request.method === 'GET') {
+      // Read-only: what a restart would kill. The installer polls this before it quits the app.
+      const caller = new URL(request.url).searchParams.get('caller')
+      return json(busySummary(await readBusy(caller === null || caller === '' ? undefined : caller)))
     }
 
     if (pathname === '/bridge/api/notify' && request.method === 'POST') {
