@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorktreeController } from './worktree-controller.ts'
+import { mountActivityReport } from './activity-report.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from './default-directory.ts'
 import type {
@@ -36,6 +37,8 @@ import type {
 export type * from './types.ts'
 export { DirectoryPickerController } from './directory-picker.ts'
 export { WorktreeController } from './worktree-controller.ts'
+export { ACTIVITY_REPORT_PATH } from './activity-report.ts'
+export type { ActivityReport, ActivityReportSession } from './activity-report.ts'
 export type * from './worktree-types.ts'
 
 /** First-use directory policy for the Host account. */
@@ -86,6 +89,8 @@ export class WorkspaceController extends TypertRemoteService {
     // registers no picking namespace instead of answering an unservable verb.
     ctx.plugin(DirectoryPickerController)
     ctx.plugin(WorktreeController)
+    // The owner-only busy report exists only where the HTTP carrier does.
+    ctx.inject(['connection', 'workspaceRegistry'], (scope) => { mountActivityReport(scope, scope.connection.fetch) })
   }
 
   /**

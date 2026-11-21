@@ -28,6 +28,13 @@ The controller injects `remoteAccess` and registers the `workspace` resource kin
 
 The Client entry provides `ClientWorkspaceModel` and `createWorkspaceStateStream()`. The model owns Workspace rows, registry order, archived and pinned Session identities, unary mutation echoes, and stream/unary race resolution. A newer Host row wins by `updatedAt`; a committed stream order outranks an older unary response; a removed Workspace id cannot be resurrected by delayed data. Pin snapshots change only when their identities or order change. The package exposes framework-neutral snapshots and subscriptions, leaving navigation policy and React hooks to the UI owner. `WorkspaceController.archiveSession(sessionId, { stopActivity })` throws `WorkspaceArchiveError` with the Host's `rpcError`, so a surface can tell the running-work refusal from a missing Session or a carrier fault and offer to stop the work.
 
+<a id="activity-report"></a>
+### Activity report
+
+When the composition carries the Connection HTTP carrier, the controller also serves `GET /api/workspaces/active` to the authenticated owner. It asks the registry's `activeSessions()` and answers with what a Harness restart would kill: `{ busy, counts, workspaces: [{ id, title, path, sessions: [{ sessionId, activity }] }], unattributed }`, where `counts` holds one per running `turn` and one per listed `subagent` or `job` item. The Anton Bridge reads it before it restarts or stops the Harness; it is not a Remote method and registers nothing on the Client.
+
+Two query parameters shape what is counted. `caller=<sessionId>` names the asking session: its own running turn, its ancestors' turns, and the subagent rows that list the asker are the question being asked, so they do not block the answer (the asker's own background jobs still do). `ignore=<kind>[,<kind>]` replaces the default list of families left out, which is `schedule` because a durable reminder re-arms on the next start. The route is a read: it writes nothing and stops nothing.
+
 <a id="first-use-workspace"></a>
 ### First-use Workspace
 
