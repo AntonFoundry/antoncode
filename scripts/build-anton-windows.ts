@@ -1,7 +1,7 @@
 /**
  * Assemble the Windows Anton candidate at `dist/Anton-windows-x64`: the
  * bun-compiled bridge (cross-compiled from any POSIX host), a Node runtime
- * for the target OS, and the built harness + c0ntext trees, laid out for the
+ * for the target OS, and the built harness tree and c0ntext client plugin, laid out for the
  * generated `Start Anton.cmd` launcher. Mirrors `build-anton-macos.ts`; the
  * scripts stay separate because each bakes in its platform's archive format,
  * directory layout, and launcher contract (see scripts/AGENTS.md — platform
@@ -120,12 +120,10 @@ function writeLauncher(): void {
     'setlocal',
     'set "HERE=%~dp0"',
     'set "ANTON_DSH_ROOT=%HERE%deepseek-harness"',
-    'set "ANTON_CONTEXT_ROOT=%HERE%c0ntext"',
     'set "ANTON_CONTEXT_PLUGIN_ROOT=%HERE%c0ntext\\deepseek-harness-plugin"',
     'if not defined ANTON_DSH_HOME set "ANTON_DSH_HOME=%APPDATA%\\Anton\\dsh"',
     'if not defined ANTON_BRIDGE_CONFIG set "ANTON_BRIDGE_CONFIG=%APPDATA%\\Anton\\bridge.json"',
     'set "ANTON_NODE_BINARY=%HERE%node\\node.exe"',
-    'set "ANTON_CONTEXT_AUTO_START=true"',
     '"%HERE%bin\\anton-bridge.exe" %*',
     '',
   ].join('\r\n'))
@@ -143,15 +141,14 @@ writeLauncher()
 
 // Harness runs from its built lib/ tree; the same shipping excludes as macOS.
 syncDirectory(harnessRoot, join(appRoot, 'deepseek-harness'), ['/.git', '/dist', '/.turbo', '/plugins', 'packages/*/*/src', 'apps/*/src', '*.ts', '*.tsx', '*.map', '*.bun-build', 'apps/anton-bridge/dist'])
-syncDirectory(contextRoot, join(appRoot, 'c0ntext'), ['/.git', '/runtime', '__pycache__', '*.pyc', '*.ts', '*.tsx', '*.map', 'deepseek-harness-plugin/src', '/docker-compose.yml'])
-writeFileSync(join(appRoot, 'c0ntext', 'docker-compose.yml'), [
-  '# The c0ntext engine is decoupled from the Anton bundle: this stub',
-  '# includes the standalone stack from the c0ntext checkout of the build',
-  '# machine. Edit the path for the machine that runs this bundle.',
-  'include:',
-  `  - ${join(sourceRoot, 'c0ntext', 'docker-compose.yml')}`,
-  '',
-].join('\n'))
+// Anton bundles the memory-service client plugin only, as on macOS. The
+// service itself is reached over its configured endpoint; no service
+// implementation, configuration, or infrastructure files enter the bundle.
+syncDirectory(join(contextRoot, 'deepseek-harness-plugin'), join(appRoot, 'c0ntext', 'deepseek-harness-plugin'), ['/src', '/tests', '/README.md', '/CHANGELOG.md', '/pnpm-lock.yaml', '/tsconfig.json', '/tsdown.config.ts', '*.ts', '*.tsx', '*.map',
+  // Package-manager shims and metadata embed this machine's absolute paths.
+  'node_modules/.bin', 'node_modules/.cache', 'node_modules/.modules.yaml', 'node_modules/.ignored',
+  'node_modules/.vitest-cache', 'node_modules/.vite',
+  'node_modules/.pnpm-workspace-state-v1.json'])
 const bundledPluginManifest = join(appRoot, 'c0ntext', 'deepseek-harness-plugin', 'package.json')
 if (!existsSync(bundledPluginManifest)) {
   throw new Error(`Bundled c0ntext plugin was not copied to ${bundledPluginManifest}`)
