@@ -124,7 +124,6 @@ export interface ResumeTreeOptions {
 export type ResumeSkipReason =
   | SettledReason
   | 'running'
-  | 'in-flight'
   | 'not-host-stop'
   | 'too-old'
   | 'parent-not-live'
@@ -156,12 +155,11 @@ export type QueueResumePrompt = (
  *
  * Children are visited in catalog pre-order, so a resumed parent is live
  * before its own stalled children are reached. Children that are running,
- * finished, deliberately stopped, or already receiving a continuation from an
- * overlapping pass are skipped, which makes the operation idempotent. One
- * child's failure never blocks the others.
+ * finished, or deliberately stopped are skipped, which makes the operation
+ * idempotent; callers serialize passes so a second pass reads the first's
+ * effects. One child's failure never blocks the others.
  * @param ctx - context carrying agents, sessions, and session query.
  * @param root - exact live Agent whose descendants are revived.
- * @param inFlight - ids with a continuation currently being delivered; owned by the caller across passes.
  * @param queue - delivery of the host-authored continuation message.
  * @param options - scope, age limit, and cancellation.
  * @returns the resumed, skipped, and failed children.
@@ -170,7 +168,6 @@ export type QueueResumePrompt = (
 export async function resumeStalledDescendants(
   ctx: Context,
   root: Agent,
-  inFlight: Set<SessionId>,
   queue: QueueResumePrompt,
   options: ResumeTreeOptions,
 ): Promise<SubagentResumeReport> {
@@ -193,10 +190,6 @@ export async function resumeStalledDescendants(
     if (entry.kind !== 'child' || entry.mode !== 'continuable') continue
     if (signal.aborted) break
     const { id } = entry
-    if (inFlight.has(id)) {
-      skipped.push({ id, reason: 'in-flight' })
-      continue
-    }
     if (agents.get(id)?.status === 'running') {
       skipped.push({ id, reason: 'running' })
       continue
@@ -226,14 +219,11 @@ export async function resumeStalledDescendants(
       skipped.push({ id, reason: 'parent-not-live' })
       continue
     }
-    inFlight.add(id)
     try {
       await queue(parent, id, [{ type: 'text', text: RESUME_CONTINUATION_TEXT }], { kind: 'user' }, signal)
       resumed.push(id)
     } catch (error: unknown) {
       failed.push({ id, message: error instanceof Error ? error.message : String(error) })
-    } finally {
-      inFlight.delete(id)
     }
   }
   return { resumed, skipped, failed }

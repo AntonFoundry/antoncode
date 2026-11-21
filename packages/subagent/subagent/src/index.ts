@@ -245,8 +245,8 @@ export class SubagentRuntime extends TypertRemoteService {
   private readonly managedSubjects = new ManagedSubjects()
   private manager: SubagentManager | undefined
   private dismissTails = new Map<SessionId, Promise<void>>()
-  /** Children whose resume continuation is being delivered, shared by overlapping passes. */
-  private readonly resumeInFlight = new Set<SessionId>()
+  /** Tail of the resume passes, so overlapping calls run one after another and the later sees the earlier's effects. */
+  private resumeTail: Promise<unknown> = Promise.resolve()
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
    * keys its carrier by this exact service instance, whose own context filter
@@ -562,13 +562,14 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   resumeStalledChildren(root: Agent, options: ResumeTreeOptions): Promise<SubagentResumeReport> {
     const manager = this.requireManager()
-    return resumeStalledDescendants(
+    const pass = this.resumeTail.then(() => resumeStalledDescendants(
       this.ctx,
       root,
-      this.resumeInFlight,
       (parent, childId, content, source, signal) => manager.queuePrompt(parent, childId, content, source, signal),
       options,
-    )
+    ))
+    this.resumeTail = pass.catch(() => undefined)
+    return pass
   }
 
   /**
