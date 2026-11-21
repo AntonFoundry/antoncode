@@ -930,6 +930,14 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote('fork') async fork(request: SessionForkRequest): Promise<SessionForkValue>
 
 /**
+ * Delete one message and everything after it from the Session's own log,
+ * then resume it from the shorter log and announce `api-session/truncated`.
+ * @param request - Session and the first removed event seq.
+ * @returns the number of kept events.
+ */
+@Remote('truncate') truncate(request: SessionTruncateRequest): Promise<SessionTruncateValue>
+
+/**
  * Admit one prompt after explicitly resuming its Session.
  * @param request - Session identity, prompt content, source metadata, and delivery mode.
  * @param signal - caller cancellation before prompt admission begins.
@@ -1279,6 +1287,27 @@ One Agent changed running state.
  * @param running - whether the Agent is running.
  */
 'api-session/status'(sessionId: SessionId, running: boolean): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessiontruncated--emit"></a>
+
+#### `api-session/truncated` — emit
+
+A Session's durable log was cut; events at and after `length` no longer exist, so clients drop cached history and projections and reopen it.
+
+```ts cordis-catalog
+/**
+ * A Session's durable log was cut; events at and after `length` no longer
+ * exist, so clients drop cached history and projections and reopen it.
+ * @mode emit
+ * @param sessionId - truncated Session identity.
+ * @param length - number of kept events.
+ */
+'api-session/truncated'(sessionId: SessionId, length: number): void
 ```
 
 Types: [SessionId](core.md)

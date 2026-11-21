@@ -467,6 +467,28 @@ Cached model-intelligence datasheet and approved-route resolver.
 
 ```ts cordis-catalog
 /**
+ * Re-read measured calibration records. A failed or invalid read leaves the
+ * prior snapshot unchanged; expiry is enforced on every read.
+ * @returns the number of fresh records now available.
+ */
+async refreshMeasured(): Promise<number>
+
+/**
+ * Read the fresh measured record for one exact route and effort.
+ * @param provider - exact provider id.
+ * @param model - exact model id.
+ * @param effort - reasoning effort id, or empty for the default.
+ * @returns the record, or undefined when no fresh measurement exists.
+ */
+measuredRecord(provider: string, model: string, effort: string = ''): CalibrationRecord | undefined
+
+/**
+ * Replace the in-memory measured snapshot. Test and calibration seam.
+ * @param records - complete fresh record set.
+ */
+injectMeasured(records: readonly CalibrationRecord[]): void
+
+/**
  * Merge fresh research-only routes after the manual datasheet. A manual route
  * wins in full. The shared date is conservative across all included entries.
  * @returns the current merged advisory snapshot.
@@ -575,6 +597,13 @@ Named provider registry with managed activations, durable discovery, and local c
 
 ```ts cordis-catalog
 /**
+ * Read process-local identity for a local managed child.
+ * @param child - exact Agent object, not a Session id.
+ * @returns the direct parent captured at materialization, or undefined for an unmarked Agent.
+ */
+managedRouteSubject(child: Agent): Agent | undefined
+
+/**
  * Resolve a delegation tool's depth policy against the current user setting.
  * @param configured - Explicit tool limit, or provider-managed for external delegation.
  * @returns The numeric limit, or undefined when the provider owns depth enforcement.
@@ -626,6 +655,20 @@ registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () 
  * @returns the effect disposer.
  */
 registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void
+
+/**
+ * Resume every stalled continuable descendant of an exact live Agent by
+ * delivering the same `continue` a human would send. Children that are
+ * running, finished, or stopped on purpose (by the user or an ancestor's
+ * `interrupt_agent`) are left alone, and an overlapping or repeated call
+ * never starts a child twice. A child that cannot take the message is
+ * reported and does not block the rest.
+ * @param root - exact live Agent whose descendants are revived.
+ * @param options - `all-stalled` revives every stall; `host-stop` only what a stopped host left behind.
+ * @returns resumed, skipped, and failed children.
+ * @throws {@link SubagentError} when `root` is stale or discovery services are unavailable.
+ */
+resumeStalledChildren(root: Agent, options: ResumeTreeOptions): Promise<SubagentResumeReport>
 
 /**
  * Join progressing descendants without cancelling them. Idle descendants whose
@@ -780,6 +823,36 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
  *   otherwise `gateway/internal`.
  */
 @Remote('interruptByParent') interruptByParent( childSessionId: SessionId, parentSessionId: SessionId, mode: 'continuable', ): SubagentInterruptReceipt
+
+/**
+ * Remote face of {@link resumeStalledChildren}: the one control a human
+ * presses to revive every stalled continuable descendant of a live session,
+ * instead of sending `continue` to each child. It delivers exactly what that
+ * message would, leaves running, finished, and deliberately stopped children
+ * alone, and is safe to call repeatedly: an overlapping call sees the first
+ * call's effects and starts nothing twice.
+ * @param sessionId - live session whose descendants are revived.
+ * @returns the resumed, skipped, and failed children.
+ * @throws {RemoteError} `gateway/bad-request` for an empty id,
+ *   `subagent/parent-unavailable` when no live Agent carries the session,
+ *   `subagent/unauthorized` when the live Agent is stale, otherwise `gateway/internal`.
+ */
+@Remote('resumeStalled') async resumeStalled(sessionId: SessionId): Promise<SubagentResumeStalledReceipt>
+
+/**
+ * Remote face of durable catalog dismissal: append one `subagent/catalog/dismiss`
+ * event to the parent Session so every catalog reader — the web picker and
+ * `list_agents` alike — stops listing the child. The child's own Session,
+ * its history, and continuation delivery stay untouched. The parent need not
+ * be live: a cold write handle appends through session persistence.
+ * Serialized per parent; an already-dismissed child resolves without writing.
+ * @param request - durable parent/child address.
+ * @returns the dismissal acknowledgement after durability.
+ * @throws {RemoteError} `gateway/bad-request` for an empty id,
+ *   `subagent/unauthorized` when the parent does not own the child,
+ *   otherwise `gateway/internal`.
+ */
+@Remote('dismissCatalogChild') dismissCatalogChild(request: SubagentCatalogDismissRequest): Promise<SubagentCatalogDismissReceipt>
 
 /**
  * Register a provider under its name. Registration is effect-scoped and HMR

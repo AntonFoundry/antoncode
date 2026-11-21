@@ -177,6 +177,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  userNotifications: 'internal owner-only native notification bridge service — packages/api/job-controller/src/notifications.ts owns the contract, not a catalog service',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
   webTerminals: 'client-side terminal view models — packages/api/terminal-controller/README.md owns the API',
   appReady: 'not a service: launcher-provided successful-startup signal — packages/boot/cmdline/README.md owns the launcher contract',
@@ -501,6 +502,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionCreateRequest: 'session.md',
   SessionCreateValue: 'session.md',
   SessionEvent: 'session.md',
+  SessionTruncateRequest: 'session.md',
+  SessionTruncateValue: 'session.md',
   SessionFollowFrame: 'session.md',
   SessionFollowRequest: 'session.md',
   SessionForkRequest: 'session.md',
@@ -747,6 +750,10 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SubagentPromptReceipt: 'subagent.md',
   SubagentPromptRequest: 'subagent.md',
   SubagentResumeStalledReceipt: 'subagent.md',
+  SubagentCatalogDismissRequest: 'subagent.md',
+  SubagentCatalogDismissReceipt: 'subagent.md',
+  ResumeTreeOptions: 'subagent.md',
+  SubagentResumeReport: 'subagent.md',
   SubagentProvider: 'subagent.md',
   SubagentRun: 'subagent.md',
   SubagentRuntime: 'subagent.md',
@@ -994,6 +1001,8 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  CalibrationRecord: 'model calibration record is owned by packages/subagent/model-intel/README.md',
+  ActiveSession: 'cross-workspace activity report is owned by packages/workspace/workspace/README.md',
   ActionCardDecision: 'packages/experimental/action-cards/README.md',
   ActionCardKind: 'packages/experimental/action-cards/README.md',
   ActionCardResult: 'packages/experimental/action-cards/README.md',

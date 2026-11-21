@@ -1039,6 +1039,13 @@ The abstract `llm` service: an adapter registry plus a streaming model-call API,
 
 ```ts cordis-catalog
 /**
+ * Read the live catalog state one route follows.
+ * @param route - registered provider route.
+ * @returns the last successful listing and the latest failure, if any.
+ */
+catalog(route: string): LlmCatalogState
+
+/**
  * Register an adapter for the given provider routes. Throws `LlmError` with code
  * `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing).
  * Disposed with the fiber.
@@ -1081,6 +1088,31 @@ registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): Dire
  * @returns the disposer that withdraws the offer.
  */
 registerModelDiscovery( settingsNs: string, discover: ( request: LlmModelDiscoveryRequest, signal?: AbortSignal, ) => Promise<readonly LlmDiscoveredModel[]>, ): () => void
+
+/**
+ * Offer a live model source for one provider route, refreshed on the
+ * service's own cadence. Unlike {@link registerModelDiscovery}, which answers
+ * a one-shot draft interrogation, this makes the listing authoritative for
+ * what the route advertises: every reader of {@link catalog} sees the
+ * refreshed answer, and a changed listing emits `llm/models-updated`.
+ *
+ * Sources are keyed by **upstream**: two routes speaking the same vendor
+ * (an API-key route and a subscription route) register the same upstream key
+ * and therefore share one fetched list, so one refresh answers both and a
+ * picker shows one identical set. Disposed with the fiber.
+ * @param route - provider route whose advertised models this source answers.
+ * @param upstream - stable upstream identity shared by every route on it.
+ * @param fetchModels - interrogates the upstream; must honor `signal`.
+ * @returns the disposer that withdraws this source.
+ */
+registerModelCatalog( route: string, upstream: string, fetchModels: (signal: AbortSignal) => Promise<readonly LlmCatalogModel[]>, ): LlmCatalogSourceHandle
+
+/**
+ * Refresh every registered live catalog now, emitting a change notification
+ * for each upstream whose advertised set actually moved.
+ * @returns the upstreams whose listing changed.
+ */
+async refreshModelCatalogs(): Promise<string[]>
 
 /**
  * Interrogate one provider endpoint for the models it advertises. The

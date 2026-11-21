@@ -2149,6 +2149,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'catalog(route: string): LlmCatalogState',
+        description: 'Read the live catalog state one route follows.',
+        parameters: [{ name: 'route', description: 'registered provider route.' }],
+        returns: 'the last successful listing and the latest failure, if any.',
+      },
+      {
         signature: 'registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle',
         description: 'Register an adapter for the given provider routes. Throws `LlmError` with code `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing). Disposed with the fiber.',
         parameters: [{ name: 'providers', description: 'every provider route this adapter should serve.' }, { name: 'adapter', description: 'the adapter that streams calls for those providers.' }],
@@ -2177,6 +2183,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Offer to interrogate provider endpoints on behalf of the settings namespace this plugin owns. The namespace is the key because that is what a configuration surface already holds from the configurable-provider directory, and because a provider being *added* has no route to name yet. Disposed with the fiber.',
         parameters: [{ name: 'settingsNs', description: 'the namespace whose profiles this discovery serves.' }, { name: 'discover', description: 'interrogates one endpoint and must honor the supplied signal.' }],
         returns: 'the disposer that withdraws the offer.',
+      },
+      {
+        signature: 'registerModelCatalog( route: string, upstream: string, fetchModels: (signal: AbortSignal) => Promise<readonly LlmCatalogModel[]>, ): LlmCatalogSourceHandle',
+        description: 'Offer a live model source for one provider route, refreshed on the service\'s own cadence. Unlike registerModelDiscovery, which answers a one-shot draft interrogation, this makes the listing authoritative for what the route advertises: every reader of catalog sees the refreshed answer, and a changed listing emits `llm/models-updated`.\n\nSources are keyed by **upstream**: two routes speaking the same vendor (an API-key route and a subscription route) register the same upstream key and therefore share one fetched list, so one refresh answers both and a picker shows one identical set. Disposed with the fiber.',
+        parameters: [{ name: 'route', description: 'provider route whose advertised models this source answers.' }, { name: 'upstream', description: 'stable upstream identity shared by every route on it.' }, { name: 'fetchModels', description: 'interrogates the upstream; must honor `signal`.' }],
+        returns: 'the disposer that withdraws this source.',
+      },
+      {
+        signature: 'async refreshModelCatalogs(): Promise<string[]>',
+        description: 'Refresh every registered live catalog now, emitting a change notification for each upstream whose advertised set actually moved.',
+        parameters: [],
+        returns: 'the upstreams whose listing changed.',
       },
       {
         signature: 'async discoverModels( settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal, ): Promise<LlmDiscoveredModel[]>',
@@ -2325,6 +2343,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'current: ModelIntelDatasheet = { fetchedAt: \'\', entries: [] }',
         description: 'Current datasheet snapshot; test-visible via injectDatasheet.',
         parameters: [],
+      },
+      {
+        signature: 'async refreshMeasured(): Promise<number>',
+        description: 'Re-read measured calibration records. A failed or invalid read leaves the prior snapshot unchanged; expiry is enforced on every read.',
+        parameters: [],
+        returns: 'the number of fresh records now available.',
+      },
+      {
+        signature: 'measuredRecord(provider: string, model: string, effort: string = \'\'): CalibrationRecord | undefined',
+        description: 'Read the fresh measured record for one exact route and effort.',
+        parameters: [{ name: 'provider', description: 'exact provider id.' }, { name: 'model', description: 'exact model id.' }, { name: 'effort', description: 'reasoning effort id, or empty for the default.' }],
+        returns: 'the record, or undefined when no fresh measurement exists.',
+      },
+      {
+        signature: 'injectMeasured(records: readonly CalibrationRecord[]): void',
+        description: 'Replace the in-memory measured snapshot. Test and calibration seam.',
+        parameters: [{ name: 'records', description: 'complete fresh record set.' }],
       },
       {
         signature: 'getDatasheet(): ModelIntelDatasheet',
@@ -2973,6 +3008,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Fork one cold-readable exact event prefix into a new Session. An omitted boundary selects the latest completed-turn prefix; an open cut receives synthetic fork closers.',
         parameters: [{ name: 'request', description: 'source Session, optional exact inclusive event boundary, and migration preflight choice.' }],
         returns: 'the new Session identity.',
+      },
+      {
+        signature: '@Remote(\'truncate\') truncate(request: SessionTruncateRequest): Promise<SessionTruncateValue>',
+        description: 'Delete one message and everything after it from the Session\'s own log, then resume it from the shorter log and announce `api-session/truncated`.',
+        parameters: [{ name: 'request', description: 'Session and the first removed event seq.' }],
+        returns: 'the number of kept events.',
       },
       {
         signature: '@Remote(\'prompt\') async prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>',
@@ -3891,6 +3932,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Named provider registry with managed activations, durable discovery, and local child messaging.',
     methods: [
       {
+        signature: 'readonly identity: symbol = Symbol(\'subagents\')',
+        description: 'Stable process-local identity for service replacement checks.',
+        parameters: [],
+      },
+      {
+        signature: 'managedRouteSubject(child: Agent): Agent | undefined',
+        description: 'Read process-local identity for a local managed child.',
+        parameters: [{ name: 'child', description: 'exact Agent object, not a Session id.' }],
+        returns: 'the direct parent captured at materialization, or undefined for an unmarked Agent.',
+      },
+      {
         signature: 'resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined',
         description: 'Resolve a delegation tool\'s depth policy against the current user setting.',
         parameters: [{ name: 'configured', description: 'Explicit tool limit, or provider-managed for external delegation.' }],
@@ -3925,6 +3977,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Register an effect-owned synchronous check for child model switches.',
         parameters: [{ name: 'owner', description: 'context owning the check and its disposal.' }, { name: 'guard', description: 'check invoked after lineage validation and before selection.' }],
         returns: 'the effect disposer.',
+      },
+      {
+        signature: 'resumeStalledChildren(root: Agent, options: ResumeTreeOptions): Promise<SubagentResumeReport>',
+        description: 'Resume every stalled continuable descendant of an exact live Agent by delivering the same `continue` a human would send. Children that are running, finished, or stopped on purpose (by the user or an ancestor\'s `interrupt_agent`) are left alone, and an overlapping or repeated call never starts a child twice. A child that cannot take the message is reported and does not block the rest.',
+        parameters: [{ name: 'root', description: 'exact live Agent whose descendants are revived.' }, { name: 'options', description: '`all-stalled` revives every stall; `host-stop` only what a stopped host left behind.' }],
+        returns: 'resumed, skipped, and failed children.',
+        throws: ['{@link SubagentError} when `root` is stale or discovery services are unavailable.'],
       },
       {
         signature: 'async waitForChildren(parent: Agent): Promise<boolean>',
@@ -3998,6 +4057,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'childSessionId', description: 'durable child session id to interrupt.' }, { name: 'parentSessionId', description: 'durable direct parent whose authority is claimed.' }, { name: 'mode', description: 'required continuable-address discriminator.' }],
         returns: 'acknowledgement that the cancel signal was admitted, not that the target is quiescent.',
         throws: ['{RemoteError} `gateway/bad-request` for an empty id, `subagent/unauthorized` when the address does not own the live target, otherwise `gateway/internal`.'],
+      },
+      {
+        signature: '@Remote(\'resumeStalled\') async resumeStalled(sessionId: SessionId): Promise<SubagentResumeStalledReceipt>',
+        description: 'Remote face of resumeStalledChildren: the one control a human presses to revive every stalled continuable descendant of a live session, instead of sending `continue` to each child. It delivers exactly what that message would, leaves running, finished, and deliberately stopped children alone, and is safe to call repeatedly: an overlapping call sees the first call\'s effects and starts nothing twice.',
+        parameters: [{ name: 'sessionId', description: 'live session whose descendants are revived.' }],
+        returns: 'the resumed, skipped, and failed children.',
+        throws: ['{RemoteError} `gateway/bad-request` for an empty id, `subagent/parent-unavailable` when no live Agent carries the session, `subagent/unauthorized` when the live Agent is stale, otherwise `gateway/internal`.'],
+      },
+      {
+        signature: '@Remote(\'dismissCatalogChild\') dismissCatalogChild(request: SubagentCatalogDismissRequest): Promise<SubagentCatalogDismissReceipt>',
+        description: 'Remote face of durable catalog dismissal: append one `subagent/catalog/dismiss` event to the parent Session so every catalog reader — the web picker and `list_agents` alike — stops listing the child. The child\'s own Session, its history, and continuation delivery stay untouched. The parent need not be live: a cold write handle appends through session persistence. Serialized per parent; an already-dismissed child resolves without writing.',
+        parameters: [{ name: 'request', description: 'durable parent/child address.' }],
+        returns: 'the dismissal acknowledgement after durability.',
+        throws: ['{RemoteError} `gateway/bad-request` for an empty id, `subagent/unauthorized` when the parent does not own the child, otherwise `gateway/internal`.'],
       },
       {
         signature: 'registerProvider(provider: SubagentProvider): () => void',
@@ -4924,6 +4997,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'resolution after durability and, with `stopActivity`, after every stop request was issued.',
       },
       {
+        signature: 'async activeSessions(): Promise<ActiveSession[]>',
+        description: 'Ask the `workspace/session-activity` waterfall about every session this registry can name — each workspace\'s account, every indexed header, and every live session — and return the ones a provider reports active. The answer is a point-in-time read: it writes nothing, takes no registry queue slot, and never stops anything. Callers that gate process-wide operations (a Harness restart) use it to learn what a restart would kill.',
+        parameters: [],
+        returns: 'one entry per active session, with its workspace when one accounts for it.',
+      },
+      {
         signature: 'unarchiveSession(sessionId: SessionId): Promise<void>',
         description: 'Unarchive one session durably by dropping it from the registry-global archive set; the accounting slot was never touched, so the session returns to its recorded position. Unarchiving runs no session-existence check because removing an id cannot introduce an unknown one, so an entry whose session is gone still resolves. An id that is not archived resolves without writing.',
         parameters: [{ name: 'sessionId', description: 'The session to unarchive.' }],
@@ -5192,6 +5271,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One Agent changed running state.',
     description: 'One Agent changed running state.',
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'running', description: 'whether the Agent is running.' }],
+  },
+  {
+    name: 'api-session/truncated',
+    mode: 'emit',
+    signature: '\'api-session/truncated\'(sessionId: SessionId, length: number): void',
+    summary: 'A Session\'s durable log was cut; events at and after `length` no longer exist, so clients drop cached history and projections and reopen it.',
+    description: 'A Session\'s durable log was cut; events at and after `length` no longer exist, so clients drop cached history and projections and reopen it.',
+    parameters: [{ name: 'sessionId', description: 'truncated Session identity.' }, { name: 'length', description: 'number of kept events.' }],
   },
   {
     name: 'app-boot/config-reload',
@@ -5862,6 +5949,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
   },
   {
+    name: 'ActiveSession',
+    declaration: 'export interface ActiveSession {\n    readonly sessionId: SessionId;\n    readonly workspaceId?: WorkspaceId;\n    readonly activity: readonly SessionActivity[];\n}',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
@@ -6188,6 +6279,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ButtonProps',
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
+  },
+  {
+    name: 'CalibrationAxis',
+    declaration: 'export type CalibrationAxis = \'agentic\' | \'coding\' | \'reasoning\' | \'instruction\';',
+  },
+  {
+    name: 'CalibrationRecord',
+    declaration: 'export interface CalibrationRecord {\n    readonly version: 1;\n    readonly provider: string;\n    readonly model: string;\n    readonly effort: string;\n    readonly taskSetVersion: string;\n    readonly measuredAt: string;\n    readonly axes: Partial<Record<MeasuredAxis, MeasuredAxisScore>>;\n    readonly medianLatencyMs: number;\n    readonly tokens: number;\n    readonly infrastructureFailures: number;\n}',
+  },
+  {
+    name: 'CatalogRefreshConfig',
+    declaration: 'export interface CatalogRefreshConfig {\n    catalogRefreshMs?: number;\n    catalogTimeoutMs?: number;\n    catalogInitialDelayMs?: number;\n}',
   },
   {
     name: 'ChangeRequestCheck',
@@ -7390,6 +7493,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LlmCallControls {\n    reasoningEffort?: ReasoningEffortId;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n}',
   },
   {
+    name: 'LlmCatalogModel',
+    declaration: 'export interface LlmCatalogModel {\n    readonly id: string;\n    readonly name?: string;\n    readonly contextWindow?: number;\n    readonly maxTokens?: number;\n    readonly inputModalities?: readonly ModelModality[];\n}',
+  },
+  {
+    name: 'LlmCatalogSnapshot',
+    declaration: 'export interface LlmCatalogSnapshot {\n    readonly models: readonly LlmCatalogModel[];\n    readonly fetchedAt: number;\n}',
+  },
+  {
+    name: 'LlmCatalogSourceHandle',
+    declaration: 'export interface LlmCatalogSourceHandle {\n    (): void;\n}',
+  },
+  {
+    name: 'LlmCatalogState',
+    declaration: 'export interface LlmCatalogState {\n    readonly catalog: LlmCatalogSnapshot | undefined;\n    readonly failure: string | undefined;\n}',
+  },
+  {
     name: 'LlmConfigurableProvider',
     declaration: 'export interface LlmConfigurableProvider {\n    provider: string;\n    displayName: string;\n    settingsNs: string;\n    settingsPath: readonly string[];\n    declared?: boolean;\n    defaultBaseURL?: string;\n    baseURLEnv?: readonly string[];\n    nativeAuth?: LlmNativeAuth;\n    error?: string;\n}',
   },
@@ -7455,7 +7574,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(conf /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    static Config: z<CatalogRefreshConfig>;\n    readonly identity: symbol;\n    constructor(ctx: Context, config: CatalogRefreshConfig = {});\n    catalog(route: string): LlmCatalogState;\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    registerModelCatalog(route: string, upstream: string, fetchModels: (signal: AbortSignal) => Promise<readonly LlmCatalogModel[]>): LlmCatalogSourceHandle;\n    async refreshModelCatalogs(): Promise<string[]>;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageReque /* …truncated — full shape in source */',
   },
   {
     name: 'LocalAtInput',
@@ -7612,6 +7731,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'McpResourceRequest',
     declaration: 'export type McpResourceRequest = {\n    method: \'resources/list\' | \'resources/templates/list\';\n    cursor?: string;\n} | {\n    method: \'resources/read\';\n    uri: string;\n};',
+  },
+  {
+    name: 'MeasuredAxis',
+    declaration: 'export type MeasuredAxis = CalibrationAxis;',
+  },
+  {
+    name: 'MeasuredAxisScore',
+    declaration: 'export interface MeasuredAxisScore {\n    readonly passed: number;\n    readonly samples: number;\n    readonly passRate: number;\n    readonly interval: readonly [\n        number,\n        number\n    ];\n}',
   },
   {
     name: 'Mergeability',
@@ -8458,6 +8585,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type RestartReason = \'no-hmr\' | \'package-moved\' | \'host-module\' | \'unmanaged-plugin\' | \'module-comparison\';',
   },
   {
+    name: 'RestartRecoveryBudget',
+    declaration: 'export interface RestartRecoveryBudget {\n    readonly maxAttempts: number;\n    readonly maxElapsedMs: number;\n}',
+  },
+  {
     name: 'RestoredSessionOptions',
     declaration: 'export interface RestoredSessionOptions {\n    readonly seed: SessionEvent[];\n    readonly meta: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    readonly eventState: SessionSeedEventState;\n}',
   },
@@ -8472,6 +8603,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResumeAgentOptions',
     declaration: 'export interface ResumeAgentOptions {\n    readonly resumeSessionId: SessionId;\n    readonly parentAgent?: Agent;\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
+  },
+  {
+    name: 'ResumeScope',
+    declaration: 'export type ResumeScope = \'all-stalled\' | \'host-stop\';',
+  },
+  {
+    name: 'ResumeSkipReason',
+    declaration: 'export type ResumeSkipReason = SettledReason | \'running\' | \'not-host-stop\' | \'too-old\' | \'parent-not-live\' | \'attempts-exhausted\' | \'budget-elapsed\' | \'unknown-tool-outcome\';',
+  },
+  {
+    name: 'ResumeTreeOptions',
+    declaration: 'export interface ResumeTreeOptions {\n    readonly scope: ResumeScope;\n    readonly maxAgeMs?: number;\n    readonly restartBudget?: RestartRecoveryBudget;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'ReviewDecision',
@@ -8855,7 +8998,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandle',
-    declaration: 'export interface SessionHandle extends AsyncDisposable {\n    readonly id: SessionId;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    readonly access: SessionAccess;\n    read(offset?: number, length?: number, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>;\n    append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void>;\n    flush(options?: SessionHandleFlushOptions): Promise<void>;\n    close(): Promise<void>;\n}',
+    declaration: 'export interface SessionHandle extends AsyncDisposable {\n    readonly id: SessionId;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    readonly access: SessionAccess;\n    read(offset?: number, length?: number, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>;\n    append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void>;\n    flush(options?: SessionHandleFlushOptions): Promise<void>;\n    truncate(length: SessionLogOffset, options?: SessionHandleFlushOptions): Promise<void>;\n    close(): Promise<void>;\n}',
   },
   {
     name: 'SessionHandleAppendOptions',
@@ -9246,6 +9389,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionTitleUserMessage {\n    readonly seq: SessionSeq;\n    readonly text: string;\n}',
   },
   {
+    name: 'SessionTruncateRequest',
+    declaration: 'export interface SessionTruncateRequest {\n    readonly sessionId: SessionId;\n    readonly fromSeq: number;\n}',
+  },
+  {
+    name: 'SessionTruncateValue',
+    declaration: 'export interface SessionTruncateValue {\n    readonly length: number;\n}',
+  },
+  {
     name: 'SessionUpdateQueueRequest',
     declaration: 'export interface SessionUpdateQueueRequest {\n    readonly sessionId: SessionId;\n    readonly itemId: MessageId;\n    readonly action: QueueAction;\n}',
   },
@@ -9320,6 +9471,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SettingsSecretView',
     declaration: 'export interface SettingsSecretView {\n    path: string[];\n    set: boolean;\n}',
+  },
+  {
+    name: 'SettledReason',
+    declaration: 'export type SettledReason = \'not-started\' | \'completed\' | \'blocked\' | \'forked\' | \'user-stopped\' | \'parent-stopped\' | \'hook-stopped\';',
   },
   {
     name: 'ShareAccess',
@@ -9618,8 +9773,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubagentCapabilities {\n    readonly agentOptions: boolean;\n    readonly agentPreset: boolean;\n    readonly outputSchema: boolean;\n    readonly depthLimit: boolean;\n}',
   },
   {
+    name: 'SubagentCatalogDismissReceipt',
+    declaration: 'export interface SubagentCatalogDismissReceipt {\n    readonly dismissed: true;\n}',
+  },
+  {
+    name: 'SubagentCatalogDismissRequest',
+    declaration: 'export interface SubagentCatalogDismissRequest {\n    readonly parentSessionId: SessionId;\n    readonly childSessionId: SessionId;\n}',
+  },
+  {
     name: 'SubagentCatalogEntry',
-    declaration: 'export type SubagentCatalogEntry = {\n    readonly id: SessionId;\n    readonly createdAt: number;\n} & ({\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n} | {\n    readonly mode: \'unknown\';\n    readonly label?: string;\n});',
+    declaration: 'export type SubagentCatalogEntry = {\n    readonly id: SessionId;\n    readonly createdAt: number;\n    readonly dismissed?: true;\n} & ({\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n} | {\n    readonly mode: \'unknown\';\n    readonly label?: string;\n});',
   },
   {
     name: 'SubagentCatalogRow',
@@ -9678,6 +9841,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubagentResult {\n    readonly output: readonly ContentBlock[];\n    readonly structured?: unknown;\n    readonly diagnostic?: string;\n    readonly stopReason: SubagentStopReason;\n}',
   },
   {
+    name: 'SubagentResumeReport',
+    declaration: 'export interface SubagentResumeReport {\n    readonly resumed: readonly SessionId[];\n    readonly skipped: readonly {\n        readonly id: SessionId;\n        readonly reason: ResumeSkipReason;\n    }[];\n    readonly failed: readonly {\n        readonly id: SessionId;\n        readonly message: string;\n    }[];\n    readonly unknownToolOutcomes: readonly {\n        readonly id: SessionId;\n        readonly tools: readonly string[];\n    }[];\n}',
+  },
+  {
+    name: 'SubagentResumeStalledReceipt',
+    declaration: 'export interface SubagentResumeStalledReceipt {\n    readonly resumed: readonly SessionId[];\n    readonly skipped: readonly {\n        readonly id: SessionId;\n        readonly reason: string;\n    }[];\n    readonly failed: readonly {\n        readonly id: SessionId;\n        readonly message: string;\n    }[];\n}',
+  },
+  {
     name: 'SubagentRun',
     declaration: 'export interface SubagentRun {\n    readonly id: SessionId;\n    readonly result: Promise<SubagentResult>;\n    dispose(): Promise<void>;\n}',
   },
@@ -9695,7 +9866,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }, admission?: (child?: Agent) => void): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): void;\n    beginModelSwitch(targetSessionId: SessionId, selection: ModelSelection, authority: SubagentAncestorAuthority): () => void;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainChildren(parent: Agent, childIds /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    readonly identity: symbol;\n    constructor(ctx: Context, private config: Config);\n    managedRouteSubject(child: Agent): Agent | undefined;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }, admission?: (child?: Agent) => void): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    async startActivation(input: SubagentActivationSpec, admission?: (child?: Agent) => void): Promise<SubagentActivation>;\n    registerActivationGuard(owner: Context, guard: SubagentActivationGuard): () => void;\n    registerContinuationGuard(owner: Context, guard: SubagentContinuationGuard): () => void;\n    registerModelSwitchGuard(owner: Context, guard: SubagentModelSwitchGuard): () => void;\n    resumeStalledChildren(root: Agent, options: ResumeTreeOptions): Promise<SubagentResumeReport>;\n    async waitForChildren(parent: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    selectModel(targetSessionId: SessionId, selection: ModelS /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSendMessageOptions',

@@ -578,6 +578,17 @@ moveSession(sessionId: SessionId, workspaceId: WorkspaceId | null): Promise<void
 archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void>
 
 /**
+ * Ask the `workspace/session-activity` waterfall about every session this
+ * registry can name — each workspace's account, every indexed header, and
+ * every live session — and return the ones a provider reports active. The
+ * answer is a point-in-time read: it writes nothing, takes no registry
+ * queue slot, and never stops anything. Callers that gate process-wide
+ * operations (a Harness restart) use it to learn what a restart would kill.
+ * @returns one entry per active session, with its workspace when one accounts for it.
+ */
+async activeSessions(): Promise<ActiveSession[]>
+
+/**
  * Unarchive one session durably by dropping it from the registry-global
  * archive set; the accounting slot was never touched, so the session
  * returns to its recorded position. Unarchiving runs no session-existence
