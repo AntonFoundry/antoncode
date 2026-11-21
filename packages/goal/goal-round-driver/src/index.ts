@@ -220,6 +220,25 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * After a goal resume, revive the session's stalled subagents and teammates
+   * before the next round is scheduled, so the round's join observes them.
+   * Children the user or an ancestor stopped on purpose stay stopped.
+   */
+  async function resumeStalledChildren(state: DriverState): Promise<void> {
+    const subagents = ctx.get('subagents')
+    if (subagents === undefined) return
+    try {
+      const report = await ctx.agents.withoutInitiator(
+        () => subagents.resumeStalledChildren(state.agent, { scope: 'all-stalled' }))
+      if (report.resumed.length > 0 || report.failed.length > 0) {
+        ctx.logger.info(`goal-round-driver: resumed ${report.resumed.length} stalled subagent(s) for agent "${state.agent.id}", ${report.failed.length} failed`)
+      }
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not resume stalled subagents for agent "${state.agent.id}": ${renderThrown(error)}`)
+    }
+  }
+
   /** Coalesce triggers onto one agent-local serialized driver. */
   function requestDrive(state: DriverState): void {
     /* v8 ignore next -- teardown may race a final trigger after synchronously closing the step fence */
@@ -308,6 +327,12 @@ export function apply(ctx: Context): void {
       if (change.operation === 'pause' && agent.status === 'running'
         && ctx.agents.currentInitiator() !== agent) {
         agent.cancel({ kind: 'user' }, { keepInbox: true })
+      }
+      // Every resume path (Web button, /goal resume, update_goal) commits this
+      // same change, so one listener revives the whole tree for all of them.
+      if (change.operation === 'resume' && change.goal?.phase === 'active') {
+        void resumeStalledChildren(state).finally(() => { requestDrive(state) })
+        return
       }
       requestDrive(state)
     })
