@@ -61,6 +61,7 @@ Examples:
   anton models                                 list the profile's providers and models
   anton plugin --profile tui add <package>     install a plugin into the tui profile
   anton status | start | stop | restart        control the local Anton app's Harness
+  anton restart --wait 120 | --force           restart waits for running work; --force kills it
   anton rebuild start | status | cancel        rebuild and reinstall the Anton app
 
 ```

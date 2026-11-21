@@ -89,6 +89,10 @@ interface ClaudeLoginInvocation {
 interface AntonInvocation {
   mode: 'anton'
   action: 'status' | 'start' | 'stop' | 'restart'
+  /** `stop`/`restart` only: proceed even though turns, subagents or jobs are running. */
+  force?: boolean
+  /** `stop`/`restart` only: seconds to wait for running work; 0 refuses instead of waiting. */
+  waitSeconds?: number
 }
 
 /** Start, inspect, or cancel the launchd-supervised macOS rebuild. */
@@ -174,6 +178,7 @@ Examples:
   anton models                                 list the profile's providers and models
   anton plugin --profile tui add <package>     install a plugin into the tui profile
   anton status | start | stop | restart        control the local Anton app's Harness
+  anton restart --wait 120 | --force           restart waits for running work; --force kills it
   anton rebuild start | status | cancel        rebuild and reinstall the Anton app
 `
 
@@ -331,12 +336,30 @@ export function parseAntonArgs(argv: readonly string[], version: string, manageD
     // App control is rooted at the CLI name: `anton status`, with `anton
     // rebuild` as the only nested action family.
     for (const action of ['status', 'start', 'stop', 'restart'] as const) {
-      program.command(action)
+      const command = program.command(action)
         .description(`${action} the local Anton app's managed Harness`)
         .helpOption('-h, --help', 'show this help')
-        .action(() => {
+      if (action === 'stop' || action === 'restart') {
+        command
+          .option('--force', 'proceed now even though turns, subagents or background jobs are running (kills them)')
+          .option('--wait <seconds>', 'how long to wait for running work to finish; 0 refuses instead of waiting (default 600)')
+          .action((options: { force?: boolean; wait?: string }) => {
+            const waitSeconds = options.wait === undefined ? undefined : Number(options.wait)
+            if (waitSeconds !== undefined && (!Number.isFinite(waitSeconds) || waitSeconds < 0)) {
+              command.error('error: --wait must be a number of seconds, 0 or more')
+            }
+            resolved = {
+              mode: 'anton',
+              action,
+              ...options.force === true ? { force: true } : {},
+              ...waitSeconds === undefined ? {} : { waitSeconds },
+            }
+          })
+      } else {
+        command.action(() => {
           resolved = { mode: 'anton', action }
         })
+      }
     }
 
     const rebuild = program.command('rebuild').description('rebuild and reinstall the Anton app through the launchd-supervised job')

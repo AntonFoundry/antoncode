@@ -254,6 +254,19 @@ describe('parseAntonArgs', () => {
     expect(exitCode(['start', 'extra'])).toBe(1)
   })
 
+  it('lets stop and restart choose between waiting for running work and forcing past it', () => {
+    for (const action of ['stop', 'restart'] as const) {
+      expect(parse([action, '--force'])).toEqual({ mode: 'anton', action, force: true })
+      expect(parse([action, '--wait', '120'])).toEqual({ mode: 'anton', action, waitSeconds: 120 })
+      expect(parse([action, '--wait', '0', '--force'])).toEqual({ mode: 'anton', action, force: true, waitSeconds: 0 })
+      expect(exitCode([action, '--wait', 'soon'])).toBe(1)
+      expect(exitCode([action, '--wait', '-5'])).toBe(1)
+    }
+    // Read-only and start-only actions take no such flags.
+    expect(exitCode(['status', '--force'])).toBe(1)
+    expect(exitCode(['start', '--wait', '5'])).toBe(1)
+  })
+
   it('routes managed Anton rebuild actions', () => {
     expect(parse(['rebuild', 'start']))
       .toEqual({ mode: 'anton-rebuild', action: 'start', timeoutMinutes: 20, checkout: process.cwd() })

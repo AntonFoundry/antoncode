@@ -95,7 +95,10 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     }
     case 'anton': {
       const { runAnton } = await import('./anton.ts')
-      process.exit(await runAnton(invocation.action))
+      process.exit(await runAnton(invocation.action, {
+        ...invocation.force === true ? { force: true } : {},
+        ...invocation.waitSeconds === undefined ? {} : { waitSeconds: invocation.waitSeconds },
+      }))
       break
     }
     case 'anton-rebuild': {
