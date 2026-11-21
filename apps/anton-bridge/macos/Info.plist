@@ -23,6 +23,10 @@
   <dict>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Anton uses your camera only when a page in the Anton window asks and you allow it.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Anton uses your microphone only when a page in the Anton window asks and you allow it.</string>
   <key>NSDesktopFolderUsageDescription</key>
   <string>Anton needs access to files on your Desktop when running workspace commands.</string>
   <key>NSDocumentsFolderUsageDescription</key>
