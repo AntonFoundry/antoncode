@@ -99,6 +99,15 @@ export interface SessionActivityRequest {
   readonly sessionId: SessionId
 }
 
+/** One session {@link WorkspaceRegistry.activeSessions} found active. */
+export interface ActiveSession {
+  readonly sessionId: SessionId
+  /** The workspace whose account holds the session; absent for a session no workspace accounts for. */
+  readonly workspaceId?: WorkspaceId
+  /** What the providers reported, in listener order. */
+  readonly activity: readonly SessionActivity[]
+}
+
 /** Caller choices for {@link WorkspaceRegistry.archiveSession}. */
 export interface ArchiveSessionOptions {
   /**
@@ -445,6 +454,34 @@ export class WorkspaceRegistry extends Service {
       this.notifySessionChanged(sessionId)
       if (options.stopActivity === true) await this.stopSessionActivity(sessionId)
     })
+  }
+
+  /**
+   * Ask the `workspace/session-activity` waterfall about every session this
+   * registry can name — each workspace's account, every indexed header, and
+   * every live session — and return the ones a provider reports active. The
+   * answer is a point-in-time read: it writes nothing, takes no registry
+   * queue slot, and never stops anything. Callers that gate process-wide
+   * operations (a Harness restart) use it to learn what a restart would kill.
+   * @returns one entry per active session, with its workspace when one accounts for it.
+   */
+  async activeSessions(): Promise<ActiveSession[]> {
+    const workspaceOf = new Map<SessionId, WorkspaceId>()
+    for (const entity of this.entities.values()) {
+      for (const sessionId of entity.sessionIds) {
+        if (!workspaceOf.has(sessionId)) workspaceOf.set(sessionId, entity.id)
+      }
+    }
+    const candidates = new Set<SessionId>([...workspaceOf.keys(), ...this.headers.keys()])
+    for (const session of this.ctx.get('sessions')?.list() ?? []) candidates.add(session.id)
+    const active: ActiveSession[] = []
+    for (const sessionId of candidates) {
+      const activity = await this.ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([]))
+      if (activity.length === 0) continue
+      const workspaceId = workspaceOf.get(sessionId)
+      active.push({ sessionId, ...workspaceId === undefined ? {} : { workspaceId }, activity })
+    }
+    return active
   }
 
   /**

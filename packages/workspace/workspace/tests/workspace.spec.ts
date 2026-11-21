@@ -1499,6 +1499,34 @@ describe('registry-global session archive', () => {
     expect(result.registry.archivedSessionIds).toEqual(['known'])
   })
 
+  it('reports every active session with its own workspace, and writes nothing', async () => {
+    const dir = await makeDir('active-report')
+    const other = await makeDir('active-report-other')
+    const result = await harness({ sessions: [header('busy', dir, 100), header('quiet', dir, 200), header('orphan', other, 300)] })
+    const workspace = await result.registry.create(dir)
+    result.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      const rest = await next()
+      return sessionId === 'busy' || sessionId === 'orphan' ? [{ kind: 'probe' }, ...rest] : rest
+    })
+    const before = storedState(result.pool)
+
+    const active = await result.registry.activeSessions()
+
+    expect(active.map(entry => entry.sessionId).sort()).toEqual(['busy', 'orphan'])
+    expect(active.find(entry => entry.sessionId === 'busy')).toEqual({
+      sessionId: 'busy', workspaceId: workspace.id, activity: [{ kind: 'probe' }],
+    })
+    // A session under another directory is attributed to that directory's own workspace.
+    expect(active.find(entry => entry.sessionId === 'orphan')?.workspaceId).not.toBe(workspace.id)
+    expect(storedState(result.pool)).toEqual(before)
+  })
+
+  it('reports no active session when every provider delegates', async () => {
+    const dir = await makeDir('active-none')
+    const result = await harness({ sessions: [header('quiet', dir, 100)] })
+    await expect(result.registry.activeSessions()).resolves.toEqual([])
+  })
+
   it('restores the archive set across restarts and defaults it for pre-field media', async () => {
     const dir = await makeDir('archive-restart')
     const pool = new MemoryMediaPool()
