@@ -37,6 +37,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { ModelsDevAdapter } from '@deepseek-ai/dsh-llm-models-dev'
 import type { OpenCodeServerAdapter } from './adapter.ts'
+import type { OpenCodeCliAdapter } from './cli.ts'
 import { augmentSystemWithTextProtocol, parseFreeTextTools } from './zen-gate.ts'
 
 /** One resolved transport: the serving adapter plus shaping and filtering. */
@@ -44,7 +45,7 @@ export interface OpenCodeTransport {
   /** Require the local service without falling back to a direct gateway. */
   serviceOnly?: boolean
   /** Adapter serving this operation (request-scoped for OAuth). */
-  adapter: ModelsDevAdapter | OpenCodeServerAdapter
+  adapter: ModelsDevAdapter | OpenCodeServerAdapter | OpenCodeCliAdapter
   /** Zero-cost shaping applies: system augment plus text-tool parsing. */
   freeTier: boolean
   /**
@@ -52,7 +53,7 @@ export interface OpenCodeTransport {
    * guidance appended to `AUTH` errors so the failed chat turn tells the
    * operator the fix (usually `dsh opencode-login`).
    */
-  via: 'oauth' | 'keyed' | 'service'
+  via: 'oauth' | 'keyed' | 'service' | 'cli'
   /**
    * Wire protocol the serving adapter will use for this operation. Set on
    * OAuth plans so the router applies text-protocol shaping only on Responses
@@ -174,6 +175,9 @@ function authHint(via: OpenCodeTransport['via'], detail: string): string {
       return 'The gateway\'s free-tier gate rejected this client despite a valid workspace session (re-login cannot fix a client rejection). Text turns still serve through the local OpenCode service; tool-capable free-tier turns need a genuine OpenCode client network stack.'
     }
     return 'The stored OpenCode Zen workspace session was rejected by the gateway. Re-run `dsh opencode-login` (or the Log in button on the Models page), then retry.'
+  }
+  if (via === 'cli') {
+    return 'The local OpenCode CLI reported an authentication failure. Run `opencode auth login` or check `opencode models`, then retry.'
   }
   if (via === 'keyed') {
     return 'The stored Zen key was rejected by the gateway. Check the stored key, or run `dsh opencode-login` (or the Log in button on the Models page) for a keyless workspace session, then retry.'

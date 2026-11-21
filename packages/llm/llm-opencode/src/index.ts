@@ -41,6 +41,7 @@ import { getOrCreateAnonymousUserId, type AnonymousUserId } from '@deepseek-ai/d
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { OpenCodeServerAdapter, type OpenCodeServerConnection } from './adapter.ts'
 import { OpenCodeRouterAdapter } from './router.ts'
+import { OpenCodeCliAdapter } from './cli.ts'
 import { DEFAULT_PASSWORD_ENV, resolveServerTransport } from './transport.ts'
 import {
   OPENCODE_API_KEY_ENV,
@@ -69,6 +70,8 @@ import { ZenLoginFlow, OPENCODE_OAUTH_SERVICE } from './zen-login-flow.ts'
 export { OpenCodeServerAdapter } from './adapter.ts'
 export type { OpenCodeServerAdapterOptions, OpenCodeServerConnection } from './adapter.ts'
 export { OpenCodeRouterAdapter } from './router.ts'
+export { OpenCodeCliAdapter, CLI_AGENT_ID, findOpenCodeExecutable, parseCliModels, foldCliEvent, cliErrorCode, runOpenCodeProcess } from './cli.ts'
+export type { OpenCodeCliAdapterOptions, OpenCodeCliConnection, CliRunner, CliRunOptions, CliRunResult, CliTurn } from './cli.ts'
 export type { OpenCodeRouterOptions } from './router.ts'
 export {
   OPENCODE_API_KEY_ENV,
@@ -130,6 +133,9 @@ export const DEFAULT_CATALOG_URL = 'https://models.dev'
  */
 export const DEFAULT_CATALOG_REFRESH_MS = 28_800_000
 
+/** Default ceiling for one `cli` model-discovery command: 30 seconds. */
+export const DEFAULT_DISCOVERY_TIMEOUT_MS = 30_000
+
 /**
  * Plugin config, validated by the same-named schemastery schema and doubling
  * as the `llm-opencode` settings-section shape. Every field is optional: an
@@ -139,8 +145,15 @@ export const DEFAULT_CATALOG_REFRESH_MS = 28_800_000
  * downstream verdict, not at plugin load.
  */
 export interface Config {
-  /** Use the registered OpenCode service explicitly, or select by stored credentials. */
-  transport?: 'auto' | 'service'
+  /**
+   * Use the registered OpenCode service, the local `opencode run` CLI (free
+   * models with Harness tool calls, no key or login), or select by stored credentials.
+   */
+  transport?: 'auto' | 'service' | 'cli'
+  /** OpenCode executable for the `cli` transport; absent searches the usual install locations. */
+  executable?: string
+  /** Ceiling for one `cli` model-discovery command, in milliseconds. */
+  discoveryTimeoutMs?: number
   /** OpenCode agent used by service sessions; configure its system prompt for Harness delegation. */
   agent?: string
   /** Explicit server base URL; skips file and CLI discovery. */
@@ -186,7 +199,9 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  transport: z.union(['auto', 'service']).default('auto'),
+  transport: z.union(['auto', 'service', 'cli']).default('auto'),
+  executable: z.string().min(1),
+  discoveryTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_DISCOVERY_TIMEOUT_MS),
   agent: z.string().min(1),
   serverURL: z.string(),
   username: z.string(),
@@ -210,8 +225,12 @@ export const Config: z<Config> = z.object({
 
 /** One resolution's complete request facts: the service transport plus the direct Zen transport. */
 export interface ResolvedOpenCodeServerOptions extends OpenCodeServerConnection {
-  /** Explicit service routing bypasses direct gateway credentials and fallback. */
-  transport: 'auto' | 'service'
+  /** Explicit service or CLI routing bypasses direct gateway credentials and fallback. */
+  transport: 'auto' | 'service' | 'cli'
+  /** Explicit `cli` executable. */
+  executable?: string
+  /** Ceiling for one `cli` discovery command. */
+  discoveryTimeoutMs: number
   /** Validated credential reference naming the Zen bearer key. */
   apiKeyEnv: CredentialRef
   /** Validated credential reference holding the Zen OAuth workspace session. */
@@ -286,6 +305,13 @@ export function resolveAdapterOptions(config: Config): ResolvedOpenCodeServerOpt
   if (!Number.isInteger(defaultContextWindow) || defaultContextWindow <= 0) {
     throw new Error('llm-opencode: defaultContextWindow must be a positive integer')
   }
+  if (config.executable !== undefined && config.executable.length === 0) {
+    throw new Error('llm-opencode: executable must be non-empty')
+  }
+  const discoveryTimeoutMs = config.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS
+  if (!Number.isInteger(discoveryTimeoutMs) || discoveryTimeoutMs <= 0 || discoveryTimeoutMs > MAX_TIMER_DELAY_MS) {
+    throw new Error(`llm-opencode: discoveryTimeoutMs must be a positive integer no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
   const requestTimeoutMs = config.requestTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
   if (!Number.isFinite(requestTimeoutMs)
     || requestTimeoutMs <= 0
@@ -296,6 +322,8 @@ export function resolveAdapterOptions(config: Config): ResolvedOpenCodeServerOpt
   }
   return {
     transport: config.transport ?? 'auto',
+    ...(config.executable === undefined ? {} : { executable: config.executable }),
+    discoveryTimeoutMs,
     ...(config.agent === undefined ? {} : { agent: config.agent }),
     ...(config.serverURL === undefined ? {} : { serverURL: config.serverURL }),
     ...(config.username === undefined ? {} : { username: config.username }),
@@ -463,10 +491,25 @@ export function apply(ctx: Context, config: Config): void {
         free && wire === 'responses' && 'input' in body ? shapeFreeTierBody(body) : body,
       onCatalogError,
     })
+  const cli = new OpenCodeCliAdapter({
+    options: () => ({
+      displayName: resolved.displayName,
+      ...(resolved.executable === undefined ? {} : { executable: resolved.executable }),
+      maxTokens: resolved.maxTokens,
+      defaultContextWindow: resolved.defaultContextWindow,
+      requestTimeoutMs: resolved.requestTimeoutMs,
+      discoveryTimeoutMs: resolved.discoveryTimeoutMs,
+      retryPolicy: resolved.retryPolicy,
+    }),
+  })
+  ctx.effect(() => () => { void cli.dispose() })
   const adapter = new OpenCodeRouterAdapter({
     service,
     direct,
     resolveTransport: async (options) => {
+      if (resolved.transport === 'cli') {
+        return { adapter: cli, freeTier: false, via: 'cli', serviceOnly: true }
+      }
       if (resolved.transport === 'service') {
         return { adapter: service, freeTier: false, via: 'service', serviceOnly: true }
       }
@@ -505,7 +548,7 @@ export function apply(ctx: Context, config: Config): void {
   ])
   ctx.llm.registerAdapter([PROVIDER], adapter)
 
-  if (resolved.transport === 'service') return
+  if (resolved.transport === 'service' || resolved.transport === 'cli') return
 
   // Warm the direct transport's free tier at mount and on cadence, exactly
   // like the models.dev family: a restart converges without waiting for a
