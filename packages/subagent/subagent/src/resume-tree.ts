@@ -68,7 +68,7 @@ export function classifyChildTurns(events: readonly SessionEvent[]): ChildTurnVe
       return { kind: 'stalled', cause: 'open-turn', since: event.time }
     }
     if (event?.type !== 'turn/end') continue
-    const since = lastTurnStart(events, index)
+    const since = lastTurnStart(events, index, event.time)
     const reason = event.data.reason
     switch (reason.kind) {
       case 'completed': return { kind: 'settled', reason: 'completed' }
@@ -94,13 +94,13 @@ export function classifyChildTurns(events: readonly SessionEvent[]): ChildTurnVe
   return { kind: 'settled', reason: 'not-started' }
 }
 
-/** Time the turn that `end` closes began, falling back to the closing event's own time. */
-function lastTurnStart(events: readonly SessionEvent[], end: number): number {
+/** Time the turn closed at `end` began, falling back to the closing event's own time. */
+function lastTurnStart(events: readonly SessionEvent[], end: number, endTime: number): number {
   for (let index = end - 1; index >= 0; index -= 1) {
     const event = events[index]
     if (event?.type === 'turn/start') return event.time
   }
-  return events[end]?.time ?? 0
+  return endTime
 }
 
 /** Which stalled children one resume pass may revive. */
