@@ -69,6 +69,10 @@ class TraceHandle implements SessionHandle {
     return Promise.reject(new SessionReadOnlyError(this.id, 'append'))
   }
 
+  truncate(): Promise<void> {
+    return Promise.reject(new SessionReadOnlyError(this.id, 'truncate'))
+  }
+
   flush(): Promise<void> {
     return Promise.reject(new SessionReadOnlyError(this.id, 'flush'))
   }

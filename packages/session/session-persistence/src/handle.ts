@@ -109,6 +109,23 @@ export interface SessionHandle extends AsyncDisposable {
   flush(options?: SessionHandleFlushOptions): Promise<void>
 
   /**
+   * Durably cut the log to its first `length` events, discarding every event
+   * whose seq is `length` or greater; the kept events retain their records
+   * and contiguous seqs, and the next append continues at `length`. This is
+   * the one deliberate exception to "committed events are never rewritten".
+   * On resolution the shorter log is durable; a crash leaves either the
+   * complete previous log or the complete shorter log. Other handles that
+   * already observed a longer prefix may reject later reads; open a fresh
+   * handle. Rejects with `SessionReadOnlyError` on a read handle and
+   * `RangeError` when `length` exceeds the log end or would cut into a fork
+   * seed (below `inheritedEventCount`, plus its end-seed marker when
+   * `header.isSeeded`). A `length` equal to the log end writes nothing.
+   * @param length - number of leading events to keep.
+   * @param options - optional cancellation observed before the write starts.
+   */
+  truncate(length: SessionLogOffset, options?: SessionHandleFlushOptions): Promise<void>
+
+  /**
    * Release the handle: a read handle frees local resources; a write handle
    * completes pending durability and releases write ownership. Idempotent,
    * asynchronous, and deliberately not cancellable.

@@ -14,7 +14,7 @@ import {
   sessionFormatCatalog,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
+import { open, mkdir, readdir, realpath, link, rename, rm, stat, truncate } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -44,7 +44,7 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decompressZstdFrame, decompressZstdPrefix, scanZstdFrames,
 } from './zstd.ts'
-import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
+import { ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
 import { verifyCurrentGenerationInWorker } from './migration-verifier.ts'
 import { prepareCatalogFacts } from './catalog-migration.ts'
 import {
@@ -945,6 +945,33 @@ class JsonlSessionPersistence extends SessionPersistence {
     this.coldLogMemo.delete(header.id)
     await this.repair(header, truncateTo)
     this.ctx.logger.warn(`${this.name}: session "${header.id}" recovered from a torn tail; incomplete tail bytes were discarded`)
+  }
+
+  /**
+   * Replace the current materialized artifact with the header plus `events`:
+   * write and fsync a sibling temp file, rename it over the artifact, then
+   * fsync the directory. A crash leaves either the old or the new artifact.
+   * @param header - the session's stored header.
+   * @param inheritedEventCount - the exact fork-inherited prefix length written into the header line.
+   * @param events - the complete kept log, contiguous from seq 0.
+   */
+  async replaceLog(header: SessionHeader, inheritedEventCount: SessionLogOffsetType, events: readonly SessionEvent[]): Promise<void> {
+    this.coldLogMemo.delete(header.id)
+    const path = await this.resolveCurrentLog(header.id)
+    if (path === undefined) throw new SessionPersistenceNotFoundError(header.id)
+    const content = await this.encodeMaterialization(header, inheritedEventCount, events)
+    const tmp = await this.writeSyncedTempFile(path, content)
+    try {
+      /* v8 ignore next 2 -- native Windows coverage exercises this platform dispatch; POSIX covers rename */
+      if (process.platform === 'win32') await replaceFileWin32(tmp, path)
+      else await rename(tmp, path)
+    } catch (error) {
+      await rm(tmp, { force: true })
+      throw error
+    }
+    /* v8 ignore next -- Windows renames write through; POSIX fsyncs the directory entry */
+    if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
+    this.coldLogMemo.delete(header.id)
   }
 
   /**

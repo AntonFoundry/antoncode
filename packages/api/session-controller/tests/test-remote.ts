@@ -162,6 +162,7 @@ function testReadHandle(
     },
     append: () => Promise.reject(new SessionReadOnlyError(sessionId, 'append')),
     flush: () => Promise.reject(new SessionReadOnlyError(sessionId, 'flush')),
+    truncate: () => Promise.reject(new SessionReadOnlyError(sessionId, 'truncate')),
     close: () => Promise.resolve(),
     [Symbol.asyncDispose]: () => Promise.resolve(),
   }

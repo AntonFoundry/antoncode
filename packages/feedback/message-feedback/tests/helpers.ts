@@ -179,6 +179,11 @@ class TestPersistence extends SessionPersistence {
         if (access !== 'write') throw new SessionReadOnlyError(stored.meta.id, 'flush')
         if (this.flushFailure !== undefined) throw this.flushFailure
       },
+      truncate: async (length) => {
+        if (closed) throw new SessionHandleClosedError(stored.meta.id, 'truncate')
+        if (access !== 'write') throw new SessionReadOnlyError(stored.meta.id, 'truncate')
+        stored.events = stored.events.slice(0, length)
+      },
       close: async () => { closed = true; this.closeCalls += 1 },
       [Symbol.asyncDispose]() { return handle.close() },
     }

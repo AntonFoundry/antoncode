@@ -48,6 +48,8 @@ export interface JsonlHandleStorage {
   persistHeader(header: SessionHeader, inheritedEventCount: SessionLogOffset): Promise<void>
   /** Truncate a torn physical tail before the first new append lands. */
   truncateTornTail(header: SessionHeader, truncateTo: number): Promise<void>
+  /** Atomically replace the materialized artifact with the header plus `events`. */
+  replaceLog(header: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]): Promise<void>
   /** Resolve the current-generation artifact path, or `undefined` when absent. */
   resolveCurrentLog(id: SessionId, signal?: AbortSignal): Promise<string | undefined>
   /** Read and validate the stored log at `path`, including its established event aliasing state. */
@@ -208,6 +210,35 @@ export class JsonlSessionHandle implements SessionHandle {
       await this.ensureLease()
       await this.storage.persistHeader(this.header, this.state.inheritedEventCount)
       this.state.materialized = true
+    })
+  }
+
+  /**
+   * Durably cut the log to its first `length` events; see the seam contract.
+   * The kept prefix is rewritten through an atomic artifact replacement, so a
+   * pending torn-tail repair is subsumed by the cut.
+   * @param length - number of leading events to keep.
+   * @param options - optional cancellation observed before the write starts.
+   */
+  truncate(length: SessionLogOffset, options?: SessionHandleFlushOptions): Promise<void> {
+    return this.run('truncate', async () => {
+      options?.signal?.throwIfAborted()
+      if (this.access !== 'write') throw new SessionReadOnlyError(this.id, 'truncate')
+      const minimum = this.state.inheritedEventCount + (this.header.isSeeded ? 1 : 0)
+      if (!Number.isSafeInteger(length) || length < minimum || length > this.state.cursor) {
+        throw new RangeError(`session "${this.id}": truncate length ${String(length)} is outside [${String(minimum)}, ${String(this.state.cursor)}]`)
+      }
+      if (this.buffered.length > 0) {
+        throw new Error(`session "${this.id}": cannot truncate while routed live events are still buffered`)
+      }
+      if (length === this.state.cursor) return
+      const { events } = await this.read(0, length)
+      await this.storage.replaceLog(this.header, this.state.inheritedEventCount, events)
+      this.state.tornTruncateTo = undefined
+      this.state.recoveredTail = undefined
+      this.state.primed = undefined
+      this.state.cursor = length
+      this.observedLength = length
     })
   }
 

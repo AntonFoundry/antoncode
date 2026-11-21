@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { SessionSeq, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, SessionSeq, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import { MessageId, freezeMessage } from '@deepseek-ai/dsh-llm'
 import {
@@ -571,6 +571,106 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
           await verify.close()
         } finally {
           await verifyInstance.dispose()
+        }
+      } finally {
+        await backend.dispose()
+      }
+    })
+
+    it('truncate durably cuts the tail, keeps contiguous seqs, and continues appends at the cut', async () => {
+      const backend = await make()
+      try {
+        const m = meta('truncate', '/work')
+        const writer = await backend.persistence.create(m)
+        await writer.append([...oneTurnLog(), ...secondTurn()])
+        await writer.truncate(SessionLogOffset(6))
+        expect((await writer.read()).events).toEqual(oneTurnLog())
+        // A no-op cut at the log end writes nothing.
+        await writer.truncate(SessionLogOffset(6))
+        await writer.append(secondTurn())
+        await writer.truncate(SessionLogOffset(2))
+        expect((await writer.read()).events).toEqual(oneTurnLog().slice(0, 2))
+        await writer.close()
+
+        const fresh = await backend.persistence.open(m.id, 'read')
+        expect((await fresh.read()).events).toEqual(oneTurnLog().slice(0, 2))
+        await fresh.close()
+        if (backend.reopen === undefined) return
+        const reopened = await backend.reopen()
+        try {
+          const continued = await reopened.persistence.open(m.id, 'write')
+          expect((await continued.read()).events).toEqual(oneTurnLog().slice(0, 2))
+          await continued.append(oneTurnLog().slice(2))
+          expect((await continued.read()).events).toEqual(oneTurnLog())
+          await continued.close()
+        } finally {
+          await reopened.dispose()
+        }
+      } finally {
+        await backend.dispose()
+      }
+    })
+
+    it('truncate refuses a read handle and a length past the log end without mutating', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = meta('truncate-refusals')
+        const writer = await persistence.create(m)
+        await writer.append(oneTurnLog())
+        await expect(writer.truncate(SessionLogOffset(7))).rejects.toBeInstanceOf(RangeError)
+        await writer.close()
+        const reader = await persistence.open(m.id, 'read')
+        await expect(reader.truncate(SessionLogOffset(1))).rejects.toBeInstanceOf(SessionReadOnlyError)
+        expect((await reader.read()).events).toEqual(oneTurnLog())
+        await reader.close()
+        await expect(reader.truncate(SessionLogOffset(1))).rejects.toBeInstanceOf(SessionHandleClosedError)
+      } finally {
+        await dispose()
+      }
+    })
+
+    it('truncate refuses a cut inside the fork-inherited prefix', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = { ...meta('truncate-seeded'), isSeeded: true }
+        const writer = await persistence.create(m, { inheritedEventCount: SessionLogOffset(2) })
+        const seeded: SessionEvent[] = [
+          ...oneTurnLog().slice(0, 2),
+          { type: 'session/end-seed', seq: SessionSeq(2), time: 2, data: { inherited: true } },
+          { type: 'step/start', seq: SessionSeq(3), time: 3, data: { turn: 1, step: 1 } },
+        ]
+        await writer.append(seeded)
+        // The inherited prefix and its end-seed marker stay.
+        await expect(writer.truncate(SessionLogOffset(2))).rejects.toBeInstanceOf(RangeError)
+        await writer.truncate(SessionLogOffset(3))
+        expect((await writer.read()).events).toEqual(seeded.slice(0, 3))
+        expect(writer.inheritedEventCount).toBe(2)
+        await writer.close()
+      } finally {
+        await dispose()
+      }
+    })
+
+    it('truncate over a torn physical tail keeps only the committed kept prefix', async () => {
+      const backend = await make()
+      try {
+        if (backend.reopen === undefined || backend.corruptTail === undefined) return
+        const m = meta('truncate-torn', '/work')
+        const creator = await backend.persistence.create(m)
+        await creator.append(oneTurnLog())
+        await creator.close()
+        await backend.corruptTail(m.id, m.cwd)
+        const instance = await backend.reopen()
+        try {
+          const writer = await instance.persistence.open(m.id, 'write')
+          await writer.truncate(SessionLogOffset(3))
+          await writer.append(oneTurnLog().slice(3))
+          await writer.close()
+          const reader = await instance.persistence.open(m.id, 'read')
+          expect((await reader.read()).events).toEqual(oneTurnLog())
+          await reader.close()
+        } finally {
+          await instance.dispose()
         }
       } finally {
         await backend.dispose()

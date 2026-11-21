@@ -363,6 +363,7 @@ describe('Remote Agent and Session lookup policy', () => {
         read: () => Promise.resolve({ eventState: 'detached', events: structuredClone(events) }),
         append: (appended) => { events.push(...appended); return Promise.resolve() },
         flush: () => Promise.resolve(),
+        truncate: (length) => { events.splice(length); return Promise.resolve() },
         close: () => Promise.resolve(),
         [Symbol.asyncDispose]: () => Promise.resolve(),
       }),

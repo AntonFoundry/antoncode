@@ -121,6 +121,7 @@ function stubPersistence(
       },
       append: () => Promise.reject(new SessionReadOnlyError(id, 'append')),
       flush: () => Promise.reject(new SessionReadOnlyError(id, 'flush')),
+      truncate: () => Promise.reject(new SessionReadOnlyError(id, 'truncate')),
       close: () => Promise.resolve(),
       [Symbol.asyncDispose]: () => Promise.resolve(),
     }
@@ -477,6 +478,10 @@ describe('SessionObservationReader cold path', () => {
 
       flush(): Promise<void> {
         return Promise.reject(new SessionReadOnlyError(this.id, 'flush'))
+      }
+
+      truncate(): Promise<void> {
+        return Promise.reject(new SessionReadOnlyError(this.id, 'truncate'))
       }
 
       close(): Promise<void> {

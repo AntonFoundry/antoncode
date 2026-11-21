@@ -119,6 +119,10 @@ class TestHandle implements SessionHandle {
     return Promise.resolve()
   }
 
+  truncate(): Promise<void> {
+    return Promise.reject(new SessionReadOnlyError(this.id, 'truncate'))
+  }
+
   close(): Promise<void> {
     return Promise.resolve()
   }
