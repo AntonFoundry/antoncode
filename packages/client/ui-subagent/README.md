@@ -39,6 +39,10 @@ Rows display mode plus activity and an optional log-backed title; running uses t
 
 A continuable child with a live parent keeps the ordinary input chrome: typing and Send stay available while the child runs because every follow-up joins the child's FIFO inbox, and an independent Stop routes through `subagents/interruptByParent`. A continuable child whose exact parent is unavailable and which is not running elects a read-only composer explaining the recovery path; while such a child still runs, the selector yields to the ordinary composer with input and Send disabled but its independent Stop usable.
 
+### Resuming stalled subagents
+
+Beside the descendant count, a root session shows **Resume N stalled subagents** whenever a continuable direct child is not running and either its latest turn ended in `error` or `max-tokens`, or it stopped inside a turn that never closed. One press calls `Session.resumeStalledSubagents()`, which calls the owner-only `subagents/resumeStalled` Remote; the Host sends each stalled descendant the same `continue` a person would type and answers with the children it resumed, left alone, and could not resume. The control disables itself while a request is in flight (a second press in the same render is also refused), then names the outcome for eight seconds. A child the user stopped on purpose is never offered: a user stop and a host stop both fold to the `aborted` outcome, so `aborted` does not count as stalled here, and the Host re-checks every child from its own log regardless of what the Client showed.
+
 ### The `@` reference source
 
 The `@` source remains deliberately separate and inert: candidates are zero-RPC running children from `ctx.sessions.list`, picking one inserts literal `@label ` text, and the codec projects `@label`. It has no command-adjudication hooks and does not resolve labels into continuation addresses.
@@ -114,7 +118,7 @@ Append-only. This package never edits earlier request tokens.
 
 These limits define what the catalog can show and what `@` references mean; they are current package constraints.
 
-- **Non-completed inactive outcomes remain grouped** — the catalog distinguishes a latest normal completion from other inactive states, but does not distinguish failure, cancellation, refusal, token exhaustion, or a child with no closed turn; the UI exposes no Activation identity, and stopping is limited to the composer's current-turn Stop for a running continuable child.
+- **Non-completed inactive outcomes remain grouped** — the catalog distinguishes a latest normal completion from other inactive states, but does not distinguish failure, cancellation, refusal, token exhaustion, or a child with no closed turn; the resume control is offered only from the direct children's outcomes, so a stalled grandchild beneath a healthy child does not trigger it (pressing it for another stalled child still revives that grandchild); the UI exposes no Activation identity, and stopping is limited to the composer's current-turn Stop for a running continuable child.
 - **`@` references remain display-title text** — duplicate or renamed labels are ambiguous, so they intentionally do not acquire continuation semantics.
 
 <a id="dev-note"></a>
