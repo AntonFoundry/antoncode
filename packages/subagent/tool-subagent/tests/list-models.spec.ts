@@ -613,6 +613,28 @@ describe('list_subagent_models', () => {
     expect(text(denied)).not.toContain('99')
   })
 
+  it('shows fresh measured scores ahead of advisory research', async () => {
+    const ctx = await setupListTool([{ provider: 'alpha', model: 'fast' }])
+    ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
+    await ctx.plugin(ModelIntelService, { enabled: false, researchIntervalHours: 168, checkIntervalMinutes: 30, researchRoute: '' })
+    const intel = ctx.get('model-intel')!
+    intel.injectDatasheet({ fetchedAt: '2026-01-02T00:00:00Z', entries: [
+      { provider: 'alpha', model: 'fast', reasoning: 90, coding: 72 },
+    ] })
+    intel.injectMeasured([{
+      version: 1, provider: 'alpha', model: 'fast', effort: '', taskSetVersion: 'calibration-v1',
+      measuredAt: '2026-11-10T12:00:00.000Z',
+      axes: { reasoning: { passed: 8, samples: 10, passRate: 0.8, interval: [0.482, 0.943] } },
+      medianLatencyMs: 120, tokens: 500, infrastructureFailures: 0,
+    }])
+    const result = await call(ctx, { provider: 'alpha', model: 'fast' })
+    expect(result.isError).toBe(false)
+    const rendered = text(result)
+    expect(rendered).toContain('Measured: reasoning 80% (±23pp, n=10) (2026-11-10; calibration-v1)')
+    expect(rendered.indexOf('Measured:')).toBeLessThan(rendered.indexOf('Research:'))
+    expect(rendered).toContain('Research: advisory, unverified estimates; updated 2026-01-02T00:00:00.000Z')
+  })
+
   it('renders exact models without reasoning metadata', async () => {
     const ctx = await setupListTool()
     ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())

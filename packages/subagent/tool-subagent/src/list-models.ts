@@ -52,6 +52,20 @@ function modelCapabilities(model: LlmResolvedModelInfo): string {
   return lines.length === 0 ? '' : `\nResolved model metadata:\n${lines.join('\n')}`
 }
 
+/** Render fresh measured scores ahead of advisory research for one exact route. */
+function modelMeasured(ctx: Context, provider: string, model: string): string {
+  const intel = ctx.get('model-intel')
+  const record = intel?.measuredRecord(provider, model)
+  if (record === undefined) return ''
+  const scores = (['reasoning', 'coding', 'agentic', 'instruction'] as const).flatMap((axis) => {
+    const score = record.axes[axis]
+    if (score === undefined || score.samples <= 0) return []
+    const margin = (score.interval[1] - score.interval[0]) / 2 * 100
+    return [`${axis} ${(score.passRate * 100).toFixed(0)}% (±${margin.toFixed(0)}pp, n=${score.samples})`]
+  })
+  return `\nMeasured: ${scores.join(', ') || 'no scores'} (${record.measuredAt.slice(0, 10)}; ${record.taskSetVersion})`
+}
+
 /** Render bounded advisory research for one authorized exact route. */
 function modelResearch(ctx: Context, provider: string, model: string): string {
   const sheet = ctx.get('model-intel')?.getDatasheet()
@@ -160,7 +174,7 @@ async function listSubagentModels(
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)
   )).join('\n') || '(no advertised reasoning efforts)'
-  return `${modelLine(provider.id, model)}${modelCapabilities(model)}${modelResearch(ctx, provider.id, model.id)}\nReasoning efforts:\n${efforts}`
+  return `${modelLine(provider.id, model)}${modelCapabilities(model)}${modelMeasured(ctx, provider.id, model.id)}${modelResearch(ctx, provider.id, model.id)}\nReasoning efforts:\n${efforts}`
 }
 
 /**

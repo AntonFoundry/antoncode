@@ -11,6 +11,8 @@
  */
 
 import { open, readFile, stat } from 'node:fs/promises'
+import { readCalibrationRecords } from './calibration-store.ts'
+import type { CalibrationRecord, CalibrationStoreOptions } from './calibration-store.ts'
 import { parseResearchEntries, prepareResearchInput } from './research-data.ts'
 import type { ResearchLimits, ResearchedEntry, ResearchSource } from './research-data.ts'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -77,6 +79,10 @@ export interface Config {
   researchMaxEntries?: number
   /** Retained for configuration compatibility; no research model is called. */
   researchRoute?: string
+  /** Maximum age in hours of a measured calibration record; defaults to 336 (14 days). */
+  calibrationMaxAgeHours?: number
+  /** Prefer fresh measured pass rates over advisory research scores in `rankAutoRoutes`. */
+  calibrationPreferred?: boolean
 }
 
 /**
@@ -101,6 +107,10 @@ export interface ResolvedConfig {
   researchMaxEntries: number
   /** Historical setting; no research model is called. */
   researchRoute: string
+  /** Maximum age in hours of a measured calibration record. */
+  calibrationMaxAgeHours: number
+  /** Whether fresh measured scores take precedence in automatic ranking. */
+  calibrationPreferred: boolean
 }
 
 /** Cached model-intelligence datasheet and approved-route resolver. */
@@ -114,6 +124,8 @@ export class ModelIntelService extends Service {
     researchMaxSources: z.number().step(1).min(1).max(256).default(32),
     researchMaxEntries: z.number().step(1).min(1).max(512).default(128),
     researchRoute: z.string().default(''),
+    calibrationMaxAgeHours: z.number().step(1).min(1).max(8760).default(336),
+    calibrationPreferred: z.boolean().default(true),
   })
 
   /** Process-local identity, stable through Context proxies and distinct after replacement. */
@@ -124,6 +136,7 @@ export class ModelIntelService extends Service {
   private datasheetMtimeMs = 0
   private research: { entries: ResearchedEntry[]; oldestSource: number; generatedAt: number } | undefined
   private researchReloadRevision = 0
+  private measured: readonly CalibrationRecord[] = []
 
   constructor(ctx: Context, config: ResolvedConfig) {
     super(ctx, 'model-intel')
@@ -138,7 +151,40 @@ export class ModelIntelService extends Service {
     } catch {
       // A missing, unreadable, or invalid optional sidecar adds no research.
     }
+    await this.refreshMeasured()
     this.ctx.fiber.assertActive()
+  }
+
+  /**
+   * Re-read measured calibration records. A failed or invalid read leaves the
+   * prior snapshot unchanged; expiry is enforced on every read.
+   * @returns the number of fresh records now available.
+   */
+  async refreshMeasured(): Promise<number> {
+    const options: CalibrationStoreOptions = { maxAgeHours: this.config.calibrationMaxAgeHours }
+    const records = await readCalibrationRecords(options)
+    if (records.length === 0 && this.measured.length === 0) return 0
+    this.measured = records
+    return records.length
+  }
+
+  /**
+   * Read the fresh measured record for one exact route and effort.
+   * @param provider - exact provider id.
+   * @param model - exact model id.
+   * @param effort - reasoning effort id, or empty for the default.
+   * @returns the record, or undefined when no fresh measurement exists.
+   */
+  measuredRecord(provider: string, model: string, effort: string = ''): CalibrationRecord | undefined {
+    return this.measured.find(record => record.provider === provider && record.model === model && record.effort === effort)
+  }
+
+  /**
+   * Replace the in-memory measured snapshot. Test and calibration seam.
+   * @param records - complete fresh record set.
+   */
+  injectMeasured(records: readonly CalibrationRecord[]): void {
+    this.measured = [...records]
   }
 
   /**
@@ -244,8 +290,13 @@ export class ModelIntelService extends Service {
       if (!allowedRoutes.some(route => route.provider === entry.provider && route.model === entry.model)) continue
       const provider = providers.find(provider => provider.id === entry.provider)
       if (provider === undefined || provider.authConfigured === false) continue
-      const score = entry[dominant.axis]
-      if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) continue
+      const advisory = entry[dominant.axis]
+      const validAdvisory = typeof advisory === 'number' && Number.isFinite(advisory) && advisory >= 0 && advisory <= 100
+      const measured = this.config.calibrationPreferred && dominant.axis !== 'speed'
+        ? this.measuredRecord(entry.provider, entry.model)?.axes[dominant.axis] : undefined
+      const validMeasured = measured !== undefined && measured.samples > 0 && Number.isFinite(measured.passRate)
+      if (!validAdvisory && !validMeasured) continue
+      const score = validMeasured ? measured.passRate * 100 : advisory as number
       candidates.push({ entry, score })
     }
     candidates.sort((a, b) => b.score - a.score)
@@ -355,4 +406,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+export type { CalibrationRecord, CalibrationStoreOptions, MeasuredAxisScore } from './calibration-store.ts'
+export type { CalibrationRoute, CalibrationRunOptions, CalibrationRunResult, TaskOutcome } from './calibration-runner.ts'
 export default ModelIntelService

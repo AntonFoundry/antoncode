@@ -629,6 +629,20 @@
     - id: model-intel
       name: '@deepseek-ai/dsh-model-intel'
 
+    # Opt-in measured model calibration. Enable this row in a profile patch to
+    # expose `calibrate_models`; no model calls happen while it is disabled.
+    - id: model-calibration
+      name: '@deepseek-ai/dsh-model-intel/calibration-tool'
+      disabled: true
+      config:
+        enabled: true
+        concurrency: 2
+        maxRequests: 24
+        timeoutMs: 60000
+        maxOutputTokens: 4096
+        maxOutputBytes: 65536
+        maxAgeHours: 336
+
     - id: llm-openai
       name: '@deepseek-ai/dsh-llm-openai'
 

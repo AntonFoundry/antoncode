@@ -22,6 +22,22 @@
       "types": "./lib/types/research-refresh.d.ts",
       "default": "./lib/research-refresh.js"
     },
+    "./calibration-tasks": {
+      "types": "./lib/types/calibration-tasks.d.ts",
+      "default": "./lib/calibration-tasks.js"
+    },
+    "./calibration-store": {
+      "types": "./lib/types/calibration-store.d.ts",
+      "default": "./lib/calibration-store.js"
+    },
+    "./calibration-runner": {
+      "types": "./lib/types/calibration-runner.d.ts",
+      "default": "./lib/calibration-runner.js"
+    },
+    "./calibration-tool": {
+      "types": "./lib/types/calibration-tool.d.ts",
+      "default": "./lib/calibration-tool.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
@@ -29,6 +45,7 @@
   "files": [
     "lib/index.js",
     "lib/research-refresh.js",
+    "lib/calibration-*.js",
     "lib/types/**/*.d.ts",
     "locale/*.json"
   ],

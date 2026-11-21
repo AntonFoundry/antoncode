@@ -15,4 +15,8 @@ const entry = (path: string) => ({
 export default defineConfig([
   entry('lib/types/index.js'),
   entry('lib/types/research-refresh.js'),
+  entry('lib/types/calibration-tasks.js'),
+  entry('lib/types/calibration-store.js'),
+  entry('lib/types/calibration-runner.js'),
+  entry('lib/types/calibration-tool.js'),
 ])
