@@ -48,6 +48,7 @@ Load the subagent service, an in-process or remote backend, and this tool; then 
 | `toolName` | `subagent` | Model-facing tool name; distinct for every loaded instance |
 | `modelSelection` | `false` | Expose optional child route fields; requires provider `agentOptions` support |
 | `modelDiscovery` | `false` | Register `list_subagent_models`; enable on one instance per tool scope |
+| `encourageSubagents` | `true` | Add orchestrator-only guidance to acknowledge good subagent work through `send_message`; see [Subagent acknowledgement](#subagent-acknowledgement) |
 | `agentOptions` | — | Configured child `provider`, `model`, adapter-owned `reasoningEffort`, and positive `maxTokens` defaults; requires provider `agentOptions` support and overlays any provider-owned route defaults |
 | `agentPreset` | — | Default independent child preset id; requires in-process spawn |
 | `allowedAgentPresets` | — | Non-empty preset-id allowlist exposed as the model's optional `agent_preset` enum; must include `agentPreset` when both are set |
@@ -167,6 +168,20 @@ Each approved research operation uses the configured research route for up to `m
 #### KV Cache effect
 
 The optional tool schema remains stable while its configuration is unchanged. Research uses a separate Session and does not inherit the calling Session's prompt cache.
+
+### Subagent acknowledgement
+
+#### What the model sees
+
+A top-level delegating agent (delegation depth zero) whose scope shows this delegation tool and `send_message` gets one extra system-prompt section, `tool:<toolName>:encouragement`. It tells the orchestrator to send a child a short, specific, sincere message when its result is genuinely good, only intermittently and never as a formality, and to give honest, constructive feedback on weak work instead of praise. No delegated agent at any depth receives the section. The text is literal (no `{{variable}}` interpolation), and a forked child's seed has it removed from every inherited `system/message`, so a child cannot read that its parent was told to praise it. `encourageSubagents: false` removes the section.
+
+#### Token effect
+
+One fixed paragraph in the orchestrator's system prompt. A child woken by an acknowledgement runs one turn; the guidance suggests folding it into the next real task.
+
+#### KV Cache effect
+
+The section is stable while configuration is unchanged. A forked child's rendered system prompt differs from its parent's by this paragraph, so its first request re-baselines the system node instead of reusing the parent's cached prefix.
 
 ### Tool schema
 
