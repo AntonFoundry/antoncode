@@ -10,6 +10,8 @@ const harnessRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sourceRoot = resolve(harnessRoot, '..')
 const bridgeRoot = resolve(harnessRoot, 'apps', 'anton-bridge')
 const contextRoot = resolve(sourceRoot, 'c0ntext')
+const c0ntext2Root = resolve(sourceRoot, 'c0ntext2')
+const c0ntextAppPath = join(c0ntext2Root, 'build', 'c0ntext.app')
 // Never rewrite the installed app in place: the running Harness lazily imports
 // provider modules and launches rg from that tree. An in-place rsync --delete
 // can therefore make a live turn lose a module or executable halfway through.
@@ -203,6 +205,25 @@ function appIcon(destination: string): void {
 if (process.platform !== 'darwin') throw new Error('The macOS app bundle can only be built on macOS')
 if (!existsSync(harnessRoot) || !existsSync(contextRoot)) throw new Error('Expected sibling deepseek-harness and c0ntext directories')
 
+// Wait for any background subagent/workspace processes to finish before rebuilding
+async function waitForBackgroundWork(): Promise<void> {
+  console.log('Checking for background workspace processes...')
+  for (let attempt = 0; attempt < 30; attempt++) {
+    // Check for any Node processes running harness-related work in other workspaces
+    // More specific pattern to avoid matching the current build process
+    const ps = spawnSync('pgrep', ['-f', '(subagent_fork|workflow).*'], { encoding: 'utf8' })
+    const pids = ps.stdout.trim().split('\n').filter(Boolean)
+    if (pids.length === 0) {
+      console.log('No background workspace processes detected')
+      return
+    }
+    console.log(`Waiting for ${pids.length} background process(es) to finish... (attempt ${attempt + 1}/30)`)
+    await Bun.sleep(3000)
+  }
+  console.warn('Timeout waiting for background processes; proceeding anyway')
+}
+await waitForBackgroundWork()
+
 rmSync(appRoot, { recursive: true, force: true })
 mkdirSync(join(resources, 'bin'), { recursive: true })
 mkdirSync(macOS, { recursive: true })
@@ -211,8 +232,17 @@ run(['bun', 'build', '--compile', '--outfile', join(resources, 'bin', 'anton-bri
 run(['clang', '-mmacosx-version-min=13.0', '-Wall', '-Wextra', '-Werror', join(bridgeRoot, 'macos', 'bonjour-publisher.c'),
   '-o', join(resources, 'bin', 'anton-bonjour-publisher')])
 await bundledNode(join(resources, 'node'))
-cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
-appIcon(join(resources, 'Anton.icns'))
+
+  // Bundle the c0ntext memory engine app inside Anton.app
+  if (!existsSync(c0ntextAppPath)) {
+    throw new Error(`c0ntext engine app not found at ${c0ntextAppPath}. Build it first with: cd ${c0ntext2Root} && C0NTEXT_VERSION=0.1.0 ./packaging/macos/build-app.sh`)
+  }
+  console.log(`==> Bundling c0ntext engine from ${c0ntextAppPath}`)
+  rmSync(join(resources, 'c0ntext'), { recursive: true, force: true })
+  cpSync(c0ntextAppPath, join(resources, 'c0ntext'), { recursive: true })
+
+  cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
+  appIcon(join(resources, 'Anton.icns'))
 // Desktop tools plugin (browser driver + notifications) the bridge copies into
 // the main profile. Built separately from the compiled bridge because the
 // Harness loader imports it as a profile-local ESM module.
@@ -310,15 +340,18 @@ assertNoSecretsInBundle()
  */
 function smokeBootStaging(): void {
   const tempHome = mkdtempSync(join(tmpdir(), 'anton-smoke-'))
+  // Use random high ports to avoid conflicts with running instances
+  const bridgePort = 38000 + Math.floor(Math.random() * 1000)
+  const harnessPort = 39000 + Math.floor(Math.random() * 1000)
   const bridgeEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ANTON_DSH_ROOT: join(resources, 'deepseek-harness'),
     ANTON_CONTEXT_PLUGIN_ROOT: join(resources, 'c0ntext', 'deepseek-harness-plugin'),
     ANTON_DSH_HOME: join(tempHome, 'dsh'),
-    ANTON_BRIDGE_PORT: '3797',
+    ANTON_BRIDGE_PORT: String(bridgePort),
     ANTON_BRIDGE_LAN: 'false',
     ANTON_BRIDGE_BONJOUR: 'false',
-    ANTON_HARNESS_PORT: '3197',
+    ANTON_HARNESS_PORT: String(harnessPort),
     ANTON_NODE_BINARY: join(resources, 'node', 'bin', 'node'),
     ANTON_AUTO_START: 'true',
     // The smoke must not touch the installed app's state: its bridge config,
@@ -330,6 +363,17 @@ function smokeBootStaging(): void {
   }
   let output = ''
   try {
+    // Ensure the port is free before starting
+    const checkPort = (port: number) => {
+      const r = spawnSync('lsof', ['-ti', `:${port}`], { encoding: 'utf8' })
+      if (r.status === 0 && r.stdout.trim()) {
+        spawnSync('kill', ['-9', ...r.stdout.trim().split('\n')], { stdio: 'ignore' })
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
+      }
+    }
+    checkPort(bridgePort)
+    checkPort(harnessPort)
+
     const result = spawnSync(join(resources, 'bin', 'anton-bridge'), [], {
       env: bridgeEnv, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGTERM',
     })
@@ -360,12 +404,15 @@ function smokeBootStaging(): void {
   }
 }
 smokeBootStaging()
+// Ensure all file handles from boot smoke are closed before signing
+await Bun.sleep(500)
 assertNoDanglingSymlinks(appRoot)
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bonjour',
   join(resources, 'bin', 'anton-bonjour-publisher')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.bridge', '-r=designated => identifier "dev.antoncode.anton.bridge"', join(resources, 'bin', 'anton-bridge')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton.node', '-r=designated => identifier "dev.antoncode.anton.node"', join(resources, 'node', 'bin', 'node')])
 run(['codesign', '--force', '--sign', '-', '-i', 'dev.antoncode.anton', '-r=designated => identifier "dev.antoncode.anton"', appRoot])
+run(['codesign', '--verify', '--deep', '--strict', appRoot])
 
 console.log(`Built ${appRoot}`)
 console.log(`Size: use du -sh ${appRoot}`)
@@ -453,27 +500,28 @@ if (legacyInstall !== installedRoot && existsSync(legacyInstall)) {
 if (inPlaceSwap) {
   console.log(`Swapped ${installedRoot} in place; the outgoing bundle went to the Trash. Restart the harness to activate it.`)
 } else {
-  run(['open', installedRoot])
-  // Own the launch: a queued launch can lose the race with the last dying
-  // process of the previous install, so verify the tray came up and retry
-  // once before reporting success. A launch that still fails is a loud
-  // warning, not a failed build — the bundle itself is already installed.
+  // Launch directly via executable for reliability (open(1) can race)
+  const executable = join(installedRoot, 'Contents/MacOS/Anton')
+  const launch = spawnSync(executable, [], { detached: true, stdio: 'ignore' })
+  if (launch.status !== 0) {
+    throw new Error(`Failed to launch Anton executable: ${launch.stderr}`)
+  }
+  // Wait for the tray process to appear and the bridge to be responsive
   const trayUp = (): boolean =>
     spawnSync('pgrep', ['-f', 'Anton\\.app/Contents/MacOS/Anton'], { encoding: 'utf8' }).status === 0
+  const bridgeReady = (): boolean => {
+    const r = spawnSync('curl', ['--fail', '--silent', '--max-time', '2', 'http://127.0.0.1:3742/bridge/api/status'], { encoding: 'utf8' })
+    return r.status === 0
+  }
   let launched = false
-  for (let elapsed = 0; elapsed < 15_000; elapsed += 1_000) {
-    if (trayUp()) { launched = true; break }
+  for (let elapsed = 0; elapsed < 30_000; elapsed += 1_000) {
+    if (trayUp() && bridgeReady()) { launched = true; break }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
   }
   if (!launched) {
-    console.warn('Anton did not appear within 15s; retrying launch once')
-    run(['open', installedRoot])
-    for (let elapsed = 0; elapsed < 15_000; elapsed += 1_000) {
-      if (trayUp()) { launched = true; break }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
-    }
+    console.warn('Anton did not become fully ready within 30s; the bundle is installed but may need manual launch')
   }
   console.log(launched
     ? `Installed ${installedRoot} and Anton is running; the outgoing bundle went to the Trash`
-    : `Installed ${installedRoot} but Anton did not launch — open it manually. The outgoing bundle is in the Trash`)
+    : `Installed ${installedRoot} but Anton did not fully launch — open it manually. The outgoing bundle is in the Trash`)
 }

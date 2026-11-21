@@ -45,6 +45,8 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private var bridge: Process?
+  private var c0ntextEngine: Process?
+  private var c0ntextApiKey: String?
   private var nativeConsentSeed: Data?
   private var nativeConsentPanel: NativeConsentPanel?
   private var nativeConsentExpiresAt: Int64 = 0
@@ -90,6 +92,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.setActivationPolicy(.accessory)
     installMainMenu()
     installMenu()
+    launchC0ntextEngine()
     launchBridge()
     beginStatusPolling()
   }
@@ -99,8 +102,11 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nativeConsentPanel?.close()
     nativeConsentPanel = nil
     nativeConsentSeed = nil
+    c0ntextApiKey = nil
     terminatingBridge = true
     bridge?.terminate()
+    c0ntextEngine?.terminate()
+    c0ntextEngine = nil
   }
 
   private func launchBridge(profile bridgeProfile: String = "web") {
@@ -119,6 +125,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     environment["ANTON_BRIDGE_CONFIG"] = support.appendingPathComponent("bridge.json").path
     environment["ANTON_NODE_BINARY"] = resources.appendingPathComponent("node/bin/node").path
     environment["ANTON_DSH_PROFILE"] = bridgeProfile
+    // Pass the c0ntext API key so the plugin can authenticate with the engine
+    if let apiKey = c0ntextApiKey {
+      environment["ANTON_CONTEXT_API_KEY"] = apiKey
+    }
     process.environment = environment
     // The bridge authorization key must never enter argv, environment or a log:
     // same-user processes can inspect those surfaces. The anonymous pipe is
@@ -175,6 +185,100 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       nativeConsentSeed = nil
       try? keyPipe.fileHandleForWriting.close()
       showError("Anton could not start its local bridge: \(error.localizedDescription)")
+    }
+  }
+
+  /// Start the built-in c0ntext memory engine from the bundled c0ntext.app.
+  /// The engine runs on loopback port 8090 with the user's data directory.
+  private func launchC0ntextEngine() {
+    guard let resources = Bundle.main.resourceURL else { return }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Anton", isDirectory: true)
+    try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+
+    let engineURL = resources.appendingPathComponent("c0ntext/Contents/MacOS/c0ntext-engine")
+    let dataDir = support.appendingPathComponent("c0ntext-go", isDirectory: true)
+    let modelsDir = resources.appendingPathComponent("c0ntext/Contents/Resources/models", isDirectory: true)
+
+    // Check if engine binary exists
+    guard FileManager.default.isExecutableFile(atPath: engineURL.path) else {
+      NSLog("Anton: c0ntext engine not found at \(engineURL.path)")
+      return
+    }
+
+    // Check if another instance is already running on port 8090
+    let checkURL = URL(string: "http://127.0.0.1:8090/health")!
+    var request = URLRequest(url: checkURL)
+    request.timeoutInterval = 1
+    let semaphore = DispatchSemaphore(value: 0)
+    var alreadyRunning = false
+    URLSession.shared.dataTask(with: request) { _, response, _ in
+      if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+        alreadyRunning = true
+      }
+      semaphore.signal()
+    }.resume()
+    _ = semaphore.wait(timeout: .now() + 2)
+    if alreadyRunning {
+      NSLog("Anton: c0ntext engine already running on port 8090")
+      return
+    }
+
+    let process = Process()
+    process.executableURL = engineURL
+    process.arguments = [
+      "-data", dataDir.path,
+      "-addr", "127.0.0.1:8090",
+      "-project", "c0ntext",
+    ]
+    // Add embed model if present
+    let embedModel = modelsDir.appendingPathComponent("bge-small-en-v1.5", isDirectory: true)
+    if FileManager.default.fileExists(atPath: embedModel.appendingPathComponent("model_quantized.onnx").path) {
+      process.arguments?.append(contentsOf: ["-embed-model", embedModel.path])
+    }
+    // Add rerank model if present
+    let rerankModel = modelsDir.appendingPathComponent("ms-marco-MiniLM-L-6-v2", isDirectory: true)
+    if FileManager.default.fileExists(atPath: rerankModel.appendingPathComponent("model_quantized.onnx").path) {
+      process.arguments?.append(contentsOf: ["-rerank-model", rerankModel.path])
+    }
+
+    var environment = ProcessInfo.processInfo.environment
+    // Generate a random API key for this session (ctx_ prefix required by c0ntext engine)
+    var apiKeyBytes = [UInt8](repeating: 0, count: 32)
+    if SecRandomCopyBytes(kSecRandomDefault, apiKeyBytes.count, &apiKeyBytes) == errSecSuccess {
+      let apiKey = "ctx_" + Data(apiKeyBytes).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      environment["C0NTEXT_API_KEY"] = apiKey
+      c0ntextApiKey = apiKey
+    }
+    process.environment = environment
+
+    // Log to the same support directory
+    let logURL = support.appendingPathComponent("c0ntext.log")
+    if let log = try? FileHandle(forWritingTo: logURL) {
+      _ = try? log.seekToEnd()
+      process.standardOutput = log
+      process.standardError = log
+    }
+
+    process.terminationHandler = { [weak self] finished in
+      DispatchQueue.main.async {
+        guard let self, self.c0ntextEngine === finished else { return }
+        NSLog("Anton: c0ntext engine exited with termination status \(finished.terminationStatus)")
+        self.c0ntextEngine = nil
+        // Do not auto-restart: the engine is a stable daemon. If it crashes,
+        // the user can restart Anton.
+      }
+    }
+
+    do {
+      try process.run()
+      c0ntextEngine = process
+      NSLog("Anton: started c0ntext engine (pid \(process.processIdentifier))")
+    } catch {
+      showError("Anton could not start c0ntext engine: \(error.localizedDescription)")
     }
   }
 
