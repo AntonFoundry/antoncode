@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +24,6 @@ const c0ntextAppPath = join(c0ntext2Root, 'build', 'c0ntext.app')
 const appRoot = resolve(harnessRoot, 'dist/.anton-staging.app')
 const installDir = process.env.ANTON_INSTALL_DIR ?? '/Applications'
 const installedRoot = join(installDir, 'Anton.app')
-const legacyPreviousRoot = join(installDir, 'Anton.previous.app')
 const contents = join(appRoot, 'Contents')
 const resources = join(contents, 'Resources')
 const macOS = join(contents, 'MacOS')
@@ -204,25 +203,6 @@ function appIcon(destination: string): void {
 
 if (process.platform !== 'darwin') throw new Error('The macOS app bundle can only be built on macOS')
 if (!existsSync(harnessRoot) || !existsSync(contextRoot)) throw new Error('Expected sibling deepseek-harness and c0ntext directories')
-
-// Wait for any background subagent/workspace processes to finish before rebuilding
-async function waitForBackgroundWork(): Promise<void> {
-  console.log('Checking for background workspace processes...')
-  for (let attempt = 0; attempt < 30; attempt++) {
-    // Check for any Node processes running harness-related work in other workspaces
-    // More specific pattern to avoid matching the current build process
-    const ps = spawnSync('pgrep', ['-f', '(subagent_fork|workflow).*'], { encoding: 'utf8' })
-    const pids = ps.stdout.trim().split('\n').filter(Boolean)
-    if (pids.length === 0) {
-      console.log('No background workspace processes detected')
-      return
-    }
-    console.log(`Waiting for ${pids.length} background process(es) to finish... (attempt ${attempt + 1}/30)`)
-    await Bun.sleep(3000)
-  }
-  console.warn('Timeout waiting for background processes; proceeding anyway')
-}
-await waitForBackgroundWork()
 
 rmSync(appRoot, { recursive: true, force: true })
 mkdirSync(join(resources, 'bin'), { recursive: true })
@@ -421,107 +401,54 @@ if (process.env.ANTON_BUILD_ONLY === '1') {
   process.exit(0)
 }
 
-// Install: keep the outgoing bundle for rollback, then relaunch. The normal
-// path refuses to touch a running app — quit Anton before rebuilding. The
-// in-place path (ANTON_IN_PLACE_SWAP=1, used by the recovery repair agent)
-// swaps without quitting: running processes keep their open file handles and
-// the next bridge/harness start picks up the new bundle.
+// Install. The swap runs in scripts/anton-install-helper.sh, detached into its
+// own session. The usual caller is an agent running inside the Harness inside
+// the very app being replaced: quitting that app kills this process, so any
+// install work done here would die before it could relaunch anything.
+// ANTON_IN_PLACE_SWAP=1 (the recovery repair agent) swaps without quitting.
 const inPlaceSwap = process.env.ANTON_IN_PLACE_SWAP === '1'
-if (!inPlaceSwap) {
-  // Quit the running app first: graceful AppleEvent quit, then a bounded
-  // wait, then force-kill stragglers. Owning the quit makes the whole flow
-  // one command — build, smoke, swap, launch, verify.
-  const running = spawnSync('pgrep', ['-f', 'Anton\\.app/Contents'], { encoding: 'utf8' })
-  if (running.status === 0) {
-    console.log('Anton is running; quitting it for the rebuild')
-    spawnSync('osascript', ['-e', 'quit app "Anton"'], { stdio: 'ignore' })
-    for (let elapsed = 0; elapsed < 10_000; elapsed += 500) {
-      if (spawnSync('pgrep', ['-f', 'Anton\\.app/Contents'], { encoding: 'utf8' }).status !== 0) break
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)
-    }
-    if (spawnSync('pgrep', ['-f', 'Anton\\.app/Contents'], { encoding: 'utf8' }).status === 0) {
-      spawnSync('pkill', ['-f', 'Anton\\.app/Contents'], { stdio: 'ignore' })
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
-    }
-    if (spawnSync('pgrep', ['-f', 'Anton\\.app/Contents'], { encoding: 'utf8' }).status === 0) {
-      throw new Error('Anton processes did not stop; refusing to swap the bundle under a running app')
-    }
-    // The process list can clear just before the bridge releases its listener.
-    // Do not install and relaunch into that short-lived port race.
-    for (let elapsed = 0; elapsed < 10_000; elapsed += 250) {
-      const bridge = spawnSync('curl', ['--fail', '--silent', '--max-time', '1', 'http://127.0.0.1:3742/bridge/api/status'], { encoding: 'utf8' })
-      if (bridge.status !== 0) break
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
-    }
-    if (spawnSync('curl', ['--fail', '--silent', '--max-time', '1', 'http://127.0.0.1:3742/bridge/api/status'], { encoding: 'utf8' }).status === 0) {
-      throw new Error('Anton bridge is still listening; refusing to replace the bundle while the old runtime is alive')
-    }
-  }
-}
-/**
- * Move a path to the Trash via Finder (recoverable for 30 days), waiting for
- * it to disappear so a subsequent install never collides with it.
- */
-function trashPath(target: string): void {
-  const moved = spawnSync('osascript', ['-e', `tell application "Finder" to delete POSIX file ${JSON.stringify(target)}`], { encoding: 'utf8' })
-  if (moved.status !== 0) throw new Error(`Failed to move ${target} to the Trash: ${moved.stderr}`)
-  for (let elapsed = 0; elapsed < 30_000; elapsed += 250) {
-    if (!existsSync(target)) return
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
-  }
-  throw new Error(`${target} is still present after moving it to the Trash`)
+const supportDir = join(homedir(), 'Library', 'Application Support', 'Anton')
+const resultFile = join(supportDir, 'last-install.json')
+const installLog = join(homedir(), 'Library', 'Logs', 'Anton-install.log')
+mkdirSync(supportDir, { recursive: true })
+mkdirSync(dirname(installLog), { recursive: true })
+rmSync(resultFile, { force: true })
+const logFd = openSync(installLog, 'a')
+const installer = spawn('/bin/sh', [join(harnessRoot, 'scripts', 'anton-install-helper.sh')], {
+  detached: true,
+  stdio: ['ignore', logFd, logFd],
+  env: {
+    ...process.env,
+    ANTON_STAGING: appRoot,
+    ANTON_INSTALLED: installedRoot,
+    ANTON_RESULT: resultFile,
+    ANTON_IN_PLACE: inPlaceSwap ? '1' : '0',
+    // A terminal caller watches the result below; a tool call needs a moment to return first.
+    ANTON_STARTUP_DELAY: process.stdout.isTTY ? '0' : '3',
+  },
+})
+installer.unref()
+closeSync(logFd)
+
+if (!process.stdout.isTTY) {
+  console.log(`Install handed to a detached helper (pid ${String(installer.pid)}). Anton will quit, swap the bundle and relaunch by itself.`)
+  console.log(`Progress: ${resultFile}   Log: ${installLog}`)
+  process.exit(0)
 }
 
-// No previous-generation bundle is kept beside the install anymore: retire a
-// leftover from the old scheme, then trash the outgoing install itself.
-if (existsSync(legacyPreviousRoot)) {
-  console.log(`Moving leftover ${legacyPreviousRoot} to the Trash`)
-  trashPath(legacyPreviousRoot)
+// Interactive: follow the helper to completion so the terminal reports the real outcome.
+const deadline = Date.now() + 240_000
+let outcome: { status?: string; detail?: string } = {}
+while (Date.now() < deadline) {
+  if (existsSync(resultFile)) {
+    try { outcome = JSON.parse(readFileSync(resultFile, 'utf8')) as typeof outcome } catch { outcome = {} }
+    if (outcome.status === 'ok' || outcome.status === 'failed') break
+  }
+  await Bun.sleep(500)
 }
-if (existsSync(installedRoot)) trashPath(installedRoot)
-// The staging bundle lives in the repo's dist/ while the install dir may be
-// another volume (/Applications on a separate disk): rename(2) then EXDEV
-// fallback to ditto, which preserves the bundle's symlinks verbatim.
-try {
-  renameSync(appRoot, installedRoot)
-} catch (error) {
-  if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
-  run(['ditto', appRoot, installedRoot])
-  rmSync(appRoot, { recursive: true, force: true })
-}
-// One-time migration: earlier builds installed into the repo's dist/. A stale
-// copy there would shadow nothing, but LaunchServices could pick it up; remove
-// it once the real install location owns the app.
-const legacyInstall = resolve(harnessRoot, 'dist/Anton.app')
-if (legacyInstall !== installedRoot && existsSync(legacyInstall)) {
-  rmSync(legacyInstall, { recursive: true, force: true })
-  console.log(`Removed legacy install at ${legacyInstall}`)
-}
-if (inPlaceSwap) {
-  console.log(`Swapped ${installedRoot} in place; the outgoing bundle went to the Trash. Restart the harness to activate it.`)
+if (outcome.status === 'ok') {
+  console.log(`Installed ${installedRoot}: ${outcome.detail ?? 'ok'}`)
 } else {
-  // Launch directly via executable for reliability (open(1) can race)
-  const executable = join(installedRoot, 'Contents/MacOS/Anton')
-  const launch = spawnSync(executable, [], { detached: true, stdio: 'ignore' })
-  if (launch.status !== 0) {
-    throw new Error(`Failed to launch Anton executable: ${launch.stderr}`)
-  }
-  // Wait for the tray process to appear and the bridge to be responsive
-  const trayUp = (): boolean =>
-    spawnSync('pgrep', ['-f', 'Anton\\.app/Contents/MacOS/Anton'], { encoding: 'utf8' }).status === 0
-  const bridgeReady = (): boolean => {
-    const r = spawnSync('curl', ['--fail', '--silent', '--max-time', '2', 'http://127.0.0.1:3742/bridge/api/status'], { encoding: 'utf8' })
-    return r.status === 0
-  }
-  let launched = false
-  for (let elapsed = 0; elapsed < 30_000; elapsed += 1_000) {
-    if (trayUp() && bridgeReady()) { launched = true; break }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
-  }
-  if (!launched) {
-    console.warn('Anton did not become fully ready within 30s; the bundle is installed but may need manual launch')
-  }
-  console.log(launched
-    ? `Installed ${installedRoot} and Anton is running; the outgoing bundle went to the Trash`
-    : `Installed ${installedRoot} but Anton did not fully launch — open it manually. The outgoing bundle is in the Trash`)
+  console.error(`Install did not complete (${outcome.status ?? 'no status'}): ${outcome.detail ?? 'see log'}\nLog: ${installLog}`)
+  process.exit(1)
 }
