@@ -112,7 +112,7 @@ function passesFunction(text: string, name: string, cases: readonly { input: rea
     const source = extractFunction(text, name)
     if (source === undefined) return false
     // The checker executes bounded model-authored code with no harness bindings.
-    // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call -- the coding check executes the generated function.
+    // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call -- deterministic coding checker.
     const compiled = Function(`"use strict"; ${source}; return ${name};`)() as (values: number[]) => number
     if (typeof compiled !== 'function' || cases.length === 0) return false
     return cases.every(({ input, output }) => {
