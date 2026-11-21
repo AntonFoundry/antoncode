@@ -74,6 +74,14 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   private func createWindow() {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
+    // Inject dshDesktop so the sidebar browser uses the iframe implementation
+    // (no Electron WebView bridge available in native WKWebView app)
+    let desktopScript = WKUserScript(
+      source: "Object.defineProperty(globalThis, 'dshDesktop', { value: { protocolVersion: 1 }, writable: false, configurable: false });",
+      injectionTime: .atDocumentStart,
+      forMainFrameOnly: true
+    )
+    configuration.userContentController.addUserScript(desktopScript)
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = self
     view.uiDelegate = self
