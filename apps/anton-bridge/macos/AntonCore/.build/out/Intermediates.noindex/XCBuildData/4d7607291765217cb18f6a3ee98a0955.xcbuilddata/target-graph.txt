@@ -1,0 +1,11 @@
+Target dependency graph (4 targets)
+Target 'AllIncludingTests' in project 'Aggregate'
+➜ Explicit dependency on target 'AntonCoreTests-product' in project 'AntonCore'
+➜ Dependency on target 'AntonCoreTests-product' in project 'AntonCore' via transitive dependency through 'AntonCoreTests-test-runner'
+➜ Explicit dependency on target 'AntonCore-product' in project 'AntonCore'
+➜ Explicit dependency on target 'AntonCore' in project 'AntonCore'
+Target 'AntonCore-product' in project 'AntonCore'
+➜ Explicit dependency on target 'AntonCore' in project 'AntonCore'
+Target 'AntonCoreTests-product' in project 'AntonCore'
+➜ Explicit dependency on target 'AntonCore' in project 'AntonCore'
+Target 'AntonCore' in project 'AntonCore' (no dependencies)

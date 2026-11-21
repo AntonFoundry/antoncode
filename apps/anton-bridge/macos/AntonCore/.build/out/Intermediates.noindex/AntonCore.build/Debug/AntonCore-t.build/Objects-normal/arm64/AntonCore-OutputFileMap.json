@@ -1,0 +1,19 @@
+{
+  "" : {
+    "diagnostics" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/AntonCore-primary.dia",
+    "emit-module-dependencies" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/AntonCore-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/AntonCore-primary-emit-module.dia",
+    "pch" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/AntonCore-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/AntonCore-primary.swiftdeps"
+  },
+  "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/Sources/AntonCore/CoreSupervision.swift" : {
+    "const-values" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.swiftconstvalues",
+    "dependencies" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.d",
+    "diagnostics" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.dia",
+    "index-unit-output-path" : "/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.o",
+    "llvm-bc" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.bc",
+    "object" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.o",
+    "swift-dependencies" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision.swiftdeps",
+    "swiftmodule" : "/Users/pankajdoharey/Development/Projects/ML/antoncode/deepseek-harness/apps/anton-bridge/macos/AntonCore/.build/out/Intermediates.noindex/AntonCore.build/Debug/AntonCore-t.build/Objects-normal/arm64/CoreSupervision~partial.swiftmodule"
+  }
+}
