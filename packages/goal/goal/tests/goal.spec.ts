@@ -198,9 +198,7 @@ describe('GoalService creation and replay', () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
-    await expect(ctx.plugin(GoalService, { defaultMaxGoalRounds: -1 })).rejects.toThrow(expect.objectContaining({
-      code: 'GOAL_INVALID_MAX_ROUNDS',
-    }))
+    await expect(ctx.plugin(GoalService, { defaultMaxGoalRounds: -1 })).rejects.toThrow(/defaultMaxGoalRounds expected number >= 1/)
   })
 
   it('restores a seeded goal and rounds with activation disarmed', async () => {

@@ -1,0 +1,3 @@
+.row { display: grid; gap: var(--dsw-space-3); padding: var(--dsw-space-4) 0; }
+.actions { display: flex; gap: var(--dsw-space-2); }
+.actions button { font: inherit; }

@@ -224,7 +224,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-job-controller`
 
 - `inject`: `jobs` · `typert`
-- `source`: [`packages/api/job-controller/src/index.ts:35`](../packages/api/job-controller/src/index.ts)
+- `source`: [`packages/api/job-controller/src/index.ts:36`](../packages/api/job-controller/src/index.ts)
 
 ```ts config-catalog
 /** Job Controller deployment policy. */
@@ -244,7 +244,7 @@ export interface Config {
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/api/session-controller/src/index.ts:120`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:122`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Deployment policy after schema defaults have been applied. */
@@ -335,7 +335,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-workspace-controller`
 
 - `inject`: `remoteAccess` · `typert` · `workspaceRegistry`
-- `source`: [`packages/api/workspace-controller/src/index.ts:40`](../packages/api/workspace-controller/src/index.ts)
+- `source`: [`packages/api/workspace-controller/src/index.ts:45`](../packages/api/workspace-controller/src/index.ts)
 
 ```ts config-catalog
 /** First-use directory policy for the Host account. */
@@ -1652,7 +1652,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-gate-policy`
 
 - `inject`: `tools` · `sessionProjections`
-- `source`: [`packages/guard/gate-policy/src/index.ts:79`](../packages/guard/gate-policy/src/index.ts)
+- `source`: [`packages/guard/gate-policy/src/index.ts:82`](../packages/guard/gate-policy/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -1686,8 +1686,10 @@ export interface GateRule {
   name: string
   /** `*`-wildcard patterns over the tool name (default `['bash']`). */
   tools?: string[]
-  /** Anchored-regex sources tested against the call's `command` argument; first match wins. */
+  /** Regex sources tested against the selected command scope; first match wins. */
   commandPatterns: string[]
+  /** Raw text by default; shellCommands anchors patterns at each literal executable, retaining raw checks for unsupported syntax. */
+  commandScope?: 'raw' | 'shellCommands'
   /** The checks the model must perform and state before retrying the call. */
   checklist: string
   /**
@@ -1726,13 +1728,14 @@ export interface TodoPlanGateConfig {
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/goal/goal/src/index.ts:168`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
 export interface Config {
   /** Total rounds used when a create request omits its own cap. */
-  defaultMaxGoalRounds?: number
+  defaultMaxGoalRounds?: Volatile<number>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal -->
@@ -2096,6 +2099,36 @@ export interface LangflowSidecarConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-langflow-sidecar -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm -->
+<a id="deepseek-aidsh-llm"></a>
+
+## `@deepseek-ai/dsh-llm`
+
+- `source`: [`packages/llm/llm/src/catalog-refresh.ts:137`](../packages/llm/llm/src/catalog-refresh.ts)
+
+```ts config-catalog
+/** Config of the catalog refresh service. */
+export interface CatalogRefreshConfig {
+  /**
+   * Interval between live catalog refreshes, in milliseconds (default one hour).
+   * A read one interval after the last success refreshes before answering.
+   */
+  catalogRefreshMs?: number
+  /**
+   * Deadline of one listing request, in milliseconds (default fifteen seconds).
+   * It bounds how long a picker read waits for a slow upstream.
+   */
+  catalogTimeoutMs?: number
+  /**
+   * Wait before the first refresh, in milliseconds (default five seconds).
+   * Providers register their sources during their own mount, so an immediate
+   * fetch would find nothing to ask about.
+   */
+  catalogInitialDelayMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-antigravity -->
 <a id="deepseek-aidsh-llm-antigravity"></a>
 
@@ -2159,7 +2192,7 @@ export interface AntigravityProviderProfile {
 
 - `inject`: `llm`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/llm/llm-claude/src/index.ts:110`](../packages/llm/llm-claude/src/index.ts)
+- `source`: [`packages/llm/llm-claude/src/index.ts:111`](../packages/llm/llm-claude/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -2466,7 +2499,7 @@ export interface OpenAIProviderProfile {
 
 - `inject`: `llm`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/llm/llm-opencode/src/index.ts:141`](../packages/llm/llm-opencode/src/index.ts)
+- `source`: [`packages/llm/llm-opencode/src/index.ts:153`](../packages/llm/llm-opencode/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -2478,8 +2511,15 @@ export interface OpenAIProviderProfile {
  * downstream verdict, not at plugin load.
  */
 export interface Config {
-  /** Use the registered OpenCode service explicitly, or select by stored credentials. */
-  transport?: 'auto' | 'service'
+  /**
+   * Use the registered OpenCode service, the local `opencode run` CLI (free
+   * models with Harness tool calls, no key or login), or select by stored credentials.
+   */
+  transport?: 'auto' | 'service' | 'cli'
+  /** OpenCode executable for the `cli` transport; absent searches the usual install locations. */
+  executable?: string
+  /** Ceiling for one `cli` model-discovery command, in milliseconds. */
+  discoveryTimeoutMs?: number
   /** OpenCode agent used by service sessions; configure its system prompt for Harness delegation. */
   agent?: string
   /** Explicit server base URL; skips file and CLI discovery. */
@@ -2510,6 +2550,10 @@ export interface Config {
   zenBaseURL?: string
   /** OAuth inference gateway base; the workspace session talks here instead of {@link zenBaseURL}. */
   inferenceBaseURL?: string
+  /** Console Go gateway base used by the `opencode-console` route with the same workspace session. */
+  consoleBaseURL?: string
+  /** Selector label for the Console workspace route. */
+  consoleDisplayName?: string
   /** Catalog root fetched as `<catalogURL>/api.json` for direct-transport discovery. */
   catalogURL?: string
   /** Direct-transport re-fetch cadence: the mount fetches eagerly, then this interval re-fetches. */
@@ -3000,7 +3044,7 @@ export interface FailoverConfig {
   cooldownMs?: number
   /** Same-route transient retries before switching; default 1, maximum 10. */
   sameRouteRetries?: number
-  /** Minimum same-route retry delay in milliseconds; default 500. */
+  /** Initial same-route exponential retry delay in milliseconds before 10% jitter; default 500. */
   retryDelayMs?: number
   /** Maximum failed requests and rejected candidates per step; default 8, maximum 64. */
   maxAttempts?: number
@@ -3209,7 +3253,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-model-intel`
 
-- `source`: [`packages/subagent/model-intel/src/index.ts:87`](../packages/subagent/model-intel/src/index.ts)
+- `source`: [`packages/subagent/model-intel/src/index.ts:93`](../packages/subagent/model-intel/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3234,6 +3278,10 @@ export interface ResolvedConfig {
   researchMaxEntries: number
   /** Historical setting; no research model is called. */
   researchRoute: string
+  /** Maximum age in hours of a measured calibration record. */
+  calibrationMaxAgeHours: number
+  /** Whether fresh measured scores take precedence in automatic ranking. */
+  calibrationPreferred: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-model-intel -->
@@ -4369,7 +4417,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory` · `sessionProjections`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:196`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:216`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -4378,6 +4426,22 @@ export interface Config {
   maxActiveSubagents: Volatile<number>
   /** Default delegation depth for tools without an explicit limit; defaults to 1. */
   maxDepth: Volatile<number>
+  /**
+   * Whether loading a stored Session revives children the stopped host left
+   * mid-turn; defaults to `false` (opt-in). Deliberately stopped and dismissed
+   * children stay stopped.
+   */
+  resumeOnRestart: Volatile<boolean>
+  /** Oldest stall, in milliseconds, restart recovery still revives; defaults to 24 hours. */
+  resumeOnRestartWindowMs: Volatile<number>
+  /**
+   * Attempts one host-stop chain may spend across restarts, counting recovery
+   * turns and recorded LLM retry and failover attempts; defaults to 8, the
+   * `llm-retry` failover default.
+   */
+  resumeOnRestartMaxAttempts: Volatile<number>
+  /** Wall-clock milliseconds from the chain's first turn, host downtime included, after which recovery stops; defaults to 1 hour. */
+  resumeOnRestartMaxElapsedMs: Volatile<number>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent -->
@@ -4552,7 +4616,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-subagent-fork-in-process`
 
 - `inject`: `subagents`
-- `source`: [`packages/subagent/subagent-fork-in-process/src/index.ts:29`](../packages/subagent/subagent-fork-in-process/src/index.ts)
+- `source`: [`packages/subagent/subagent-fork-in-process/src/index.ts:30`](../packages/subagent/subagent-fork-in-process/src/index.ts)
 
 ```ts config-catalog
 /** Config: the registry name to register the provider under. */
@@ -4730,7 +4794,7 @@ export type TokenMeterConfig = Record<string, never>
 ## `@deepseek-ai/dsh-tool-anton-lifecycle`
 
 - `inject`: `tools`
-- `source`: [`packages/lifecycle/tool-anton-lifecycle/src/index.ts:37`](../packages/lifecycle/tool-anton-lifecycle/src/index.ts)
+- `source`: [`packages/lifecycle/tool-anton-lifecycle/src/index.ts:39`](../packages/lifecycle/tool-anton-lifecycle/src/index.ts)
 
 ```ts config-catalog
 /** Model-facing lifecycle tool configuration. */
@@ -5164,7 +5228,7 @@ export interface Config {
 
 - `inject`: `tools` · `subagents` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.md) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/tool-subagent/src/index.ts:46`](../packages/subagent/tool-subagent/src/index.ts)
+- `source`: [`packages/subagent/tool-subagent/src/index.ts:48`](../packages/subagent/tool-subagent/src/index.ts)
 
 ```ts config-catalog
 /** Config: which registered provider this tool delegates to, plus child defaults. */
@@ -5188,6 +5252,14 @@ export interface Config extends PresetSelectionConfig {
    * enable model selection. Discovery is removed when this instance unloads.
    */
   modelDiscovery?: boolean
+  /**
+   * Teach the delegating agent to acknowledge genuinely good subagent work
+   * (and to give honest feedback on weak work) through `send_message`.
+   * Defaults to true. The guidance reaches only a top-level agent's system
+   * prompt; every child's prompt and fork seed omits it, so a child never
+   * reads that its parent was told to praise it.
+   */
+  encourageSubagents?: boolean
   /**
    * Agent options applied to every child; omitted fields use child-loop defaults.
    */
@@ -5886,7 +5958,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-harness-dev-context` | `systemPrompt` · `sessionProjections` · `webApp` | [`packages/context/harness-dev-context/src/index.ts`](../packages/context/harness-dev-context/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |
 | `@deepseek-ai/dsh-host-plugin-inventory` | `loader` | [`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts) |
-| `@deepseek-ai/dsh-llm` | — | [`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts) |
 | `@deepseek-ai/dsh-lsp` | — | [`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts) |
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
@@ -5991,6 +6062,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-llm-deepseek` | — | [`packages/llm/llm-deepseek/src/index.ts`](../packages/llm/llm-deepseek/src/index.ts) |
 | `@deepseek-ai/dsh-llm-mock-server` | — | [`packages/test-support/llm-mock-server/src/index.ts`](../packages/test-support/llm-mock-server/src/index.ts) |
 | `@deepseek-ai/dsh-loader-smoke` | — | [`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts) |
+| `@deepseek-ai/dsh-mcp-memory-server` | — | [`packages/mcp/mcp-memory-server/src/index.ts`](../packages/mcp/mcp-memory-server/src/index.ts) |
 | `@deepseek-ai/dsh-native-command` | — | [`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts) |
 | `@deepseek-ai/dsh-official-bundles` | — | [`packages/util/official-bundles/src/index.ts`](../packages/util/official-bundles/src/index.ts) |
 | `@deepseek-ai/dsh-output-retention` | — | [`packages/util/output-retention/src/index.ts`](../packages/util/output-retention/src/index.ts) |

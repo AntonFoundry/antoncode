@@ -237,7 +237,7 @@ export class GoalService extends TypertRemoteService {
   static inject = ['agents', 'sessionProjections']
 
   static Config: z<Config> = z.object({
-    defaultMaxGoalRounds: z.number().default(500),
+    defaultMaxGoalRounds: z.number().step(1).min(1).default(500),
   })
 
   private readonly resolved: ResolvedConfig
@@ -245,7 +245,7 @@ export class GoalService extends TypertRemoteService {
 
   private goalProjectionHandle!: ProjectionHandle<GoalProjectionState>
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context, config: Partial<Config> = {}) {
     super(ctx, 'goals')
     this.resolved = {
       defaultMaxGoalRounds: resolveMaxGoalRounds(config.defaultMaxGoalRounds ?? 500),
@@ -254,6 +254,10 @@ export class GoalService extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
+    ctx.inject(['settings'], (child) => {
+      const settings = child.get('settings') as { configure(presentation: { auto?: boolean; editableConfig?: boolean }, owner: unknown): () => void }
+      child.effect(() => settings.configure({ auto: false, editableConfig: true }, ctx.fiber))
+    })
     this.goalProjectionHandle = await ctx.sessionProjections.register(goalProjectionDefinition)
     ctx.on('agent/created', ({ agent }) => {
       this.setActivation(agent.session, 'disarmed')

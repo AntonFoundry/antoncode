@@ -40,6 +40,8 @@ import { HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
 import { CurrentVersionRow } from './CurrentVersionRow.tsx'
 import { DeveloperToolsRow, type DeveloperToolsRowInjected } from './DeveloperToolsRow.tsx'
+import { GoalRoundsRow } from './GoalRoundsRow.tsx'
+import { GoalRoundsController, GOAL_NS } from './goal-rounds-controller.ts'
 import { SettingsDocumentAction } from './SettingsDocumentAction.tsx'
 import type { SettingsDocumentActionInjected } from './SettingsDocumentAction.tsx'
 import { SettingsDocumentStore } from './settings-document-store.ts'
@@ -96,6 +98,11 @@ export function apply(ctx: ClientContext): void {
       },
     }),
   }, DeveloperToolsRow))
+  const goalRounds = new GoalRoundsController(ctx.configForms.get(GOAL_NS))
+  ctx.effect(() => () => { goalRounds.dispose() }, 'ui-settings-general: goal rounds form')
+  ctx.effect(() => ctx.configForms.whileServed([GOAL_NS], () => ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item', id: 'goal-rounds', order: 20, locale: NS, inject: () => goalRounds.inject(),
+  }, GoalRoundsRow))), 'ui-settings-general: goal rounds row')
   // Version information follows the core preferences.
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item', id: 'current-version', order: 100, locale: NS,

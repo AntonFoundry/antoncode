@@ -64,7 +64,7 @@ Access: the settings shell and the `settings.open` shortcut are registered only 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The sidebar footer has a direct Settings button and a separate action slot for the Feedback icon. The button retains the effective shortcut, follows the sidebar’s compact icon-label alignment, and regains focus when Settings closes. The top-right `settings.launcher` slot hosts account actions and receives `settingsOpen`, whose false-to-true edge identifies one Settings entry. The shell shares its onboarding request with the launcher so the account dialog can still open API-key setup.
+The sidebar footer has a direct Settings button and a separate action slot for the Feedback icon. The General section also stages the default automatic goal-round cap from the `goal` Host namespace; it changes the cap used only by new goals that omit one. The button retains the effective shortcut, follows the sidebar’s compact icon-label alignment, and regains focus when Settings closes. The top-right `settings.launcher` slot hosts account actions and receives `settingsOpen`, whose false-to-true edge identifies one Settings entry. The shell shares its onboarding request with the launcher so the account dialog can still open API-key setup.
 
 <details>
 <summary>Implementation internals — click to expand</summary>
