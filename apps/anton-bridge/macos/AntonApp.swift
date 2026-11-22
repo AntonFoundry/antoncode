@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import Security
 import ServiceManagement
 import UserNotifications
@@ -45,6 +46,14 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var c0ntextConfigURL: URL?
   private var engineRestartSeen = false
   private var engineRestartDeadline: Date?
+  // Engine lifecycle: an unexpected death relaunches with capped backoff,
+  // but never while the app is going down or a planned stop/restart is in
+  // flight. A planned stop/restart sets `engineIntentionalStop` so its late
+  // terminationHandler does not look like a crash.
+  private var appTerminating = false
+  private var engineIntentionalStop = false
+  private var engineRestartAttempts = 0
+  private var engineLaunchTime: Date?
   private var nativeConsentSeed: Data?
   private var nativeConsentPanel: NativeConsentPanel?
   private var nativeConsentExpiresAt: Int64 = 0
@@ -96,16 +105,83 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     beginStatusPolling()
   }
 
+  /// AppKit asks here before the app actually tears down. Do the bounded
+  /// child shutdown synchronously so a stuck bridge or engine cannot be
+  /// reparented to launchd when the process exits.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    tearDownChildrenForTermination()
+    return .terminateNow
+  }
+
+  /// Fallback for termination paths that bypass `applicationShouldTerminate`
+  /// (e.g. a forced quit). The teardown is idempotent, so a second call is a
+  /// no-op.
   func applicationWillTerminate(_ notification: Notification) {
+    tearDownChildrenForTermination()
+  }
+
+  /// Stop both owned children, waiting briefly for a clean exit before
+  /// escalating to SIGKILL. The whole path is capped at roughly six seconds
+  /// so quitting the app never hangs, and it runs at most once.
+  private func tearDownChildrenForTermination() {
+    guard !appTerminating else { return }
+    appTerminating = true
+    engineIntentionalStop = true
     pollTimer?.invalidate()
+    pollTimer = nil
     nativeConsentPanel?.close()
     nativeConsentPanel = nil
     nativeConsentSeed = nil
     c0ntextApiKey = nil
     terminatingBridge = true
-    bridge?.terminate()
-    c0ntextEngine?.terminate()
+    let bridgeProcess = bridge
+    let engineProcess = c0ntextEngine
+    bridge = nil
     c0ntextEngine = nil
+    let deadline = Date().addingTimeInterval(6)
+    terminateChild(bridgeProcess, label: "bridge", deadline: deadline)
+    terminateChild(engineProcess, label: "c0ntext engine", deadline: deadline)
+  }
+
+  /// Ask a child to exit, wait briefly, then SIGKILL it if it is still alive.
+  /// `waitUntilExit` alone waits forever on a child stuck in shutdown; this
+  /// bounds the wait and reaps the process on both paths. When `deadline` is
+  /// set, each wait is clipped to the time left in the shared shutdown budget.
+  private func terminateChild(_ process: Process?, label: String, deadline: Date? = nil) {
+    guard let process, process.isRunning else { return }
+    process.terminate()
+    let cleanTimeout = budget(default: 3, deadline: deadline)
+    if waitForChild(process, timeout: cleanTimeout) {
+      NSLog("Anton: \(label) (pid \(process.processIdentifier)) exited cleanly")
+      return
+    }
+    // Carve out an explicit race: terminationHandler may have reaped it in
+    // the window between our wait timing out and the kill.
+    guard process.isRunning else {
+      NSLog("Anton: \(label) (pid \(process.processIdentifier)) exited during escalation")
+      return
+    }
+    let killTimeout = budget(default: 1, deadline: deadline)
+    NSLog("Anton: \(label) (pid \(process.processIdentifier)) did not exit in \(Int(cleanTimeout))s — sending SIGKILL")
+    kill(process.processIdentifier, SIGKILL)
+    _ = waitForChild(process, timeout: killTimeout)
+  }
+
+  /// Clamp a per-step timeout to the remaining shared shutdown budget.
+  private func budget(default seconds: TimeInterval, deadline: Date?) -> TimeInterval {
+    guard let deadline else { return seconds }
+    return max(0, min(seconds, deadline.timeIntervalSinceNow))
+  }
+
+  /// Wait for `process` with a bounded timeout. Returns true only when the
+  /// child actually exited inside the window.
+  private func waitForChild(_ process: Process, timeout: TimeInterval) -> Bool {
+    let semaphore = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .utility).async {
+      process.waitUntilExit()
+      semaphore.signal()
+    }
+    return semaphore.wait(timeout: .now() + timeout) == .success
   }
 
   private func launchBridge(profile bridgeProfile: String = "web") {
@@ -206,6 +282,73 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return value.isEmpty ? nil : value
   }
 
+  /// PID listening on `port`, found with `lsof` (the reliable way on macOS).
+  /// Returns nil when nothing is listening or the lookup fails. The app's own
+  /// PID and PID 1 are ignored: neither can be a stale engine we should kill.
+  private func engineListenerPID(port: Int) -> Int32? {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+    task.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+    let output = Pipe()
+    task.standardOutput = output
+    task.standardError = Pipe()
+    do {
+      try task.run()
+    } catch {
+      NSLog("Anton: lsof lookup failed: \(error.localizedDescription)")
+      return nil
+    }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0,
+          let text = String(data: data, encoding: .utf8) else { return nil }
+    let ownPID = ProcessInfo.processInfo.processIdentifier
+    for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+      guard let pid = Int32(line.trimmingCharacters(in: .whitespaces)), pid > 1, pid != ownPID else { continue }
+      return pid
+    }
+    return nil
+  }
+
+  /// Free `port` of any listener we do not own before starting our engine.
+  /// A listener that is our current child is left alone. Returns false only
+  /// when a foreign listener is still alive after SIGTERM and SIGKILL.
+  @discardableResult
+  private func terminateStaleEngineIfAny(port: Int) -> Bool {
+    guard let pid = engineListenerPID(port: port) else { return true }
+    // A process we own is already tracked; killing it behind c0ntextEngine's
+    // back would orphan the handle and race its terminationHandler.
+    if let owned = c0ntextEngine, owned.isRunning, owned.processIdentifier == pid {
+      NSLog("Anton: port \(port) held by our engine (pid \(pid)) — keeping it")
+      return true
+    }
+    NSLog("Anton: foreign listener on port \(port) (pid \(pid)) — terminating")
+    kill(pid, SIGTERM)
+    if waitForListenerGone(pid: pid, port: port, timeout: 3) { return true }
+    guard engineListenerPID(port: port) == pid else { return true }
+    // Bounded escalation: a stuck stale engine must not block our own launch.
+    NSLog("Anton: stale engine pid \(pid) ignored SIGTERM — sending SIGKILL")
+    kill(pid, SIGKILL)
+    if waitForListenerGone(pid: pid, port: port, timeout: 1) { return true }
+    let stillThere = engineListenerPID(port: port) == pid
+    if stillThere {
+      NSLog("Anton: ERROR — stale engine pid \(pid) still listening on port \(port) after SIGKILL")
+    }
+    return !stillThere
+  }
+
+  /// Poll briefly for the listener to disappear. Uses lsof rather than kill(0)
+  /// so a zombie that still exists as a PID but has freed the port counts as
+  /// gone — the port is what actually blocks our own bind.
+  private func waitForListenerGone(pid: Int32, port: Int, timeout: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      guard let current = engineListenerPID(port: port), current == pid else { return true }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    return engineListenerPID(port: port) != pid
+  }
+
   /// Start the built-in c0ntext memory engine from the bundled c0ntext.app.
   /// The engine runs on loopback port 8090 with the user's data directory.
   private func launchC0ntextEngine() {
@@ -226,21 +369,12 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
 
-    // Check if another instance is already running on port 8090
-    let checkURL = URL(string: "http://127.0.0.1:8090/health")!
-    var request = URLRequest(url: checkURL)
-    request.timeoutInterval = 1
-    let semaphore = DispatchSemaphore(value: 0)
-    var alreadyRunning = false
-    URLSession.shared.dataTask(with: request) { _, response, _ in
-      if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-        alreadyRunning = true
-      }
-      semaphore.signal()
-    }.resume()
-    _ = semaphore.wait(timeout: .now() + 2)
-    if alreadyRunning {
-      NSLog("Anton: c0ntext engine already running on port 8090")
+    // An unauthenticated /health 200 only proves something answers on 8090;
+    // it does not prove we own it. Adopting such a listener leaves the app
+    // with c0ntextEngine = nil and nothing to terminate at quit, which is how
+    // a stale engine survived as an orphan. Clear any foreign listener first.
+    guard terminateStaleEngineIfAny(port: 8090) else {
+      NSLog("Anton: ERROR — could not free port 8090; c0ntext engine will not start")
       return
     }
 
@@ -295,22 +429,54 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     process.terminationHandler = { [weak self] finished in
-      DispatchQueue.main.async {
-        guard let self, self.c0ntextEngine === finished else { return }
-        NSLog("Anton: c0ntext engine exited with termination status \(finished.terminationStatus)")
-        self.c0ntextEngine = nil
-        // Do not auto-restart: the engine is a stable daemon. If it crashes,
-        // the user can restart Anton.
-      }
+      DispatchQueue.main.async { self?.engineExited(finished) }
     }
 
     do {
       try process.run()
       c0ntextEngine = process
+      engineLaunchTime = Date()
       NSLog("Anton: started c0ntext engine (pid \(process.processIdentifier))")
     } catch {
       showError("Anton could not start c0ntext engine: \(error.localizedDescription)")
     }
+  }
+
+  /// An engine Process exited. Relaunch unexpected deaths with bounded
+  /// exponential backoff; planned stops, app shutdown and superseded handles
+  /// stay down. `isCurrentEngine` excludes a process we deliberately swapped
+  /// out in `restartEngineOnly` from being counted as a crash.
+  private func engineExited(_ finished: Process) {
+    let status = finished.terminationStatus
+    let intentional = engineIntentionalStop
+    let isCurrent = c0ntextEngine === finished
+    let attempts = engineRestartAttempts
+    let restart = shouldRestartEngine(appTerminating: appTerminating,
+                                      intentionalStop: intentional,
+                                      isCurrentEngine: isCurrent,
+                                      attemptsUsed: attempts)
+    NSLog("Anton: c0ntext engine exited with termination status \(status) (restart=\(restart), attempts=\(attempts))")
+    if isCurrent {
+      c0ntextEngine = nil
+      engineLaunchTime = nil
+    }
+    guard restart else { return }
+    let nextAttempt = attempts + 1
+    engineRestartAttempts = nextAttempt
+    let delay = engineRestartBackoff(attempt: nextAttempt)
+    NSLog("Anton: c0ntext engine died unexpectedly — restart \(nextAttempt)/3 in \(Int(delay))s")
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self, !self.appTerminating else { return }
+      self.launchC0ntextEngine()
+    }
+  }
+
+  /// An engine that has stayed up for a minute has recovered; forgetting its
+  /// crash budget lets a future, unrelated crash get a full set of retries.
+  private func resetEngineBackoffIfStable() {
+    guard engineRestartAttempts > 0, let launched = engineLaunchTime,
+          Date().timeIntervalSince(launched) >= 60 else { return }
+    engineRestartAttempts = 0
   }
 
   /// The bridge died on its own: relaunch it on the same profile, escalating
@@ -480,6 +646,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func beginStatusPolling() {
     refreshHarnessState()
     pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      self?.resetEngineBackoffIfStable()
       self?.refreshHarnessState()
       self?.pollRecoveryState()
       self?.pollNotifications()
@@ -559,14 +726,24 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }.resume()
   }
 
-  /// Terminate and relaunch just the memory engine with the current config file.
+  /// Terminate and relaunch just the memory engine with the current config
+  /// file. Works even when the handle is nil — for example after a crash the
+  /// handler has already cleared — by clearing whatever still holds port 8090.
   private func restartEngineOnly() {
-    guard let engine = c0ntextEngine else { return }
-    engine.terminate()
+    guard !appTerminating else { return }
+    engineIntentionalStop = true
+    let engine = c0ntextEngine
     c0ntextEngine = nil
-    // Give the process a moment to free port 8090 before relaunching.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-      self?.launchC0ntextEngine()
+    engineLaunchTime = nil
+    terminateChild(engine, label: "c0ntext engine")
+    engineIntentionalStop = false
+    // Port 8090 may still be held by an engine we did not own. Clear it before
+    // launching, then reset the crash budget: this restart was user-requested.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+      guard let self, !self.appTerminating else { return }
+      self.terminateStaleEngineIfAny(port: 8090)
+      self.engineRestartAttempts = 0
+      self.launchC0ntextEngine()
     }
   }
 

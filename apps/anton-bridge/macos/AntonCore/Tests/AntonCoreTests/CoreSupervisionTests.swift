@@ -56,6 +56,32 @@ final class CoreSupervisionTests: XCTestCase {
     XCTAssertEqual(bridgeRestartBackoff(deathCount: 10), 30)
   }
 
+  func testEngineRestartsOnlyForUnexpectedDeathOfOwnedProcess() {
+    // A clean exit we own, while the app is up, is the recoverable case.
+    XCTAssertTrue(shouldRestartEngine(appTerminating: false, intentionalStop: false,
+                                      isCurrentEngine: true, attemptsUsed: 0))
+    // App shutdown, a planned stop/restart, and a superseded process all stay down.
+    XCTAssertFalse(shouldRestartEngine(appTerminating: true, intentionalStop: false,
+                                       isCurrentEngine: true, attemptsUsed: 0))
+    XCTAssertFalse(shouldRestartEngine(appTerminating: false, intentionalStop: true,
+                                       isCurrentEngine: true, attemptsUsed: 0))
+    XCTAssertFalse(shouldRestartEngine(appTerminating: false, intentionalStop: false,
+                                       isCurrentEngine: false, attemptsUsed: 0))
+    // Three attempts allowed; the fourth death stops retrying.
+    XCTAssertTrue(shouldRestartEngine(appTerminating: false, intentionalStop: false,
+                                      isCurrentEngine: true, attemptsUsed: 2))
+    XCTAssertFalse(shouldRestartEngine(appTerminating: false, intentionalStop: false,
+                                       isCurrentEngine: true, attemptsUsed: 3))
+  }
+
+  func testEngineRestartBackoffDoublesAndCapsAt8() {
+    XCTAssertEqual(engineRestartBackoff(attempt: 0), 0)
+    XCTAssertEqual(engineRestartBackoff(attempt: 1), 2)
+    XCTAssertEqual(engineRestartBackoff(attempt: 2), 4)
+    XCTAssertEqual(engineRestartBackoff(attempt: 3), 8)
+    XCTAssertEqual(engineRestartBackoff(attempt: 10), 8)
+  }
+
   func testNotificationClaimPreservesOrderAndSkipsAlreadyClaimed() {
     let result = claimNotifications(["a", "b", "a", "c"], claimed: ["b"])
     // Original behavior: membership is tested against a Set, so a duplicate

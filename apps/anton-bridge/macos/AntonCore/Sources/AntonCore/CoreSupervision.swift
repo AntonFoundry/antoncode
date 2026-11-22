@@ -80,6 +80,28 @@ public func bridgeRestartBackoff(deathCount: Int) -> Double {
   min(pow(2.0, Double(deathCount)), 30.0)
 }
 
+/// Whether an engine process that just exited should be relaunched.
+///
+/// Only an unexpected death of the engine we currently own is recoverable:
+/// app shutdown, a planned stop or restart, a superseded process, and an
+/// exhausted retry budget must all stay down. Keeping this decision pure lets
+/// the process handler stay a thin transcription of the state it observes.
+public func shouldRestartEngine(appTerminating: Bool,
+                                intentionalStop: Bool,
+                                isCurrentEngine: Bool,
+                                attemptsUsed: Int,
+                                maxAttempts: Int = 3) -> Bool {
+  guard !appTerminating, !intentionalStop, isCurrentEngine else { return false }
+  return attemptsUsed < max(0, maxAttempts)
+}
+
+/// Delay before restart `attempt` (1-based) of an unexpectedly dead engine:
+/// 2s, 4s, 8s, then capped at 8s. A non-positive attempt has no delay.
+public func engineRestartBackoff(attempt: Int) -> Double {
+  guard attempt > 0 else { return 0 }
+  return min(pow(2.0, Double(attempt)), 8.0)
+}
+
 /// Claim only ids not already claimed, preserving the incoming order. The
 /// returned set adds the fresh ids, not every observed id: an id that was
 /// already claimed is still acked to the bridge but is not redelivered.
