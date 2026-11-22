@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "purpose": "Artifacts Anton needs beyond the pure-Go c0ntext engine and Node runtime. Nothing here is downloaded by default; see README.md.",
+  "targets": {
+    "linux-amd64": {
+      "onnxRuntime": {
+        "source": "https://github.com/microsoft/onnxruntime/releases",
+        "license": "MIT",
+        "artifact": "onnxruntime-linux-x64-<version>.tgz",
+        "sha256": null,
+        "installPath": "c0ntext/Contents/Frameworks/onnxruntime/lib/libonnxruntime.so",
+        "status": "declared-only",
+        "note": "Per-OS ONNX bridge in the Go engine is not implemented; local ONNX channels are unavailable until then."
+      },
+      "models": {
+        "source": "bundled in c0ntext.app",
+        "artifacts": [
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/tokenizer.json",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/tokenizer.json"
+        ],
+        "sha256": "TODO: compute from the shipped c0ntext bundle when packaging",
+        "status": "bundled"
+      },
+      "shell": {
+        "kind": "WebKitGTK + libayatana-appindicator",
+        "packages": {
+          "apt": ["libwebkit2gtk-4.1-dev", "libgtk-3-dev", "libayatana-appindicator3-dev", "pkg-config"],
+          "dnf": ["webkit2gtk4.1-devel", "gtk3-devel", "libayatana-appindicator-devel", "pkgconf-pkg-config"]
+        },
+        "license": "LGPL-2.1+ (WebKitGTK, GTK, Ayatana appindicator)",
+        "status": "declared-only",
+        "note": "System packages are installed by the user or distro; Anton never installs them."
+      },
+      "ripwire": {
+        "asset": "ripwire-*-linux-x64.tar.gz",
+        "source": "https://github.com/redhat-et/ripwire/releases",
+        "sha256": null,
+        "status": "declared-only"
+      }
+    },
+    "linux-arm64": {
+      "onnxRuntime": {
+        "source": "https://github.com/microsoft/onnxruntime/releases",
+        "license": "MIT",
+        "artifact": "onnxruntime-linux-aarch64-<version>.tgz",
+        "sha256": null,
+        "installPath": "c0ntext/Contents/Frameworks/onnxruntime/lib/libonnxruntime.so",
+        "status": "declared-only",
+        "note": "Per-OS ONNX bridge in the Go engine is not implemented; local ONNX channels are unavailable until then."
+      },
+      "models": {
+        "source": "bundled in c0ntext.app",
+        "artifacts": [
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/tokenizer.json",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/tokenizer.json"
+        ],
+        "sha256": "TODO: compute from the shipped c0ntext bundle when packaging",
+        "status": "bundled"
+      },
+      "shell": {
+        "kind": "WebKitGTK + libayatana-appindicator",
+        "packages": {
+          "apt": ["libwebkit2gtk-4.1-dev", "libgtk-3-dev", "libayatana-appindicator3-dev", "pkg-config"],
+          "dnf": ["webkit2gtk4.1-devel", "gtk3-devel", "libayatana-appindicator-devel", "pkgconf-pkg-config"]
+        },
+        "license": "LGPL-2.1+ (WebKitGTK, GTK, Ayatana appindicator)",
+        "status": "declared-only",
+        "note": "System packages are installed by the user or distro; Anton never installs them."
+      },
+      "ripwire": {
+        "asset": "ripwire-*-linux-arm64.tar.gz",
+        "source": "https://github.com/redhat-et/ripwire/releases",
+        "sha256": null,
+        "status": "declared-only"
+      }
+    },
+    "windows-amd64": {
+      "onnxRuntime": {
+        "source": "https://github.com/microsoft/onnxruntime/releases",
+        "license": "MIT",
+        "artifact": "onnxruntime-win-x64-<version>.zip",
+        "sha256": null,
+        "installPath": "c0ntext/Contents/Frameworks/onnxruntime/bin/onnxruntime.dll",
+        "status": "declared-only",
+        "note": "Per-OS ONNX bridge in the Go engine is not implemented; local ONNX channels are unavailable until then."
+      },
+      "models": {
+        "source": "bundled in c0ntext.app",
+        "artifacts": [
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/bge-small-en-v1.5/tokenizer.json",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/model_quantized.onnx",
+          "c0ntext/Contents/Resources/models/ms-marco-MiniLM-L-6-v2/tokenizer.json"
+        ],
+        "sha256": "TODO: compute from the shipped c0ntext bundle when packaging",
+        "status": "bundled"
+      },
+      "shell": {
+        "kind": "WebView2 bootstrapper + Win32 Shell_NotifyIcon",
+        "runtime": {
+          "source": "https://developer.microsoft.com/microsoft-edge/webview2/",
+          "artifact": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+          "sha256": null,
+          "license": "Microsoft WebView2 Runtime redistribution terms (proprietary, redistributable)",
+          "status": "declared-only",
+          "note": "Preinstalled on Windows 11 and commonly on Windows 10; bootstrapper is small and fetched at install time with a published checksum."
+        },
+        "status": "declared-only"
+      },
+      "ripwire": {
+        "asset": "ripwire-*-windows-x64.tar.gz",
+        "source": "https://github.com/redhat-et/ripwire/releases",
+        "sha256": null,
+        "status": "declared-only"
+      }
+    }
+  }
+}
