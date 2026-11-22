@@ -1,0 +1,19 @@
+[package]
+name = "anton-windows-shell"
+version = "0.1.0"
+edition = "2021"
+description = "Thin Anton shell for Windows: WebView2 window and Win32 tray"
+
+[[bin]]
+name = "anton-windows-shell"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+webview2 = "0.24"
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
+  "Win32_UI_Controls",
+] }
