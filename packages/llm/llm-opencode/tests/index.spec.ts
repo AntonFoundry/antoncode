@@ -32,6 +32,9 @@ describe('resolveAdapterOptions', () => {
     expect(String(resolveAdapterOptions({}).apiKeyEnv)).toBe('OPENCODE_API_KEY')
     expect(resolveAdapterOptions({})).toMatchObject({
       zenBaseURL: 'https://opencode.ai/zen/v1',
+      inferenceBaseURL: 'https://opencode.ai/inference/openai/v1',
+      consoleBaseURL: 'https://opencode.ai/inference/go/openai/v1',
+      consoleDisplayName: 'OpenCode Go',
       catalogURL: 'https://models.dev',
       catalogRefreshMs: 28_800_000,
     })
@@ -75,6 +78,9 @@ describe('resolveAdapterOptions', () => {
       { displayName: '' },
       { apiKeyEnv: '' },
       { zenBaseURL: '' },
+      { inferenceBaseURL: '' },
+      { consoleBaseURL: '' },
+      { consoleDisplayName: '' },
       { catalogURL: '' },
     ] satisfies Config[]) {
       expect(() => resolveAdapterOptions(config)).toThrow(/non-empty/)

@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import { ModelsDevCatalog, parseFreeModels, parseModelProtocols } from '@deepseek-ai/dsh-llm-models-dev'
+import { ModelsDevCatalog, parseAllModels, parseFreeModels, parseModelProtocols } from '@deepseek-ai/dsh-llm-models-dev'
 import * as LlmModelsDev from '@deepseek-ai/dsh-llm-models-dev'
 
 const FREE_MODEL = {
@@ -110,6 +110,41 @@ describe('ModelsDevCatalog', () => {
     await catalog.freeModels('opencode')
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
+
+  it('allModels() serves paid entries from the same snapshot as freeModels()', async () => {
+    const body = payload({
+      'test-free': FREE_MODEL,
+      'paid-model': { ...FREE_MODEL, name: 'Paid', cost: { input: 1, output: 2 } },
+    })
+    const fetchMock = okFetchOf(() => body)
+    vi.stubGlobal('fetch', fetchMock)
+    const catalog = new ModelsDevCatalog('https://models.dev', 3_600_000)
+
+    expect([...(await catalog.freeModels('opencode')).keys()]).toEqual(['test-free'])
+    expect([...(await catalog.allModels('opencode')).keys()]).toEqual(['test-free', 'paid-model'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(catalog.peekAllCached('opencode')?.get('paid-model')?.name).toBe('Paid')
+    expect(catalog.peekCached('opencode')?.has('paid-model')).toBe(false)
+  })
+
+  it('allModels() keeps the previous all-model snapshot when a refresh fails', async () => {
+    let healthy = true
+    vi.stubGlobal('fetch', vi.fn(async () => healthy
+      ? { ok: true, json: async () => payload({
+        'test-free': FREE_MODEL,
+        'paid-model': { ...FREE_MODEL, cost: { input: 1, output: 2 } },
+      }) }
+      : { ok: false, status: 503 }))
+    const catalog = new ModelsDevCatalog('https://models.dev', 30)
+    await catalog.allModels('opencode')
+    healthy = false
+    await sleep(45)
+
+    const errors: unknown[] = []
+    const served = await catalog.allModels('opencode', error => errors.push(error))
+    expect(errors).toHaveLength(1)
+    expect([...served.keys()]).toEqual(['test-free', 'paid-model'])
+  })
 })
 
 describe('parseFreeModels', () => {
@@ -162,6 +197,23 @@ describe('parseFreeModels', () => {
   })
 })
 
+describe('parseAllModels', () => {
+  it('includes paid and free chat models but excludes non-chat and router meta-routes', () => {
+    const models = parseAllModels(payload({
+      'free-text': FREE_MODEL,
+      'paid-model': { ...FREE_MODEL, name: 'Paid', cost: { input: 3, output: 15 } },
+      'image-only': { ...FREE_MODEL, modalities: { input: ['image'] } },
+      'opencode/meta': FREE_MODEL,
+    }), 'opencode')
+    expect([...models!.keys()]).toEqual(['free-text', 'paid-model'])
+    expect(models!.get('paid-model')?.name).toBe('Paid')
+  })
+
+  it('returns undefined for an absent provider', () => {
+    expect(parseAllModels(payload(), 'missing-provider')).toBeUndefined()
+  })
+})
+
 describe('llm-models-dev mount freshness', () => {
   it('fetches the route at mount, refetches on the interval, and stops at disposal', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-models-dev-'))
@@ -195,6 +247,43 @@ describe('llm-models-dev mount freshness', () => {
       const countAtDispose = fetchMock.mock.calls.length
       await sleep(80)
       expect(fetchMock).toHaveBeenCalledTimes(countAtDispose)
+    } finally {
+      if (!disposed) await ctx.fiber.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('subscription route listing', () => {
+  it('a listAll profile lists paid models while a free profile does not', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-models-dev-listall-'))
+    vi.stubEnv('DSH_HOME', home)
+    vi.stubGlobal('fetch', okFetchOf(() => ({
+      'opencode-go': {
+        models: {
+          'go-free': FREE_MODEL,
+          'go-paid': { ...FREE_MODEL, name: 'Paid Go', cost: { input: 2, output: 8 } },
+        },
+      },
+    })))
+    const ctx = new Context()
+    let disposed = false
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LlmModelsDev, {
+        providers: {
+          'console-free': { catalogProvider: 'opencode-go', baseURL: 'https://example.test/v1' },
+          'console-paid': { catalogProvider: 'opencode-go', baseURL: 'https://example.test/v1', listAll: true },
+        },
+      })
+
+      expect((await ctx.llm.listModels('console-free')).map(model => model.id)).toEqual(['go-free'])
+      expect((await ctx.llm.listModels('console-paid')).map(model => model.id)).toEqual(['go-free', 'go-paid'])
+      const paid = await ctx.llm.resolveModelInfo('console-paid', 'go-paid')
+      expect(paid.name).toBe('Paid Go')
+
+      await ctx.fiber.dispose()
+      disposed = true
     } finally {
       if (!disposed) await ctx.fiber.dispose()
       await rm(home, { recursive: true, force: true })

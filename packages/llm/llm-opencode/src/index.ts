@@ -1,7 +1,7 @@
 /**
- * Register the `opencode-free` provider route on `ctx.llm`: one route over
- * three transports, picked per request. A logged-in Zen workspace session
- * (device-flow OAuth, approved once in the browser) selects the direct
+ * Register the `opencode-free` and `opencode-console` provider routes on
+ * `ctx.llm`. The free route picks one of three transports per request.
+ * A logged-in Zen workspace session (device-flow OAuth, approved once in the browser) selects the direct
  * inference gateway with workspace identity — the only path that serves
  * free-tier models with tool calling today; zero-cost turns additionally
  * take the free-tier gate (identity headers, marker/flattened history,
@@ -44,6 +44,7 @@ import { OpenCodeRouterAdapter } from './router.ts'
 import { OpenCodeCliAdapter } from './cli.ts'
 import { DEFAULT_PASSWORD_ENV, resolveServerTransport } from './transport.ts'
 import {
+  CONSOLE_GO_BASE_URL,
   OPENCODE_API_KEY_ENV,
   ZEN_BASE_URL,
   ZEN_CATALOG_PROVIDER,
@@ -74,6 +75,7 @@ export { OpenCodeCliAdapter, CLI_AGENT_ID, findOpenCodeExecutable, parseCliModel
 export type { OpenCodeCliAdapterOptions, OpenCodeCliConnection, CliRunner, CliRunOptions, CliRunResult, CliTurn } from './cli.ts'
 export type { OpenCodeRouterOptions } from './router.ts'
 export {
+  CONSOLE_GO_BASE_URL,
   OPENCODE_API_KEY_ENV,
   ZEN_ANONYMOUS_KEY,
   ZEN_BASE_URL,
@@ -122,8 +124,12 @@ export type { OpenCodeServerTransportConfig, ServerTransport, TransportSystem } 
 export const name = 'llm-opencode'
 export const inject = ['llm']
 
-/** The single provider route this plugin owns. */
+/** The free-tier provider route this plugin owns. */
 export const PROVIDER = 'opencode-free'
+/** The Console workspace route, serving paid and Go models with the same sign-in. */
+export const CONSOLE_PROVIDER = 'opencode-console'
+/** models.dev provider id whose Go catalog the Console workspace route serves. */
+export const CONSOLE_CATALOG_PROVIDER = 'opencode-go'
 
 /** The models.dev root the direct transport reads the `opencode` free tier from. */
 export const DEFAULT_CATALOG_URL = 'https://models.dev'
@@ -184,6 +190,10 @@ export interface Config {
   zenBaseURL?: string
   /** OAuth inference gateway base; the workspace session talks here instead of {@link zenBaseURL}. */
   inferenceBaseURL?: string
+  /** Console Go gateway base used by the `opencode-console` route with the same workspace session. */
+  consoleBaseURL?: string
+  /** Selector label for the Console workspace route. */
+  consoleDisplayName?: string
   /** Catalog root fetched as `<catalogURL>/api.json` for direct-transport discovery. */
   catalogURL?: string
   /** Direct-transport re-fetch cadence: the mount fetches eagerly, then this interval re-fetches. */
@@ -215,6 +225,8 @@ export const Config: z<Config> = z.object({
   oauthRef: z.string().role('credential-ref').default(DEFAULT_OAUTH_REF),
   zenBaseURL: z.string().default(ZEN_BASE_URL),
   inferenceBaseURL: z.string().default(DEFAULT_INFERENCE_BASE_URL),
+  consoleBaseURL: z.string().default(CONSOLE_GO_BASE_URL),
+  consoleDisplayName: z.string().default('OpenCode Go'),
   catalogURL: z.string().default(DEFAULT_CATALOG_URL),
   catalogRefreshMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_CATALOG_REFRESH_MS),
   maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_TOKENS),
@@ -239,6 +251,10 @@ export interface ResolvedOpenCodeServerOptions extends OpenCodeServerConnection 
   zenBaseURL: string
   /** OAuth inference gateway base. */
   inferenceBaseURL: string
+  /** Console Go gateway base for the workspace route. */
+  consoleBaseURL: string
+  /** Selector label for the Console workspace route. */
+  consoleDisplayName: string
   /** Catalog root the direct transport reads the `opencode` free tier from. */
   catalogURL: string
   /** Direct-transport catalog re-fetch cadence in milliseconds. */
@@ -287,6 +303,12 @@ export function resolveAdapterOptions(config: Config): ResolvedOpenCodeServerOpt
   }
   if (config.inferenceBaseURL !== undefined && config.inferenceBaseURL.length === 0) {
     throw new Error('llm-opencode: inferenceBaseURL must be non-empty')
+  }
+  if (config.consoleBaseURL !== undefined && config.consoleBaseURL.length === 0) {
+    throw new Error('llm-opencode: consoleBaseURL must be non-empty')
+  }
+  if (config.consoleDisplayName !== undefined && config.consoleDisplayName.length === 0) {
+    throw new Error('llm-opencode: consoleDisplayName must be non-empty')
   }
   if (config.catalogURL !== undefined && config.catalogURL.length === 0) {
     throw new Error('llm-opencode: catalogURL must be non-empty')
@@ -337,6 +359,8 @@ export function resolveAdapterOptions(config: Config): ResolvedOpenCodeServerOpt
     oauthRef: credentialRef(config.oauthRef ?? DEFAULT_OAUTH_REF),
     zenBaseURL: config.zenBaseURL ?? ZEN_BASE_URL,
     inferenceBaseURL: config.inferenceBaseURL ?? DEFAULT_INFERENCE_BASE_URL,
+    consoleBaseURL: config.consoleBaseURL ?? CONSOLE_GO_BASE_URL,
+    consoleDisplayName: config.consoleDisplayName ?? 'OpenCode Go',
     catalogURL: config.catalogURL ?? DEFAULT_CATALOG_URL,
     catalogRefreshMs,
     requestTimeoutMs,
@@ -425,6 +449,21 @@ export function apply(ctx: Context, config: Config): void {
     retryPolicy: snapshot.retryPolicy,
     catalogProvider: ZEN_CATALOG_PROVIDER,
   })
+  const consoleConnection = (snapshot: ResolvedOpenCodeServerOptions): ModelsDevConnectionOptions => ({
+    apiKeyEnv: snapshot.apiKeyEnv,
+    baseURL: snapshot.consoleBaseURL,
+    displayName: snapshot.consoleDisplayName,
+    defaults: {},
+    maxTokens: snapshot.maxTokens,
+    defaultContextWindow: snapshot.defaultContextWindow,
+    models: [],
+    streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+    retryPolicy: snapshot.retryPolicy,
+    catalogProvider: CONSOLE_CATALOG_PROVIDER,
+    // The workspace is billed for these models, so the console picker lists
+    // the whole Go catalog — paid models included — not just the free tier.
+    listAll: true,
+  })
   const direct = new ModelsDevAdapter({
     options: () => zenConnection(resolved),
     resolveApiKey: async (_provider, connection) =>
@@ -491,6 +530,82 @@ export function apply(ctx: Context, config: Config): void {
         free && wire === 'responses' && 'input' in body ? shapeFreeTierBody(body) : body,
       onCatalogError,
     })
+  // Console workspace route: the same device-flow session authenticates the
+  // Go gateway. A missing login fails loud with the in-app login path rather
+  // than falling back to the free tier or the local service.
+  const consoleDirect = new ModelsDevAdapter({
+    options: () => consoleConnection(resolved),
+    resolveApiKey: async () => {
+      const oauth = await resolveOAuthAccess()
+      if (oauth === undefined) {
+        throw new LlmOAuthError('OpenCode Go needs sign-in. Open Settings → Models → OpenCode login, then retry.')
+      }
+      return oauth.access
+    },
+    resolveUserId,
+    catalog,
+    extraHeaders: (_provider, _connection, sessionId, requestId) => resolveZenHeaders(sessionId, requestId),
+    modelProtocol: (_provider, model) => catalog
+      .peekProtocol(CONSOLE_CATALOG_PROVIDER, model) === 'responses'
+      ? 'responses'
+      : 'chat-completions',
+    onCatalogError,
+  })
+  const consoleAdapterFor = (
+    access: string,
+    orgID: string | undefined,
+    free: boolean,
+    protocol: 'chat-completions' | 'responses',
+  ): ModelsDevAdapter =>
+    new ModelsDevAdapter({
+      options: () => ({ ...consoleConnection(resolved), baseURL: resolved.consoleBaseURL }),
+      resolveApiKey: () => Promise.resolve(access),
+      resolveUserId,
+      catalog,
+      // Free models speak the gateway's text tool protocol; paid Go models
+      // keep Harness-native tool schemas. Without the gate a free model's
+      // tool calls stream through as literal text in the chat.
+      exactUserAgent: free,
+      extraHeaders: () => free
+        ? {
+          ...freeTierHeaders(),
+          ...(orgID === undefined ? {} : { 'x-opencode-org-id': orgID }),
+        }
+        : {
+          'user-agent': ZEN_OAUTH_UA,
+          ...(orgID === undefined ? {} : { 'x-opencode-org-id': orgID }),
+        },
+      modelProtocol: () => protocol,
+      transformBody: (body, wire) =>
+        free && wire === 'responses' && 'input' in body ? shapeFreeTierBody(body) : body,
+      onCatalogError,
+    })
+  const consoleAdapter = new OpenCodeRouterAdapter({
+    service,
+    direct: consoleDirect,
+    resolveTransport: async (options) => {
+      const oauth = await resolveOAuthAccess()
+      if (oauth === undefined) {
+        throw new LlmOAuthError('OpenCode Go needs sign-in. Open Settings → Models → OpenCode login, then retry.')
+      }
+      // The free tier is defined by the `opencode` catalog (cost zero), even
+      // when the model is also listed under `opencode-go`. Free Go models need
+      // the same text-tool shaping as the free route so their tool calls are
+      // parsed into harness calls instead of appearing as chat text.
+      const free = catalog.peekCached(ZEN_CATALOG_PROVIDER)?.has(options.model) ?? false
+      const catalogProvider = free ? ZEN_CATALOG_PROVIDER : CONSOLE_CATALOG_PROVIDER
+      const protocol = catalog.peekProtocol(catalogProvider, options.model) === 'responses'
+        ? 'responses'
+        : 'chat-completions'
+      return {
+        adapter: consoleAdapterFor(oauth.access, oauth.orgID, free, protocol),
+        freeTier: free,
+        via: 'oauth',
+        protocol,
+        ...(oauth.allowedModels === undefined ? {} : { allowedModels: oauth.allowedModels }),
+      }
+    },
+  })
   const cli = new OpenCodeCliAdapter({
     options: () => ({
       displayName: resolved.displayName,
@@ -545,8 +660,10 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.llm.registerConfigurableProviders([
     { provider: PROVIDER, displayName: 'OpenCode Free', settingsNs, settingsPath: [] },
+    { provider: CONSOLE_PROVIDER, displayName: resolved.consoleDisplayName, settingsNs, settingsPath: [] },
   ])
   ctx.llm.registerAdapter([PROVIDER], adapter)
+  ctx.llm.registerAdapter([CONSOLE_PROVIDER], consoleAdapter)
 
   if (resolved.transport === 'service' || resolved.transport === 'cli') return
 
@@ -554,6 +671,7 @@ export function apply(ctx: Context, config: Config): void {
   // like the models.dev family: a restart converges without waiting for a
   // picker query, and a failed refresh keeps the last good snapshot.
   void catalog.refresh(ZEN_CATALOG_PROVIDER, onCatalogError)
+  void catalog.refresh(CONSOLE_CATALOG_PROVIDER, onCatalogError)
   ctx.effect(() => {
     // The mount-time cadence: a settings-layer change takes effect on the
     // next restart, like the models.dev family's `catalogRefreshMs`.
@@ -561,6 +679,7 @@ export function apply(ctx: Context, config: Config): void {
     const timer = setInterval(
       () => {
         void catalog.refresh(ZEN_CATALOG_PROVIDER, onCatalogError)
+        void catalog.refresh(CONSOLE_CATALOG_PROVIDER, onCatalogError)
       },
       cadence,
     )

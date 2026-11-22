@@ -20,6 +20,8 @@ import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 
 /** OpenCode Zen gateway base; `/chat/completions` and `/responses` are appended. */
 export const ZEN_BASE_URL = 'https://opencode.ai/zen/v1'
+/** Console Go gateway base for the workspace route; the adapter appends the completion path. */
+export const CONSOLE_GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
 /** The literal anonymous key the Zen gateway accepts for its free tier. */
 export const ZEN_ANONYMOUS_KEY = 'public'
 /** Default credential reference naming the Zen bearer key. */

@@ -24,6 +24,8 @@ This adapter registers the shipped `openrouter-free` route and discovers its zer
 
 For each model, `reasoning_options` determines the selectable effort values. The picker offers only explicit `effort` values, and the OpenRouter request sends the selected value verbatim, including `none`, `minimal`, `xhigh`, and `max`. A model that advertises only a reasoning toggle has no effort picker; selecting no effort lets the gateway apply its own default. Other routes can be configured under `providers`, but the shipped OpenCode Free route belongs to the [local-service adapter](../llm-opencode/README.md).
 
+A provider profile may set `listAll: true` to list every chat model in its catalog, including paid entries, instead of only the zero-cost tier. This is for subscription routes whose gateway bills the workspace rather than the harness; the shipped `llm-opencode` console route uses it. Free-tier detection for shaping is independent and reads the `opencode` free map, so a model listed as free in both catalogs still receives free-tier handling on a `listAll` route. Both picker surfaces come from the same catalog fetch and share the stale-on-failure snapshot.
+
 ## Model Experience
 
 ### Free-model request

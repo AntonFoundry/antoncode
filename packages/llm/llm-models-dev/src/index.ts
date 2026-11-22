@@ -48,7 +48,7 @@ import { ModelsDevAdapter } from './adapter.ts'
 
 export { ModelsDevAdapter } from './adapter.ts'
 export type { ModelsDevAdapterOptions, ModelsDevConnectionOptions } from './adapter.ts'
-export { ModelsDevCatalog, parseFreeModels, parseModelProtocols } from './catalog.ts'
+export { ModelsDevCatalog, parseAllModels, parseFreeModels, parseModelProtocols } from './catalog.ts'
 export type { CatalogModel } from './catalog.ts'
 
 export const name = 'llm-models-dev'
@@ -120,6 +120,8 @@ export interface ModelDevProviderProfile {
   displayName?: string
   /** Accept anonymous free-tier requests when no key resolves (gateway-dependent). */
   anonymous?: boolean
+  /** List every chat model including paid entries instead of only the free tier. */
+  listAll?: boolean
   /** Additional provider-specific HTTP headers; transport-owned headers win collisions. */
   headers?: Record<string, string>
 }
@@ -154,6 +156,7 @@ const profileSchema: z<ModelDevProviderProfile> = z.object({
   baseURL: z.string(),
   displayName: z.string(),
   anonymous: z.boolean(),
+  listAll: z.boolean(),
   headers: z.dict(z.string()),
 })
 
@@ -257,6 +260,7 @@ export function resolveAdapterOptions(config: Config, provider: string): Resolve
     streamIdleTimeoutMs,
     retryPolicy: resolveRetryPolicy(config.retryPolicy, 'llm-models-dev: retryPolicy'),
     catalogProvider,
+    ...route?.listAll === true ? { listAll: true } : {},
   }
 }
 

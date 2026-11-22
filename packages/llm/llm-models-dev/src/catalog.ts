@@ -95,6 +95,38 @@ function wireReasoningEfforts(model: WireModel): string[] {
   return levels
 }
 
+/** Convert one qualifying wire model into the harness catalog shape. */
+function toCatalogModel(id: string, model: WireModel): CatalogModel | undefined {
+  const modalities = wireModalities(model)
+  if (modalities === undefined) return undefined
+  const contextLimit = model.limit?.context
+  const contextWindow = typeof contextLimit === 'number' && Number.isInteger(contextLimit) && contextLimit > 0
+    ? contextLimit
+    : undefined
+  return {
+    id,
+    ...(typeof model.name === 'string' && model.name.length > 0 ? { name: model.name } : {}),
+    ...(typeof model.description === 'string' && model.description.length > 0
+      ? { description: model.description }
+      : {}),
+    reasoning: model.reasoning === true,
+    reasoningEfforts: wireReasoningEfforts(model),
+    inputModalities: modalities,
+    ...contextWindow === undefined ? {} : { contextWindow },
+    ...(model.provider?.npm === RESPONSES_PROVIDER_NPM ? { protocol: 'responses' as const } : {}),
+  }
+}
+
+/** Read one provider's raw model map from a parsed payload; null when absent. */
+function providerModels(payload: unknown, provider: string): Record<string, unknown> | null {
+  if (!isRecord(payload)) throw new Error('llm-models-dev: catalog payload is not an object')
+  const entry = payload[provider]
+  if (entry === undefined) return null
+  const rawModels = isRecord(entry) && isRecord(entry.models) ? entry.models : null
+  if (rawModels === null) throw new Error(`llm-models-dev: catalog provider "${provider}" has no model map`)
+  return rawModels
+}
+
 /**
  * Extract one provider's free chat models from a parsed models.dev payload.
  *
@@ -111,11 +143,8 @@ function wireReasoningEfforts(model: WireModel): string[] {
  * provider is absent from the catalog.
  */
 export function parseFreeModels(payload: unknown, provider: string): Map<string, CatalogModel> | undefined {
-  if (!isRecord(payload)) throw new Error('llm-models-dev: catalog payload is not an object')
-  const entry = payload[provider]
-  if (entry === undefined) return undefined
-  const rawModels = isRecord(entry) && isRecord(entry.models) ? entry.models : null
-  if (rawModels === null) throw new Error(`llm-models-dev: catalog provider "${provider}" has no model map`)
+  const rawModels = providerModels(payload, provider)
+  if (rawModels === null) return undefined
 
   const models = new Map<string, CatalogModel>()
   for (const [id, raw] of Object.entries(rawModels)) {
@@ -123,24 +152,34 @@ export function parseFreeModels(payload: unknown, provider: string): Map<string,
     const model = raw as WireModel
     if (!isFreeModel(model, provider)) continue
     if (id.startsWith(`${provider}/`)) continue
-    const modalities = wireModalities(model)
-    if (modalities === undefined) continue
-    const contextLimit = model.limit?.context
-    const contextWindow = typeof contextLimit === 'number' && Number.isInteger(contextLimit) && contextLimit > 0
-      ? contextLimit
-      : undefined
-    models.set(id, {
-      id,
-      ...(typeof model.name === 'string' && model.name.length > 0 ? { name: model.name } : {}),
-      ...(typeof model.description === 'string' && model.description.length > 0
-        ? { description: model.description }
-        : {}),
-      reasoning: model.reasoning === true,
-      reasoningEfforts: wireReasoningEfforts(model),
-      inputModalities: modalities,
-      ...contextWindow === undefined ? {} : { contextWindow },
-      ...(model.provider?.npm === RESPONSES_PROVIDER_NPM ? { protocol: 'responses' as const } : {}),
-    })
+    const converted = toCatalogModel(id, model)
+    if (converted !== undefined) models.set(id, converted)
+  }
+  return models
+}
+
+/**
+ * Extract one provider's every chat model from a parsed models.dev payload,
+ * including paid entries. Eligibility matches {@link parseFreeModels} except
+ * the zero-cost check: a model qualifies when it has a text input modality and
+ * is not a provider-namespaced router meta-route, regardless of cost. This is
+ * the subscription/console picker surface, where the gateway bills the
+ * workspace rather than the harness.
+ *
+ * @param payload - the parsed `/api.json` document.
+ * @param provider - the catalog provider id to extract, e.g. `opencode-go`.
+ * @returns all chat models keyed by id, or `undefined` when the provider is absent.
+ */
+export function parseAllModels(payload: unknown, provider: string): Map<string, CatalogModel> | undefined {
+  const rawModels = providerModels(payload, provider)
+  if (rawModels === null) return undefined
+
+  const models = new Map<string, CatalogModel>()
+  for (const [id, raw] of Object.entries(rawModels)) {
+    if (typeof id !== 'string' || id.length === 0 || !isRecord(raw)) continue
+    if (id.startsWith(`${provider}/`)) continue
+    const converted = toCatalogModel(id, raw as WireModel)
+    if (converted !== undefined) models.set(id, converted)
   }
   return models
 }
@@ -177,10 +216,11 @@ export function parseModelProtocols(payload: unknown, provider: string): Map<str
   return protocols
 }
 
-/** One cached provider snapshot: the free-model picker map plus every model's wire protocol. */
+/** One cached provider snapshot: picker maps (free and all) plus every model's wire protocol. */
 interface CacheEntry {
   readonly at: number
   readonly models: ReadonlyMap<string, CatalogModel>
+  readonly allModels: ReadonlyMap<string, CatalogModel>
   readonly protocols: ReadonlyMap<string, 'responses'>
 }
 
@@ -205,6 +245,27 @@ export class ModelsDevCatalog {
     this.#refreshMs = refreshMs
   }
 
+  /** Fetch-or-stale access to one picker map, shared by free and all-model routes. */
+  async #picker(
+    provider: string,
+    pick: (entry: CacheEntry) => ReadonlyMap<string, CatalogModel>,
+    onError?: (error: unknown) => void,
+  ): Promise<ReadonlyMap<string, CatalogModel>> {
+    const cached = this.#cache.get(provider)
+    if (cached !== undefined && Date.now() - cached.at < this.#refreshMs) return pick(cached)
+    try {
+      const snapshot = await this.#fetch(provider)
+      this.#cache.set(provider, { at: Date.now(), ...snapshot })
+      return pick(this.#cache.get(provider) as CacheEntry)
+    } catch (error) {
+      if (cached !== undefined) {
+        onError?.(error)
+        return pick(cached)
+      }
+      throw error
+    }
+  }
+
   /**
    * The provider's current free models, fetching or refreshing as needed.
    * @param provider - the catalog provider id.
@@ -214,19 +275,19 @@ export class ModelsDevCatalog {
    * @returns the current zero-cost model snapshot, including stale data after a reported refresh failure.
    */
   async freeModels(provider: string, onError?: (error: unknown) => void): Promise<ReadonlyMap<string, CatalogModel>> {
-    const cached = this.#cache.get(provider)
-    if (cached !== undefined && Date.now() - cached.at < this.#refreshMs) return cached.models
-    try {
-      const snapshot = await this.#fetch(provider)
-      this.#cache.set(provider, { at: Date.now(), ...snapshot })
-      return snapshot.models
-    } catch (error) {
-      if (cached !== undefined) {
-        onError?.(error)
-        return cached.models
-      }
-      throw error
-    }
+    return this.#picker(provider, entry => entry.models, onError)
+  }
+
+  /**
+   * The provider's every chat model including paid entries, fetching or
+   * refreshing as needed. Shares one snapshot with {@link freeModels}, so a
+   * refresh serves both picker surfaces from the same catalog fetch.
+   * @param provider - the catalog provider id.
+   * @param onError - receives refresh failures when a stale snapshot serves.
+   * @returns the current all-chat-model snapshot, including stale data after a reported refresh failure.
+   */
+  async allModels(provider: string, onError?: (error: unknown) => void): Promise<ReadonlyMap<string, CatalogModel>> {
+    return this.#picker(provider, entry => entry.allModels, onError)
   }
 
   /**
@@ -237,6 +298,16 @@ export class ModelsDevCatalog {
    */
   peekCached(provider: string): ReadonlyMap<string, CatalogModel> | undefined {
     return this.#cache.get(provider)?.models
+  }
+
+  /**
+   * The last successfully fetched all-models snapshot without triggering a
+   * refresh, for synchronous enrichment on subscription routes.
+   * @param provider - catalog provider id.
+   * @returns the last successful all-model snapshot, or undefined before its first fetch.
+   */
+  peekAllCached(provider: string): ReadonlyMap<string, CatalogModel> | undefined {
+    return this.#cache.get(provider)?.allModels
   }
 
   /**
@@ -270,7 +341,11 @@ export class ModelsDevCatalog {
     }
   }
 
-  async #fetch(provider: string): Promise<{ models: Map<string, CatalogModel>; protocols: Map<string, 'responses'> }> {
+  async #fetch(provider: string): Promise<{
+    models: Map<string, CatalogModel>
+    allModels: Map<string, CatalogModel>
+    protocols: Map<string, 'responses'>
+  }> {
     const base = this.#catalogURL.endsWith('/') ? this.#catalogURL : `${this.#catalogURL}/`
     const response = await fetch(new URL('api.json', base), {
       method: 'GET',
@@ -285,6 +360,10 @@ export class ModelsDevCatalog {
     if (models === undefined) {
       throw new Error(`llm-models-dev: catalog provider "${provider}" is not published on ${base}`)
     }
-    return { models, protocols: parseModelProtocols(document, provider) }
+    const allModels = parseAllModels(document, provider)
+    if (allModels === undefined) {
+      throw new Error(`llm-models-dev: catalog provider "${provider}" is not published on ${base}`)
+    }
+    return { models, allModels, protocols: parseModelProtocols(document, provider) }
   }
 }

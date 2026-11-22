@@ -17,8 +17,14 @@ import type { CatalogModel, ModelsDevCatalog } from './catalog.ts'
 
 /** One resolution's connection facts: the OpenAI facts plus the catalog identity. */
 export type ModelsDevConnectionOptions = OpenAIConnectionOptions & {
-  /** models.dev provider id whose free tier this route serves. */
+  /** models.dev provider id whose models this route serves. */
   catalogProvider: string
+  /**
+   * Include paid models in discovery and enrichment. Subscription routes bill
+   * the workspace, so their picker lists every chat model; free routes keep
+   * the zero-cost filter. Defaults to false.
+   */
+  listAll?: boolean
 }
 
 /** Constructor options: the OpenAI operation hooks with the catalog-aware option thunk. */
@@ -59,14 +65,18 @@ export class ModelsDevAdapter extends OpenAIAdapter {
   }
 
   /**
-   * The provider's live free tier. An unreachable or empty catalog yields an
-   * empty list — the route stays registered and recovers on the next query.
+   * The provider's live picker. Free routes list the zero-cost tier; routes
+   * with `listAll` list every chat model, including paid subscription models.
+   * An unreachable or empty catalog yields an empty list — the route stays
+   * registered and recovers on the next query.
    */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const connection = this.#options(provider)
     let entries: ReadonlyMap<string, CatalogModel>
     try {
-      entries = await this.#catalog.freeModels(connection.catalogProvider, this.#onCatalogError)
+      entries = connection.listAll === true
+        ? await this.#catalog.allModels(connection.catalogProvider, this.#onCatalogError)
+        : await this.#catalog.freeModels(connection.catalogProvider, this.#onCatalogError)
     } catch {
       return []
     }
@@ -79,7 +89,11 @@ export class ModelsDevAdapter extends OpenAIAdapter {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     const resolved = await super.resolveModel(provider, model, signal)
-    const entry = this.#catalog.peekCached(this.#options(provider).catalogProvider)?.get(model)
+    const connection = this.#options(provider)
+    const cached = connection.listAll === true
+      ? this.#catalog.peekAllCached(connection.catalogProvider) ?? this.#catalog.peekCached(connection.catalogProvider)
+      : this.#catalog.peekCached(connection.catalogProvider)
+    const entry = cached?.get(model)
     if (entry === undefined) return resolved
     // The catalog advertises exact effort values for some models. A
     // toggle-only model has no effort levels, so it gets no effort picker.

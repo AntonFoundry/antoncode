@@ -482,6 +482,48 @@ describe('direct error mapping and cancellation', () => {
 })
 
 describe('mounted route composition', () => {
+  it('lists paid models on opencode-console but not on opencode-free', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-llm-opencode-console-'))
+    homes.push(dir)
+    vi.stubEnv('DSH_HOME', dir)
+    vi.stubEnv('OPENCODE_TEST_KEY', 'test-key')
+    const oauth = {
+      access: 'workspace-access',
+      refresh: 'workspace-refresh',
+      expiresAt: Date.now() + 3_600_000,
+      orgID: 'org-1',
+    }
+    await writeFile(join(dir, '.credentials.yaml'), `OPENCODE_ZEN_OAUTH: '${JSON.stringify(oauth)}'\n`, { mode: 0o600 })
+    const catalogURL = await mockCatalog({
+      opencode: {
+        models: {
+          'shared-free': { name: 'Shared Free', cost: { input: 0, output: 0 }, modalities: { input: ['text'] } },
+        },
+      },
+      'opencode-go': {
+        models: {
+          'shared-free': { name: 'Shared Free', cost: { input: 0, output: 0 }, modalities: { input: ['text'] } },
+          'go-paid': { name: 'Go Paid', cost: { input: 2, output: 8 }, modalities: { input: ['text'] } },
+        },
+      },
+    })
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+      await ctx.plugin(LlmOpenCode, {
+        catalogURL,
+        apiKeyEnv: 'OPENCODE_TEST_KEY',
+        autoStart: false,
+        serverURL: 'http://127.0.0.1:1',
+      })
+      expect((await ctx.llm.listModels('opencode-console')).map(model => model.id).sort())
+        .toEqual(['go-paid', 'shared-free'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('registers opencode-free with catalog discovery through the plugin', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-llm-opencode-zen-'))
     homes.push(dir)

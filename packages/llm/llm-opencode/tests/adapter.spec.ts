@@ -462,7 +462,10 @@ describe('OpenCodeServerAdapter through the runtime', () => {
       requestTimeoutMs: 2_000,
       directory: '/tmp/test',
     })
-    expect(ctx.llm.listProviders()).toEqual([{ id: 'opencode-free', name: 'OpenCode Free' }])
+    expect(ctx.llm.listProviders()).toEqual([
+      { id: 'opencode-free', name: 'OpenCode Free' },
+      { id: 'opencode-console', name: 'OpenCode Go' },
+    ])
     expect(resolveCredential).not.toHaveBeenCalled()
     const kinds: string[] = []
     for await (
