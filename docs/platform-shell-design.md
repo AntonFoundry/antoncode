@@ -17,7 +17,7 @@ This document records the chosen stacks and the seam shared with the Mac shell. 
 - [Stack choices](#stack-choices)
 - [Per-OS responsibilities](#per-os-responsibilities)
 - [Lifecycle and status](#lifecycle-and-status)
-- [Verification performed](#verification-performed)
+- [Verification performed](#offline-verification)
 - [Follow-ups](#follow-ups)
 
 ## Shared seam
@@ -58,12 +58,12 @@ The shell polls `/bridge/api/status` on a timer and applies `applyPollSuccess`/`
 
 Before any restart, the shell calls `/bridge/api/busy`. A busy response is shown as a status message and the restart waits or is refused according to the existing bridge contract; the shell never overrides it. The engine restart flag is a one-shot request that the app polls, so a model-choice change restarts only the engine.
 
-## Verification performed
+## Offline verification
 
-- `swift build` and `swift test` in `AntonCore`: build succeeds, 8 characterization tests pass. The module uses only Foundation and can be built on Linux with the updated conditional manifest; no AppKit/WebKit symbols are referenced.
-- The Linux prototype ships `check.sh`, which uses `pkg-config` to report whether WebKitGTK and appindicator headers are present and exits with a clear message when they are not. No GTK compilation is attempted on macOS.
-- The Windows prototype ships `validate.sh`, which checks the Rust manifest and source syntax markers offline. No MSBuild or cargo build runs here.
-- Both shell scripts are `sh -n` clean and the markdown links in this document point to paths that exist in the repository.
+- `AntonCore` builds and its 8 characterization tests pass. Its source imports Foundation only, and its manifest declares the macOS platform only when the manifest compiles on Darwin. A Linux Swift build has not run in this repository.
+- `apps/anton-bridge/linux/check.sh` uses `pkg-config` to report each missing dependency and exits non-zero without attempting a build. The window and tray sources have not been compiled against GTK or WebKitGTK headers.
+- `apps/anton-bridge/windows/validate.sh` parses `Cargo.toml` and asks `rustfmt` to parse `src/main.rs`. No cargo build or MSBuild has run, so the crate APIs are design-verified only.
+- Both shell scripts are `sh -n` clean.
 
 ## Follow-ups
 
