@@ -1,0 +1,2 @@
+option('with_gtk', type: 'feature', value: 'auto', description: 'Require GTK3 and WebKitGTK headers')
+option('with_tray', type: 'feature', value: 'auto', description: 'Require Ayatana appindicator headers')
