@@ -32,7 +32,14 @@ BUSY_URL=http://127.0.0.1:3742/bridge/api/busy
 FORCE=${ANTON_FORCE:-0}
 BUSY_WAIT=${ANTON_BUSY_WAIT:-1800}
 CALLER=${ANTON_CALLER_SESSION:-}
-PATTERN='Anton\.app/Contents/'
+# The MAIN app process only. The old broad pattern `Anton\.app/Contents/`
+# also matched the c0ntext-engine and bridge children (their argv contains the
+# bundle path), so `not_running` never became true while any child lived and
+# every install escalated to SIGKILL — orphaning children that never received
+# applicationWillTerminate. Match the main executable path exactly instead.
+PATTERN='Anton\.app/Contents/MacOS/Anton$'
+# Engine children are cleaned up explicitly after the main app is gone.
+ENGINE_PATTERN='c0ntext-engine'
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -72,6 +79,23 @@ not_busy() { ! is_busy; }
 not_running() { ! running; }
 bridge_down() { ! bridge_up; }
 
+engine_running() { pgrep -f "$ENGINE_PATTERN" >/dev/null 2>&1; }
+not_engine_running() { ! engine_running; }
+
+# Stop every c0ntext-engine by PID. A graceful SIGTERM first (it releases the
+# listener and flushes the store), then SIGKILL for any that are wedged in the
+# shutdown drain. Doing this explicitly means no engine is reparented to
+# launchd and left holding the event-log flock across a bundle swap.
+stop_engines() {
+  if ! engine_running; then return 0; fi
+  log "stopping c0ntext-engine children"
+  pkill -TERM -f "$ENGINE_PATTERN" 2>/dev/null || true
+  if wait_until 8 not_engine_running; then return 0; fi
+  log "engine did not stop on SIGTERM; killing"
+  pkill -KILL -f "$ENGINE_PATTERN" 2>/dev/null || true
+  wait_until 5 not_engine_running || { log "an engine process is still running"; return 1; }
+}
+
 [ -d "$STAGING" ] || fail "staged bundle is missing: $STAGING"
 case "$STAGING" in *.anton-staging.app) ;; *) fail "refusing unexpected staging path: $STAGING" ;; esac
 
@@ -101,6 +125,13 @@ if [ "$IN_PLACE" != "1" ] && running; then
   }
   # The process list clears slightly before the bridge releases its port.
   wait_until 15 bridge_down || fail "bridge is still listening after Anton stopped"
+fi
+
+# The main app may have been force-quit (or died), so it cannot be relied on
+# to tear down its engine children. Stop them before swapping the bundle so no
+# old-binary engine survives into the new install holding the store lock.
+if [ "$IN_PLACE" != "1" ]; then
+  stop_engines || fail "could not stop all c0ntext-engine processes"
 fi
 
 record swapping "moving the old bundle to the Trash and installing the new one"
