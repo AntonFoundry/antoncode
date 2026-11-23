@@ -649,9 +649,6 @@
     - id: llm-models-dev
       name: '@deepseek-ai/dsh-llm-models-dev'
 
-    - id: llm-opencode
-      name: '@deepseek-ai/dsh-llm-opencode'
-
     - id: llm-opengateway
       name: '@deepseek-ai/dsh-llm-opengateway'
 

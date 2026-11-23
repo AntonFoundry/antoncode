@@ -184,8 +184,6 @@ flowchart LR
   cfg --> plugin_dsh_base_tool_todo
   plugin_dsh_base_tool_goal["tool-goal<br/>@deepseek-ai/dsh-tool-goal"]
   cfg --> plugin_dsh_base_tool_goal
-  plugin_dsh_base_gate_policy["gate-policy<br/>@deepseek-ai/dsh-gate-policy"]
-  cfg --> plugin_dsh_base_gate_policy
   plugin_dsh_base_tool_anton_lifecycle["tool-anton-lifecycle<br/>@deepseek-ai/dsh-tool-anton-lifecycle"]
   cfg --> plugin_dsh_base_tool_anton_lifecycle
   plugin_dsh_base_gate_policy["gate-policy<br/>@deepseek-ai/dsh-gate-policy"]
@@ -226,12 +224,12 @@ flowchart LR
   cfg --> plugin_dsh_base_tool_anton_lifecycle
   plugin_dsh_base_model_intel["model-intel<br/>@deepseek-ai/dsh-model-intel"]
   cfg --> plugin_dsh_base_model_intel
+  plugin_dsh_base_model_calibration["model-calibration<br/>@deepseek-ai/dsh-model-intel/calibration-tool"]
+  cfg --> plugin_dsh_base_model_calibration
   plugin_dsh_base_llm_openai["llm-openai<br/>@deepseek-ai/dsh-llm-openai"]
   cfg --> plugin_dsh_base_llm_openai
   plugin_dsh_base_llm_models_dev["llm-models-dev<br/>@deepseek-ai/dsh-llm-models-dev"]
   cfg --> plugin_dsh_base_llm_models_dev
-  plugin_dsh_base_llm_opencode["llm-opencode<br/>@deepseek-ai/dsh-llm-opencode"]
-  cfg --> plugin_dsh_base_llm_opencode
   plugin_dsh_base_llm_opengateway["llm-opengateway<br/>@deepseek-ai/dsh-llm-opengateway"]
   cfg --> plugin_dsh_base_llm_opengateway
   plugin_dsh_base_llm_vazhi["llm-vazhi<br/>@deepseek-ai/dsh-llm-vazhi"]
@@ -340,7 +338,6 @@ flowchart LR
 | `image-offload` | `@deepseek-ai/dsh-compaction-image-offload` |
 | `tool-todo` | `@deepseek-ai/dsh-tool-todo` |
 | `tool-goal` | `@deepseek-ai/dsh-tool-goal` |
-| `gate-policy` | `@deepseek-ai/dsh-gate-policy` |
 | `tool-anton-lifecycle` | `@deepseek-ai/dsh-tool-anton-lifecycle` |
 | `gate-policy` | `@deepseek-ai/dsh-gate-policy` |
 | `repeat-tool-reminder` | `@deepseek-ai/dsh-repeat-tool-reminder` |
@@ -361,9 +358,9 @@ flowchart LR
 | `llm-deepseek-account` | `@deepseek-ai/dsh-llm-deepseek-account` |
 | `tool-anton-lifecycle` | `@deepseek-ai/dsh-tool-anton-lifecycle` |
 | `model-intel` | `@deepseek-ai/dsh-model-intel` |
+| `model-calibration` | `@deepseek-ai/dsh-model-intel/calibration-tool` |
 | `llm-openai` | `@deepseek-ai/dsh-llm-openai` |
 | `llm-models-dev` | `@deepseek-ai/dsh-llm-models-dev` |
-| `llm-opencode` | `@deepseek-ai/dsh-llm-opencode` |
 | `llm-opengateway` | `@deepseek-ai/dsh-llm-opengateway` |
 | `llm-vazhi` | `@deepseek-ai/dsh-llm-vazhi` |
 | `llm-codex` | `@deepseek-ai/dsh-llm-codex` |
