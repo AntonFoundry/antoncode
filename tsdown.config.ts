@@ -20,7 +20,12 @@ function isBuildFaceClient(value: unknown): boolean {
  */
 export default defineConfig(({ env }) => {
   const client = isBuildFaceClient(env?.DSH_BUILD_FACE)
+  // Artifact-only packages ship their JavaScript directly; there is no src
+  // for the Host compiler to have emitted, and bundling them would look for
+  // a lib/types entry that cannot exist.
+  const artifactsOnly = new Set(['packages/vendor/opencode-console'])
   const packages = workspacePackageGlobs(globSync(['vendor/*/package.json', 'packages/*/*/package.json'], { cwd: import.meta.dirname }))
+    .filter(directory => !artifactsOnly.has(directory))
   return {
     workspace: [...packages, 'apps/cli', ...client ? [] : ['apps/desktop-host']],
     entry: client ? '' : ['lib/types/{index,startup}.js'],

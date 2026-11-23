@@ -561,7 +561,11 @@ describe('prompt and cancel errors', () => {
 
   it('revives stalled subagents through the Host and reports what it did', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
-    const receipt = { resumed: ['child-a'], skipped: [{ id: 'child-b', reason: 'user-stopped' }], failed: [] }
+    const receipt = {
+      resumed: ['fk-child-a' as SessionId],
+      skipped: [{ id: 'fk-child-b' as SessionId, reason: 'user-stopped' }],
+      failed: [],
+    }
     mock.remote.subagents.resumeStalled.mockResolvedValue(ok(receipt))
     await session.open()
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AgentRouteDeniedError } from '@deepseek-ai/dsh-agent'
 import AttachmentStore from '@deepseek-ai/dsh-attachment'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -15,7 +16,14 @@ import type { SubagentPromptRequestId } from '../src/control-types.ts'
 const contexts: Context[] = []
 const releases: Array<() => void> = []
 const signal = new AbortController().signal
-const image = { type: 'image' as const, attachment: { attachmentId: 'att-1' as never, mediaType: 'image/png', bytes: 1, width: 1, height: 1 } }
+const imageAttachment: ImageAttachmentRef = {
+  attachmentId: AttachmentId('att-1'),
+  mediaType: 'image/png',
+  bytes: 1,
+  width: 1,
+  height: 1,
+}
+const image = { type: 'image' as const, attachment: imageAttachment }
 
 class HeldAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
@@ -129,7 +137,7 @@ describe('image route admission', () => {
 
   it('reports a real image route change through the prompt remote without delivering the image', async () => {
     const { ctx, parent, child } = await setup()
-    const saveImages = vi.fn(async () => [image.attachment])
+    const saveImages = vi.fn(async () => [imageAttachment])
     ctx.provide('attachments', Object.setPrototypeOf({ saveImages }, AttachmentStore.prototype) as never)
     const entered = Promise.withResolvers<undefined>()
     const proceed = Promise.withResolvers<LlmResolvedModelInfo>()

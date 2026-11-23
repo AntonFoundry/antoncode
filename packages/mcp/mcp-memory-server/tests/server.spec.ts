@@ -14,9 +14,9 @@ async function connect(options: Parameters<typeof fakeEngine>[0] = {}, env: Reco
   return { client, handle, fake }
 }
 
-function textOf(result: { content: unknown }): string {
-  const content = result.content as { type: string; text?: string }[]
-  return content.find(part => part.type === 'text')?.text ?? ''
+function textOf(result: unknown): string {
+  const content = (result as { content?: { type: string; text?: string }[] }).content
+  return content?.find(part => part.type === 'text')?.text ?? ''
 }
 
 describe('MCP memory server', () => {

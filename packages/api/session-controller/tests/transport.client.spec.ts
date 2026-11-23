@@ -85,6 +85,7 @@ function sessionClient(remote: SessionTransportRemote): SessionRemotes {
     subagents: {
       prompt: () => Promise.reject(new Error('stream tests never prompt a subagent')),
       interruptByParent: () => Promise.reject(new Error('stream tests never interrupt a subagent')),
+      resumeStalled: () => Promise.reject(new Error('stream tests never resume subagents')),
     },
   }
 }
