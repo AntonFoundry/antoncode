@@ -251,6 +251,7 @@ async function resolveCredential(ctx: Context, ref: CredentialRef): Promise<stri
 }
 
 export function apply(ctx: Context, config: Config): void {
+  ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false, editableConfig: true }, ctx.fiber)) })
   // Settings are Config-derived: an edit reloads the entry and re-applies the
   // plugin, so the resolved options are fixed for one application.
   const settingsNs = ctx.fiber.entry?.options.id ?? name
