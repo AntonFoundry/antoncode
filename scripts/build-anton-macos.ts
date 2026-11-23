@@ -417,7 +417,9 @@ function smokeBootStaging(): void {
       env: bridgeEnv, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGTERM',
     })
     output = `${result.stdout}\n${result.stderr}`
-    if (!output.includes('dsh web:')) {
+    // The ready marker is the web face's own banner; see the web-app bundle's
+    // startup print.
+    if (!output.includes('anton web:')) {
       throw new Error(`boot smoke failed — the staged harness never reached ready. Last output:\n${output.split('\n').slice(-40).join('\n')}`)
     }
     // A plugin that fails to load is skipped and the harness still prints its
