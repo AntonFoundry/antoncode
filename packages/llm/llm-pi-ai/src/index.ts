@@ -163,12 +163,14 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
  * editor shows while the profile leaves the endpoint or the credential
  * reference unset.
  * @param profiles - the currently resolved provider profiles.
+ * @param declareCatalog - whether to publish the installed catalog's routes.
  * @returns the directory entries in catalog order, declared routes last.
  */
 function directoryEntries(
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
   settingsNs: string,
   reservedProviders: ReadonlySet<string>,
+  declareCatalog: boolean,
 ): LlmConfigurableProvider[] {
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string, error?: string): void => {
@@ -186,8 +188,10 @@ function directoryEntries(
       ...error === undefined ? {} : { error },
     })
   }
-  for (const provider of catalogProviderIds()) {
-    if (!reservedProviders.has(provider)) declare(provider, provider)
+  if (declareCatalog) {
+    for (const provider of catalogProviderIds()) {
+      if (!reservedProviders.has(provider)) declare(provider, provider)
+    }
   }
   for (const [provider, profile] of profiles) {
     if (!reservedProviders.has(provider)) declare(provider, profile.displayName, profile.catalogError)
@@ -470,7 +474,7 @@ function liveCatalogSource(
   let directory: DirectoryRegistrationHandle | undefined
   let directoryFacts: unknown
   const ensureDirectory = (): void => {
-    const entries = directoryEntries(activeProfiles(), settingsNs, reservedProviders)
+    const entries = directoryEntries(activeProfiles(), settingsNs, reservedProviders, config.declareCatalog !== false)
     if (deepEqualJson(entries, directoryFacts)) return
     // Atomic replace, never dispose-then-register: a route another adapter
     // family already declares (a profile keyed `deepseek-official`) would
@@ -484,7 +488,7 @@ function liveCatalogSource(
     }
     directoryFacts = entries
   }
-  ensureDirectory()
+  if (config.publishDirectory !== false) ensureDirectory()
   /** Host-owned request inputs for discovery of one configured route. */
   const storedDiscoveryProfile = (
     provider: string | undefined,
@@ -581,7 +585,10 @@ function liveCatalogSource(
 
   ctx.on('loader/volatile-update', () => {
     for (const provider of Object.keys(MODELS_DEV_ROUTE_PROVIDERS)) void refreshModels(provider)
-    try { ensureRegistrationFacts(); ensureDirectory() }
+    try {
+      ensureRegistrationFacts()
+      if (config.publishDirectory !== false) ensureDirectory()
+    }
     catch (error) {
       ctx.logger.error('llm-pi-ai: configuration conflicts with an existing provider route')
       ctx.logger.error(error)

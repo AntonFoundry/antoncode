@@ -245,6 +245,18 @@ export interface Config {
    */
   reservedProviders?: string[]
   /**
+   * Set false when another plugin instance already declares the installed
+   * pi-ai catalog. This instance then publishes only its configured routes,
+   * avoiding a duplicate configurable-provider declaration. Default true.
+   */
+  declareCatalog?: boolean
+  /**
+   * Set false for a route-only instance whose routes another instance already
+   * declares in the configurable-provider directory. The adapter still serves
+   * every configured route. Default true.
+   */
+  publishDirectory?: boolean
+  /**
    * Re-fetch cadence for the models.dev live catalog in milliseconds
    * (default eight hours, `DEFAULT_MODELS_DEV_REFRESH_MS`). The mounted
    * timer captures the mount-time value, like `catalogRefreshMs` in
@@ -384,6 +396,8 @@ const profile = z.object({
 /** Runtime schema for {@link Config}. */
 export const Config = z.object({
   reservedProviders: z.array(z.string()).default([]),
+  declareCatalog: z.boolean().default(true),
+  publishDirectory: z.boolean().default(true),
   modelsDevRefreshMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_MODELS_DEV_REFRESH_MS),
   providers: z.dict(profile).default({}).volatile(),
 })

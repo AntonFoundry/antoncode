@@ -84,6 +84,19 @@ describe('request-level dynamic profiles', () => {
     expect(ctx.llm.listConfigurableProviders().some(entry => entry.provider === 'kimi-coding')).toBe(true)
   })
 
+  it('serves configured catalog routes without redeclaring them in the directory', async () => {
+    const ctx = await boot(await home(), {
+      declareCatalog: false,
+      publishDirectory: false,
+      providers: {
+        opencode: { api: 'anthropic-messages', baseURL: 'https://acme.test', models: [{ id: 'm' }] },
+        'opencode-go': { api: 'anthropic-messages', baseURL: 'https://acme.test', models: [{ id: 'n' }] },
+      },
+    })
+    expect(ctx.llm.listConfigurableProviders()).toEqual([])
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['opencode', 'opencode-go'])
+  })
+
   it('keeps stored catalog failures editable while isolating requests and validating changed providers', async () => {
     vi.stubEnv('PI_DYNAMIC_KEY', '')
     const dir = await home()
