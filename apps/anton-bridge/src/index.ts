@@ -1,13 +1,12 @@
 import { startBonjour, stopBonjourProcess } from './bonjour.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, basename, join, resolve } from 'node:path'
 import { getChromeManager } from './chrome.ts'
 import { readNativeConsentKey } from './consent-key.ts'
 import { credentialRef } from './context-credentials.ts'
 import { isDesktopPath, lanChallengeResponse, lanDecision, readLanAccess } from './lan-access.ts'
-import { removeObsoleteToolsRow, upsertDesktopToolsRow, upsertOpenCodeConsoleRow } from './profile-migration.ts'
+import { removeObsoleteToolsRow, upsertDesktopToolsRow } from './profile-migration.ts'
 import { CONSOLE_KEY_ENV, storedCredentialRef } from './console-credential.ts'
 import { NativeChallengeInbox } from './consent-challenges.ts'
 import { signForwardedMailRequest } from './consent-forward.ts'
@@ -466,93 +465,6 @@ function ensureDesktopTools(profileDir: string): void {
   if (next !== patch) writeFileSync(patchPath, next)
 }
 
-/** The shape one bundled console route must have for provisioning. */
-interface ConsoleRoute {
-  models: ReadonlyArray<{ id: string }>
-}
-
-/**
- * Validate one bundled console route before it reaches a profile patch.
- * @param value - parsed route entry from the catalog JSON.
- * @returns true when the entry carries a model list of id'd models.
- */
-function isConsoleRoute(value: unknown): value is ConsoleRoute {
-  if (typeof value !== 'object' || value === null || !Array.isArray((value as ConsoleRoute).models)) return false
-  return (value as ConsoleRoute).models.every(model =>
-    typeof model === 'object' && model !== null && typeof (model as { id?: unknown }).id === 'string')
-}
-
-/**
- * Install the bundled OpenCode Console plugin and its provider routes.
- *
- * The plugin file and route catalog ship inside the app bundle; the console
- * credential stays in the user's `~/.local/share/opencode-console` data
- * directory, so a fresh install still needs `npx @opencode/console login`.
- * The managed block is rewritten in full on every start so a stale path or
- * route list never survives an upgrade.
- * @param profileDir - the profile being provisioned.
- */
-function ensureOpenCodeConsole(profileDir: string): void {
-  const source = firstDefined([
-    ...process.env.ANTON_OPENCODE_CONSOLE_PLUGIN === undefined ? [] : [process.env.ANTON_OPENCODE_CONSOLE_PLUGIN],
-    // Packaged app: Resources/plugins beside the bridge binary's Resources.
-    ...process.execPath.includes('.app/Contents/')
-      ? [resolve(process.execPath, '..', '..', 'plugins', 'opencode-console.js')]
-      : [],
-    // Checkout: the vendored plugin beside the bridge sources.
-    resolve(import.meta.dir, '..', 'resources', 'opencode-console.js'),
-  ].filter((candidate): candidate is string => Boolean(candidate)))
-  if (!existsSync(source)) {
-    console.warn(`opencode console plugin missing at ${source}; the console route stays unregistered`)
-    return
-  }
-  const routesPath = resolve(dirname(source), 'opencode-console-routes.json')
-  if (!existsSync(routesPath)) {
-    console.warn(`opencode console routes missing at ${routesPath}; the console route stays unregistered`)
-    return
-  }
-  const llmPiAiEntry = resolve(harnessRoot, 'packages', 'llm', 'llm-pi-ai', 'lib', 'index.js')
-  if (!existsSync(llmPiAiEntry)) {
-    console.warn(`llm-pi-ai entry missing at ${llmPiAiEntry}; the console route stays unregistered`)
-    return
-  }
-  mkdirSync(join(profileDir, 'plugins'), { recursive: true })
-  writeFileSync(join(profileDir, 'plugins', 'opencode-console.js'), readFileSync(source))
-  const routes = JSON.parse(readFileSync(routesPath, 'utf8')) as Record<string, unknown>
-  const route = routes['opencode-console']
-  if (!isConsoleRoute(route)) {
-    console.warn('opencode console routes carry no opencode-console route; the console route stays unregistered')
-    return
-  }
-  // One OpenCode provider, the official Console integration, under the
-  // `opencode-console` route id the pi-ai catalog does not claim, so this row
-  // owns its Models-page settings entry. The route serves the OpenCode Go
-  // gateway, so subscription models bill the Go plan; the gate wants a client
-  // session id, minted fresh per install start.
-  const headers = {
-    ...((route as { headers?: Record<string, string> }).headers ?? {}),
-    'x-opencode-session': `ses_${randomBytes(12).toString('hex')}${randomBytes(11).toString('base64url')}`,
-  }
-  // New sessions start on a model the Go gateway serves; the fallback takes
-  // the catalog's first entry.
-  const model = route.models.some(entry => entry.id === 'hy4-flash-free')
-    ? 'hy4-flash-free'
-    : route.models[0]?.id
-  if (model === undefined) {
-    console.warn('opencode console route lists no models; the console route stays unregistered')
-    return
-  }
-  const patchPath = join(profileDir, 'cordis.patch.yml')
-  const patch = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
-  const next = upsertOpenCodeConsoleRow(
-    patch,
-    { 'opencode-console': { ...route, headers } },
-    llmPiAiEntry,
-    { provider: 'opencode-console', model },
-  )
-  if (next !== patch) writeFileSync(patchPath, next)
-}
-
 /**
  * The headless one-shot profile in Anton's home: the product
  * `dsh --profile headless "task"` surface, provisioned beside the app's own
@@ -589,7 +501,6 @@ function ensureBundledContextProfile(): void {
   ensureLauncher()
   if (profile === 'web') {
     ensureDesktopTools(join(dshHome, 'profiles', profile))
-    ensureOpenCodeConsole(join(dshHome, 'profiles', profile))
   }
   const profileDir = join(dshHome, 'profiles', profile)
   const manifestPath = join(profileDir, 'package.json')

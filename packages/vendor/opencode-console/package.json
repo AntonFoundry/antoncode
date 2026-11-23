@@ -1,0 +1,20 @@
+{
+  "name": "@opencode-console/dsh-plugin",
+  "description": "Vendored @opencode-console dsh plugin: the official DeepSeek Harness integration's workspace policies, MCP servers, and model rules",
+  "version": "0.1.15",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anomalyco/opencode-console-cli.git",
+    "directory": "."
+  }
+}

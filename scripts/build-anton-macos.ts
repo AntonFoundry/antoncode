@@ -234,14 +234,6 @@ appIcon(join(resources, 'Anton.icns'))
 mkdirSync(join(resources, 'plugins'), { recursive: true })
 run(['bun', 'build', '--target', 'node', '--format', 'esm',
   '--outfile', join(resources, 'plugins', 'anton-desktop-tools.js'), 'src/desktop-tools.ts'], bridgeRoot)
-// The OpenCode Console plugin ships as a self-contained ESM module beside the
-// desktop tools; the bridge copies both into the profile and rewrites its
-// managed patch block on every start.
-for (const file of ['opencode-console.js', 'opencode-console-routes.json']) {
-  const source = join(bridgeRoot, 'resources', file)
-  if (!existsSync(source)) throw new Error(`OpenCode Console resource missing: ${source}`)
-  cpSync(source, join(resources, 'plugins', file))
-}
 // The launcher must run on every macOS the bundle declares; without an
 // explicit target swiftc uses the build machine's OS as the minimum.
 const minimumSystemVersion = /<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/

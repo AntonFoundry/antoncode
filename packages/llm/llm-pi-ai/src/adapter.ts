@@ -118,6 +118,13 @@ export interface PiAiAdapterOptions {
   onReplayDegrade?: (detail: { provider: string; model: string; reason: string }) => void
   /** Refresh a provider's live model catalog before a model-list read. */
   refreshModels?: (provider: string) => Promise<void>
+  /**
+   * Waterfall one stream request's deployment headers past route listeners
+   * (`llm-pi-ai/request-headers`); called once per stream call with the
+   * request facts and the merged headers, which listeners may extend in
+   * place. Omission sends the merged headers unchanged.
+   */
+  requestHeaders?: (request: { readonly sessionId: string | undefined }, headers: Record<string, string>) => Record<string, string>
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -439,8 +446,14 @@ export class PiAiAdapter extends LlmAdapter {
           ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
           signal: watchdog.signal,
           // Profile headers are deployment-owned; attribution names are
-          // Harness-owned and therefore win collisions.
-          headers: requestHeaders(profile.headers),
+          // Harness-owned and therefore win collisions. Route listeners then
+          // extend the request in place.
+          headers: this.config.requestHeaders === undefined
+            ? requestHeaders(profile.headers)
+            : this.config.requestHeaders(
+              { sessionId: options.sessionId === undefined ? undefined : String(options.sessionId) },
+              requestHeaders(profile.headers),
+            ),
         }))
         const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id)[Symbol.asyncIterator]()
         let exhausted = false

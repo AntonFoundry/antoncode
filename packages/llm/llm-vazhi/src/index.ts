@@ -23,6 +23,7 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only: merges the loader's `Fiber.entry`, which names this entry's
 // settings namespace.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import {
   assertUsableApiKey,
@@ -251,6 +252,7 @@ async function resolveCredential(ctx: Context, ref: CredentialRef): Promise<stri
 }
 
 export function apply(ctx: Context, config: Config): void {
+  // Type-only: merges the settings seam's `ctx.settings` declaration.
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false, editableConfig: true }, ctx.fiber)) })
   // Settings are Config-derived: an edit reloads the entry and re-applies the
   // plugin, so the resolved options are fixed for one application.

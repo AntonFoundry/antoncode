@@ -131,6 +131,23 @@ export type { ProviderSpec } from './provider.ts'
 export { catalogModels, catalogProvider } from './catalog.ts'
 export { authContextFrom, credentialStoreFrom } from './auth.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Waterfall over one pi-ai request's deployment headers, emitted after the
+     * profile's headers merge with Harness attribution. Listeners that belong
+     * to a route (matched on a marker header such as `x-opencode-plugin`)
+     * mutate the `Headers`-shaped record in place and return `next()`.
+     * @param request - request facts; `sessionId` is the Harness session the
+     *   turn belongs to, undefined for machine-purposed calls.
+     * @param headers - the headers this request will send.
+     * @param next - continues with the headers as they stand.
+     * @mode waterfall
+     */
+    'llm-pi-ai/request-headers'(request: { sessionId: string | undefined }, headers: Record<string, string>, next: () => Record<string, string>): Record<string, string>
+  }
+}
+
 export const name = 'llm-pi-ai'
 export const inject = ['llm']
 
@@ -448,6 +465,10 @@ function liveCatalogSource(
     resolveApiKey,
     auth,
     refreshModels,
+    requestHeaders: (request, headers) => {
+      ctx.emit('llm-pi-ai/request-headers', request, headers, () => headers)
+      return headers
+    },
     resolveAttachments: () => ctx.get('attachments'),
     resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
       attachments,
