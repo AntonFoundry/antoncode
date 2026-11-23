@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import OAuthController from '../src/index.ts'
+import { OpencodeConsoleLoginFlow } from '../src/console-login.ts'
 
 describe('OAuthController', () => {
   it('delegates both login flows and reports unknown attempts', async () => {
@@ -39,6 +40,34 @@ describe('OAuthController', () => {
     const controller = new OAuthController(ctx)
     await expect(controller.startOpencode()).rejects.toThrow('unavailable')
     expect(() => controller.startClaude()).toThrow('unavailable')
+    await ctx.fiber.dispose()
+  })
+
+  it('drives the Console device flow through the controller', async () => {
+    const ctx = new Context()
+    const flow = {
+      start: vi.fn(async () => ({ loginId: 'console-1', status: 'pending' as const, userCode: 'ABCD' })),
+      status: vi.fn(async () => ({ loginId: 'console-1', status: 'done' as const })),
+      cancel: vi.fn(async () => ({ loginId: 'console-1', status: 'cancelled' as const })),
+    }
+    ctx.provide('opencodeConsoleOAuth', flow as never)
+    const controller = new OAuthController(ctx)
+    expect(await controller.startOpencodeConsole()).toMatchObject({ userCode: 'ABCD' })
+    expect(await controller.statusOpencodeConsole('console-1')).toMatchObject({ status: 'done' })
+    expect(await controller.cancelOpencodeConsole('console-1')).toMatchObject({ status: 'cancelled' })
+    expect(flow.status).toHaveBeenCalledWith('console-1')
+    await ctx.fiber.dispose()
+  })
+
+  it('reports an unknown Console login', async () => {
+    const ctx = new Context()
+    ctx.provide('opencodeConsoleOAuth', new OpencodeConsoleLoginFlow({
+      fetchImpl: vi.fn(),
+      server: 'https://console.test',
+    }))
+    const controller = new OAuthController(ctx)
+    await expect(controller.statusOpencodeConsole('gone')).rejects.toThrow('no longer exists')
+    await expect(controller.cancelOpencodeConsole('gone')).rejects.toThrow('no longer exists')
     await ctx.fiber.dispose()
   })
 })

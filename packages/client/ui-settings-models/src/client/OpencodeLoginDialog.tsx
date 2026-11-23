@@ -24,6 +24,13 @@ export interface OpencodeLoginDialogProps {
   operations: Pick<ModelsOperations, 'describeCredential' | 'removeCredential'>
   /** Host device-flow operations. */
   login: OpencodeLoginOperations
+  /**
+   * Credential reference holding this flow's stored session, for the
+   * signed-in check and logout. Omit when the flow stores its session
+   * outside the credentials seam — the dialog then always offers a fresh
+   * sign-in and no logout.
+   */
+  oauthRef?: string | undefined
   /** Section copy. */
   t: (key: keyof typeof en) => string
   /** Disable writes (read-only settings provider). */
@@ -49,7 +56,7 @@ type Phase =
  * completion or cancellation. Unmounting mid-flow cancels the server login.
  */
 export function OpencodeLoginDialog(props: OpencodeLoginDialogProps): ReactNode {
-  const { operations, login: flow, t, readOnly, onClose } = props
+  const { operations, login: flow, oauthRef = OAUTH_REF, t, readOnly, onClose } = props
   const [phase, setPhase] = useState<Phase>('checking')
   const [loginId, setLoginId] = useState<string | undefined>(undefined)
   const [userCode, setUserCode] = useState<string | undefined>(undefined)
@@ -71,9 +78,14 @@ export function OpencodeLoginDialog(props: OpencodeLoginDialogProps): ReactNode 
   }, [flow])
 
   // Opening state: a stored session means the workspace is already logged in.
+  // A flow that stores its session outside the seam skips the check entirely.
   useEffect(() => {
     let cancelled = false
-    void operations.describeCredential(OAUTH_REF)
+    if (oauthRef === undefined) {
+      setPhase('idle')
+      return
+    }
+    void operations.describeCredential(oauthRef)
       .then((outcome) => {
         if (cancelled) return
         if (outcome.kind === 'refused') {
@@ -91,7 +103,7 @@ export function OpencodeLoginDialog(props: OpencodeLoginDialogProps): ReactNode 
     return () => {
       cancelled = true
     }
-  }, [operations])
+  }, [operations, oauthRef])
 
   // Approval wait: single-flight polls until the server settles the login.
   useEffect(() => {
@@ -196,9 +208,10 @@ export function OpencodeLoginDialog(props: OpencodeLoginDialogProps): ReactNode 
   }
 
   const logout = (): void => {
+    if (oauthRef === undefined) return
     setBusy(true)
     setFailure(undefined)
-    void operations.removeCredential(OAUTH_REF)
+    void operations.removeCredential(oauthRef)
       .then((refusal) => {
         if (refusal !== undefined) {
           setFailure(refusal)

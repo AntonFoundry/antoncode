@@ -136,9 +136,10 @@ interface CatalogDraft {
 }
 
 /** Settings namespaces whose routes authenticate through a stored OAuth session. */
-const OAUTH_SETTINGS_NS: Readonly<Record<string, 'opencode' | 'claude'>> = {
+const OAUTH_SETTINGS_NS: Readonly<Record<string, 'opencode' | 'claude' | 'console'>> = {
   'llm-opencode': 'opencode',
   'llm-claude': 'claude',
+  'llm-pi-ai-console': 'console',
 }
 
 /**
@@ -150,7 +151,9 @@ const OAUTH_SETTINGS_NS: Readonly<Record<string, 'opencode' | 'claude'>> = {
 function loginServed(operations: ModelsOperations, settingsNs: string): boolean {
   const route = OAUTH_SETTINGS_NS[settingsNs]
   if (route === undefined) return false
-  return (route === 'claude' ? operations.claudeLogin : operations.opencodeLogin) !== undefined
+  return route === 'claude'
+    ? operations.claudeLogin !== undefined
+    : route === 'console' ? operations.consoleLogin !== undefined : operations.opencodeLogin !== undefined
 }
 
 /**
@@ -1022,7 +1025,17 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                 onClose={closeLogin}
               />
             )
-            : null}
+            : OAUTH_SETTINGS_NS[loginTarget.settingsNs] === 'console' && operations.consoleLogin !== undefined
+              ? (
+                <OpencodeLoginDialog
+                  operations={operations}
+                  login={operations.consoleLogin}
+                  t={t}
+                  readOnly={!state.writable}
+                  onClose={closeLogin}
+                />
+              )
+              : null}
       {resetTarget === undefined
         ? null
         : (

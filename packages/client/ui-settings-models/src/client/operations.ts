@@ -165,6 +165,12 @@ export interface ModelsOperations {
    */
   readonly opencodeLogin?: OpencodeLoginOperations
   /**
+   * OpenCode Console login, driving the device flow that stores the workspace
+   * credential the Console plugin reads. Its snapshots never enter the
+   * dialog's workspace-pick phase.
+   */
+  readonly consoleLogin?: OpencodeLoginOperations
+  /**
    * Claude subscription login, present only when the Host serves its login
    * namespace; the page offers no login control without it.
    */
@@ -228,6 +234,23 @@ export function createModelsOperations(ctx: ClientContext): ModelsOperations {
       },
       cancel: async (loginId) => {
         const response = await ctx.remote.oauth.cancelOpencode(loginId)
+        return response.ok ? { kind: 'login', login: response.value } : { kind: 'refused', message: response.error.message }
+      },
+    },
+    consoleLogin: {
+      // Console signs the workspace in through the browser approval itself, so
+      // it never reaches the dialog's workspace-pick phase.
+      start: async () => {
+        const response = await ctx.remote.oauth.startOpencodeConsole()
+        return response.ok ? { kind: 'login', login: response.value } : { kind: 'refused', message: response.error.message }
+      },
+      status: async (loginId) => {
+        const response = await ctx.remote.oauth.statusOpencodeConsole(loginId)
+        return response.ok ? { kind: 'login', login: response.value } : { kind: 'refused', message: response.error.message }
+      },
+      select: async () => ({ kind: 'refused', message: 'Console sign-in has no workspace pick' }),
+      cancel: async (loginId) => {
+        const response = await ctx.remote.oauth.cancelOpencodeConsole(loginId)
         return response.ok ? { kind: 'login', login: response.value } : { kind: 'refused', message: response.error.message }
       },
     },

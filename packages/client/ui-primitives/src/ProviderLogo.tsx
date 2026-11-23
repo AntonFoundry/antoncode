@@ -7,9 +7,8 @@ const logos: Readonly<Record<string, string>> = {
   'openai-codex': 'openai.svg',
   antigravity: 'antigravity.png',
   'google-antigravity': 'antigravity.png',
-  'opencode-server': 'opencode.png',
   opencode: 'opencode.png',
-  'opencode-free': 'opencode.png',
+  'opencode-console': 'opencode.png',
   'deepseek-official': 'deepseek.png',
   deepseek: 'deepseek.png',
   'openrouter-free': 'openrouter.png',
@@ -19,6 +18,7 @@ const logos: Readonly<Record<string, string>> = {
   'qwen-token-plan': 'qwen.png',
   'qwen-token-plan-individual': 'qwen.png',
   zai: 'zai.svg',
+  opengateway: 'opengateway.svg',
 }
 
 /**
