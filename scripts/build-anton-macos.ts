@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -313,6 +313,58 @@ if (!existsSync(bundledPluginManifest)) {
   throw new Error(`Bundled c0ntext plugin was not copied to ${bundledPluginManifest}`)
 }
 pruneDanglingSymlinks(appRoot)
+
+// Shielding pass: the shipped tree carries compiled JavaScript only, and
+// minifying it keeps implementation details unreadable in a distributed
+// bundle. The loader's contract survives unchanged — ESM import and export
+// names, package.json manifests, and file paths are exactly what they were —
+// so plugin loading, realm isolation, hot-reload, and plugin installs behave
+// identically. node_modules ships as published and is not touched. Set
+// ANTON_NO_SHIELD=1 to skip (readable shipped JS for debugging a packaging
+// failure).
+if (process.env.ANTON_NO_SHIELD !== '1') {
+  const esbuildUrl = readdirSync(join(harnessRoot, 'node_modules', '.pnpm'), { withFileTypes: false })
+    .filter(name => name.startsWith('esbuild@'))
+    .sort()
+    .map(name => `file://${join(harnessRoot, 'node_modules', '.pnpm', name, 'node_modules', 'esbuild', 'lib', 'main.js')}`)
+    .at(-1)
+  if (esbuildUrl === undefined) throw new Error('Anton shielding pass: no esbuild package under node_modules/.pnpm')
+  const { transformSync } = await import(esbuildUrl)
+  const harnessLibRoots = [
+    join(resources, 'deepseek-harness', 'packages'),
+    join(resources, 'deepseek-harness', 'apps'),
+    join(resources, 'deepseek-harness', 'vendor'),
+    join(resources, 'c0ntext', 'deepseek-harness-plugin', 'lib'),
+  ]
+  let shieldedFiles = 0
+  let shieldedBytes = 0
+  const walkLib = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules') continue
+        walkLib(path)
+        continue
+      }
+      if (!entry.name.endsWith('.js')) continue
+      const code = readFileSync(path, 'utf8')
+      const shebang = code.startsWith('#!') ? code.slice(0, code.indexOf('\n') + 1) : ''
+      const body = shebang === '' ? code : code.slice(shebang.length)
+      const minified = transformSync(body, { minify: true, format: 'esm', target: 'es2024', loader: 'js' })
+      const next = shebang === '' ? minified.code : `${shebang}${minified.code}`
+      if (next !== code) {
+        writeFileSync(path, next)
+        shieldedFiles += 1
+        shieldedBytes += code.length - next.length
+      }
+    }
+  }
+  for (const libRoot of harnessLibRoots) {
+    if (existsSync(libRoot)) walkLib(libRoot)
+  }
+  console.log(`Shielded ${shieldedFiles} shipped JS files (−${Math.round(shieldedBytes / 1024)} KiB)`)
+}
+
 assertLibOnlyHarnessBundle()
 assertNoSecretsInBundle()
 
