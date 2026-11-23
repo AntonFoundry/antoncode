@@ -18,6 +18,7 @@ const logos: Readonly<Record<string, string>> = {
   'qwen-token-plan': 'qwen.png',
   'qwen-token-plan-individual': 'qwen.png',
   zai: 'zai.svg',
+  groq: 'groq.svg',
   opengateway: 'opengateway.svg',
 }
 

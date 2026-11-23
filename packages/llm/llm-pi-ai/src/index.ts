@@ -194,7 +194,9 @@ function directoryEntries(
     const installed = catalogProvider(provider)
     entries.set(provider, {
       provider,
-      displayName: provider === 'anthropic' && displayName === provider ? 'Anthropic' : displayName,
+      // A route that sets no label of its own takes the catalog's human name,
+      // so dormant rows read as brands rather than raw ids.
+      displayName: displayName === provider && installed?.name !== undefined ? installed.name : displayName,
       settingsNs,
       settingsPath: ['providers', provider],
       // Membership of the installed catalog, not of the settings document:

@@ -1330,12 +1330,12 @@ describe('configurable-provider directory', () => {
     expect(offered).not.toContain('azure-openai-responses')
   })
 
-  it('capitalizes Anthropic in the directory while preserving route ids and configured labels', async () => {
+  it('uses catalog display names in the directory while preserving route ids and configured labels', async () => {
     const catalog = await harness({})
     expect(catalog.llm.listConfigurableProviders().find(entry => entry.provider === 'anthropic'))
       .toMatchObject({ provider: 'anthropic', displayName: 'Anthropic' })
     expect(catalog.llm.listConfigurableProviders().find(entry => entry.provider === 'azure')?.displayName)
-      .toBe('azure')
+      .toBe('Azure')
 
     const unlabeled = await harness({ providers: { anthropic: {} } })
     expect(unlabeled.llm.listConfigurableProviders().find(entry => entry.provider === 'anthropic')?.displayName)
@@ -1371,7 +1371,7 @@ describe('configurable-provider directory', () => {
 
     expect(ctx.llm.listConfigurableProviders()).toContainEqual({
       provider: 'openai-codex',
-      displayName: 'openai-codex',
+      displayName: 'OpenAI Codex (legacy)',
       settingsNs: 'llm-pi-ai',
       settingsPath: ['providers', 'openai-codex'],
       declared: false,
