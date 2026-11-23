@@ -324,9 +324,9 @@ pruneDanglingSymlinks(appRoot)
 // failure).
 if (process.env.ANTON_NO_SHIELD !== '1') {
   const esbuildUrl = readdirSync(join(harnessRoot, 'node_modules', '.pnpm'), { withFileTypes: false })
-    .filter(name => name.startsWith('esbuild@'))
+    .filter(name => typeof name === 'string' && name.startsWith('esbuild@'))
     .sort()
-    .map(name => `file://${join(harnessRoot, 'node_modules', '.pnpm', name, 'node_modules', 'esbuild', 'lib', 'main.js')}`)
+    .map(name => `file://${join(harnessRoot, 'node_modules', '.pnpm', String(name), 'node_modules', 'esbuild', 'lib', 'main.js')}`)
     .at(-1)
   if (esbuildUrl === undefined) throw new Error('Anton shielding pass: no esbuild package under node_modules/.pnpm')
   const { transformSync } = await import(esbuildUrl)
