@@ -152,7 +152,7 @@ export class OpenCodeRouterAdapter extends LlmAdapter {
       // ride native tools (the live gateway 400s Responses for models that
       // only serve chat-completions).
       if (plan.freeTier && plan.protocol === 'responses' && options.purpose === undefined) {
-        yield* parseFreeTextTools(plan.adapter.stream(augmentSystemWithTextProtocol(options)))
+        yield* parseFreeTextTools(plan.adapter.stream(augmentSystemWithTextProtocol(options)), 'call_zen', options.tools)
         return
       }
       yield* plan.adapter.stream(options)

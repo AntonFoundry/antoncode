@@ -414,7 +414,7 @@ export class OpenCodeCliAdapter extends LlmAdapter {
 
   override async * stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     let toolCalls = false
-    for await (const chunk of parseFreeTextTools(this.turn(augmentSystemWithTextProtocol(options)), `call_opencode_${randomUUID()}`)) {
+    for await (const chunk of parseFreeTextTools(this.turn(augmentSystemWithTextProtocol(options)), `call_opencode_${randomUUID()}`, options.tools)) {
       if (chunk.type === 'block-end' && chunk.block.type === 'tool-call') toolCalls = true
       yield chunk.type === 'finish' && toolCalls && chunk.reason.kind === 'stop'
         ? { ...chunk, reason: { kind: 'tool-calls' } }

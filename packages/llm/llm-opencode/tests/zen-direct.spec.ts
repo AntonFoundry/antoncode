@@ -524,6 +524,34 @@ describe('mounted route composition', () => {
     }
   })
 
+  it('lists Go models without a workspace session', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-llm-opencode-go-'))
+    homes.push(dir)
+    vi.stubEnv('DSH_HOME', dir)
+    vi.stubEnv('OPENCODE_TEST_KEY', 'test-key')
+    const catalogURL = await mockCatalog({
+      'opencode-go': {
+        models: {
+          'go-paid': { name: 'Go Paid', cost: { input: 2, output: 8 }, modalities: { input: ['text'] } },
+        },
+      },
+    })
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+      await ctx.plugin(LlmOpenCode, {
+        catalogURL,
+        apiKeyEnv: 'OPENCODE_TEST_KEY',
+        autoStart: false,
+        serverURL: 'http://127.0.0.1:1',
+      })
+      expect((await ctx.llm.listModels('opencode-console')).map(model => model.id)).toEqual(['go-paid'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('registers opencode-free with catalog discovery through the plugin', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-llm-opencode-zen-'))
     homes.push(dir)

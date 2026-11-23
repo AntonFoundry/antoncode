@@ -584,9 +584,17 @@ export function apply(ctx: Context, config: Config): void {
     service,
     direct: consoleDirect,
     resolveTransport: async (options) => {
+      if (resolved.transport === 'cli') {
+        return { adapter: cli, freeTier: false, via: 'cli', serviceOnly: true }
+      }
+      if (resolved.transport === 'service') {
+        return { adapter: service, freeTier: false, via: 'service', serviceOnly: true }
+      }
       const oauth = await resolveOAuthAccess()
       if (oauth === undefined) {
-        throw new LlmOAuthError('OpenCode Go needs sign-in. Open Settings → Models → OpenCode login, then retry.')
+        // Discovery reads the public Go catalog; only generation needs the
+        // workspace session, which `consoleDirect.resolveApiKey` enforces.
+        return { adapter: consoleDirect, freeTier: false, via: 'oauth' }
       }
       // The free tier is defined by the `opencode` catalog (cost zero), even
       // when the model is also listed under `opencode-go`. Free Go models need

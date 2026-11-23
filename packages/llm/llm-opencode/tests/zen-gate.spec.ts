@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { ReasoningEffortId, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import {
   augmentSystemWithTextProtocol,
   buildTextToolProtocol,
@@ -146,6 +146,180 @@ describe('extractToolBlocks', () => {
     expect(parsed.toolCalls).toEqual([])
     expect(parsed.text).toContain('```tool')
   })
+
+  it('parses native tool-call tags and coerces declared argument types', () => {
+    const text = 'working <tool_calls:6124c78e><tool_call:6124c78e>bash'
+      + '<arg_key:6124c78e>command</arg_key:6124c78e><arg_value:6124c78e>ls -la</arg_value:6124c78e>'
+      + '<arg_key:6124c78e>timeout</arg_key:6124c78e><arg_value:6124c78e>1200</arg_value:6124c78e>'
+      + '<arg_key:6124c78e>pty</arg_key:6124c78e><arg_value:6124c78e>true</arg_value:6124c78e>'
+      + '</tool_call:6124c78e></tool_calls:6124c78e> done'
+    const parsed = extractToolBlocks(text, [{
+      name: 'bash',
+      description: 'run a command',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          timeout: { type: 'number' },
+          pty: { type: 'boolean' },
+        },
+      },
+    }])
+    expect(parsed.text).toBe('working  done')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'bash',
+      arguments: { command: 'ls -la', timeout: 1200, pty: true },
+    }])
+  })
+
+  it('parses native tags without a nonce and keeps text when no schema is offered', () => {
+    const parsed = extractToolBlocks(
+      '<tool_calls><tool_call>read<arg_key>path</arg_key><arg_value>a.ts</arg_value>'
+      + '<arg_key>offset</arg_key><arg_value>3</arg_value></tool_call></tool_calls>',
+    )
+    expect(parsed.text).toBe('')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { path: 'a.ts', offset: '3' },
+    }])
+  })
+
+  it('parses several native calls in one wrapper', () => {
+    const parsed = extractToolBlocks(
+      '<tool_calls:n><tool_call:n>a<arg_key:n>x</arg_key:n><arg_value:n>1</arg_value:n></tool_call:n>'
+      + '<tool_call:n>b</tool_call:n></tool_calls:n>',
+    )
+    expect(parsed.toolCalls.map(call => [call.id, call.name, call.arguments])).toEqual([
+      ['call_zen_1', 'a', { x: '1' }],
+      ['call_zen_2', 'b', {}],
+    ])
+  })
+
+  it('leaves an unparseable native block visible', () => {
+    const parsed = extractToolBlocks('oops <tool_calls:n><tool_call:n></tool_call:n></tool_calls:n> end')
+    expect(parsed.toolCalls).toEqual([])
+    expect(parsed.text).toContain('<tool_calls:n>')
+  })
+
+  it('parses a native shorthand call with a JSON argument object', () => {
+    const parsed = extractToolBlocks(
+      'reading <tool_calls:abc><tool_call:abc>read {"file_path":"a.swift"}</arg_value:abc>'
+      + '</tool_call:abc></tool_calls:abc> done',
+    )
+    expect(parsed.text).toBe('reading  done')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { file_path: 'a.swift' },
+    }])
+  })
+
+  it('parses a fenced shorthand call instead of using the body as a tool name', () => {
+    const parsed = extractToolBlocks('```tool\nread {"file_path":"a.swift"}\n```')
+    expect(parsed.text).toBe('')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { file_path: 'a.swift' },
+    }])
+  })
+
+  it('keeps one call when a chat template repeats the same call hundreds of times', () => {
+    const call = '<tool_call:nn>read {"file_path":"a.swift"}</arg_value:nn></tool_call:nn></tool_calls:nn>'
+    const parsed = extractToolBlocks('reading <tool_calls:nn>' + call.repeat(500))
+    expect(parsed.text).toBe('reading')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { file_path: 'a.swift' },
+    }])
+  })
+
+  it('parses a JSON array of calls inside one fenced block', () => {
+    const parsed = extractToolBlocks(
+      '```tool\n[{"name":"a","arguments":{"x":1}},{"name":"b","arguments":{"y":2}}]\n```',
+    )
+    expect(parsed.text).toBe('')
+    expect(parsed.toolCalls.map(call => [call.name, call.arguments])).toEqual([
+      ['a', { x: 1 }],
+      ['b', { y: 2 }],
+    ])
+  })
+
+  it('salvages intact calls from a mangled native array', () => {
+    const raw = '<tool_calls:n><tool_call:n>list_modelsё_provider="x"}},'
+      + '{"name":"list_models","arguments":{"provider":"claude-code"}},'
+      + '{"name":"read","arguments":{"file_path":"a.md"}}]'
+    const parsed = extractToolBlocks(raw)
+    expect(parsed.text).toBe('')
+    expect(parsed.toolCalls.map(call => [call.name, call.arguments])).toEqual([
+      ['list_models', { provider: 'claude-code' }],
+      ['read', { file_path: 'a.md' }],
+    ])
+  })
+
+  it('parses a native call truncated before its closing tag', () => {
+    const parsed = extractToolBlocks('<tool_calls:n><tool_call:n>read {"file_path":"a.md"}')
+    expect(parsed.text).toBe('')
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { file_path: 'a.md' },
+    }])
+  })
+
+  it('caps distinct calls from one reply', () => {
+    const calls = Array.from({ length: 40 }, (_, i) =>
+      `<tool_call:n>read {"file_path":"f${i}"}</tool_call:n>`).join('')
+    const parsed = extractToolBlocks(`<tool_calls:n>${calls}</tool_calls:n>`)
+    expect(parsed.toolCalls).toHaveLength(32)
+    expect(parsed.text).toBe('')
+  })
+
+  it('parses DeepSeek DSML tool-call blocks written as text', () => {
+    const bar = '｜'
+    const block = `<${bar}DSML${bar}tool_calls>`
+      + `<${bar}DSML${bar}invoke name="read"><${bar}DSML${bar}parameter name="file_path" string="true">a.swift</${bar}DSML${bar}parameter></${bar}DSML${bar}invoke>`
+      + `<${bar}DSML${bar}invoke name="bash"><${bar}DSML${bar}parameter name="timeout">1200</${bar}DSML${bar}parameter></${bar}DSML${bar}invoke>`
+      + `</${bar}DSML${bar}tool_calls>`
+    const parsed = extractToolBlocks(`working ${block} done`)
+    expect(parsed.text).toBe('working  done')
+    expect(parsed.toolCalls).toEqual([
+      { id: 'call_zen_1', name: 'read', arguments: { file_path: 'a.swift' } },
+      { id: 'call_zen_2', name: 'bash', arguments: { timeout: 1200 } },
+    ])
+  })
+
+  it('keeps a truncated DSML block visible and runs nothing', () => {
+    const bar = '｜'
+    const truncated = `<${bar}DSML${bar}tool_calls><${bar}DSML${bar}invoke name="read">`
+    const fence = '```'
+    const parsed = extractToolBlocks('working ' + fence + 'tool\n{"name":"bash","arguments":{}}\n' + fence + ' ' + truncated)
+    expect(parsed.text).toContain('working')
+    expect(parsed.toolCalls).toEqual([])
+  })
+
+  it('does not end a native call at a closing tag inside a string argument', () => {
+    const inner = '</tool_call:zz>'
+    const command = `echo ${JSON.stringify(inner).slice(1, -1)}`
+    const parsed = extractToolBlocks(
+      `<tool_call:zz>bash {"command":${JSON.stringify(command)}}</tool_call:zz> done`,
+    )
+    expect(parsed.text).toBe('done')
+    expect(parsed.toolCalls).toEqual([{ id: 'call_zen_1', name: 'bash', arguments: { command } }])
+  })
+
+  it('unwraps a reply the model quoted as one JSON string', () => {
+    const reply = '```tool\n{"name":"read","arguments":{"file_path":"a.md"}}\n```'
+    const parsed = extractToolBlocks(JSON.stringify(reply))
+    expect(parsed.toolCalls).toEqual([{
+      id: 'call_zen_1',
+      name: 'read',
+      arguments: { file_path: 'a.md' },
+    }])
+  })
 })
 
 describe('augmentSystemWithTextProtocol', () => {
@@ -167,9 +341,9 @@ describe('augmentSystemWithTextProtocol', () => {
 })
 
 describe('parseFreeTextTools', () => {
-  async function collect(chunks: StreamChunk[]): Promise<StreamChunk[]> {
+  async function collect(chunks: StreamChunk[], tools?: readonly ToolSchema[]): Promise<StreamChunk[]> {
     const out: StreamChunk[] = []
-    for await (const chunk of parseFreeTextTools(chunks)) out.push(chunk)
+    for await (const chunk of parseFreeTextTools(chunks, 'call_zen', tools)) out.push(chunk)
     return out
   }
 
@@ -219,6 +393,45 @@ describe('parseFreeTextTools', () => {
         type: 'block-end',
         index: 1,
         block: { type: 'tool-call', id: 'call_zen_1', name: 'bash', arguments: '{"c":"ls"}' },
+      },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ])
+  })
+
+  it('splits native text calls into triples with coerced arguments', async () => {
+    const raw = 'run <tool_calls:x><tool_call:x>bash'
+      + '<arg_key:x>command</arg_key:x><arg_value:x>ls</arg_value:x>'
+      + '<arg_key:x>timeout</arg_key:x><arg_value:x>30</arg_value:x>'
+      + '</tool_call:x></tool_calls:x>'
+    const chunks = await collect([
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: raw },
+      textEnd(0, raw),
+      { type: 'finish', reason: { kind: 'stop' } },
+    ], [{
+      name: 'bash',
+      description: 'run',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string' }, timeout: { type: 'number' } },
+      },
+    }])
+    expect(chunks).toEqual([
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: raw },
+      textEnd(0, 'run'),
+      { type: 'block-start', index: 1, blockType: 'tool-call' },
+      {
+        type: 'tool-call-delta',
+        index: 1,
+        id: 'call_zen_1',
+        name: 'bash',
+        argumentsDelta: '{"command":"ls","timeout":30}',
+      },
+      {
+        type: 'block-end',
+        index: 1,
+        block: { type: 'tool-call', id: 'call_zen_1', name: 'bash', arguments: '{"command":"ls","timeout":30}' },
       },
       { type: 'finish', reason: { kind: 'stop' } },
     ])

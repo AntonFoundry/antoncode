@@ -467,6 +467,9 @@ describe('OpenCodeServerAdapter through the runtime', () => {
       { id: 'opencode-console', name: 'OpenCode Go' },
     ])
     expect(resolveCredential).not.toHaveBeenCalled()
+    expect((await ctx.llm.listModels('opencode-console')).map(model => model.id))
+      .toEqual(['fledge-alpha-free'])
+    expect(resolveCredential).not.toHaveBeenCalled()
     const kinds: string[] = []
     for await (
       const chunk of ctx.llm.stream({
@@ -480,6 +483,46 @@ describe('OpenCodeServerAdapter through the runtime', () => {
     expect(kinds).toEqual(['block-start', 'text-delta', 'block-end', 'finish'])
     expect(resolveCredential).not.toHaveBeenCalled()
     expect(server.requests.find(entry => entry.path === '/api/session')?.body).toHaveProperty('agent', 'anton-harness')
+    await fiber.dispose()
+  })
+
+  it('maps native text tool calls from the service into harness tool-call chunks', async () => {
+    const native = 'On it.<tool_calls:abc12345><tool_call:abc12345>bash'
+      + '<arg_key:abc12345>command</arg_key:abc12345><arg_value:abc12345>ls</arg_value:abc12345>'
+      + '</tool_call:abc12345></tool_calls:abc12345>'
+    const server = await mockOpenCodeServer({ assistant: { text: native } })
+    const ctx = new Context()
+    ctx.provide('credentials', { resolve: vi.fn() } as never)
+    await ctx.plugin(LlmRuntime)
+    const fiber = await ctx.plugin(LlmOpenCode, {
+      transport: 'service',
+      agent: 'anton-harness',
+      serverURL: server.url,
+      requestTimeoutMs: 2_000,
+      directory: '/tmp/test',
+    })
+    const chunks: StreamChunk[] = []
+    for await (const chunk of ctx.llm.stream({
+      provider: 'opencode-console',
+      model: 'fledge-alpha-free',
+      messages: [userText('list files')],
+      tools: [{
+        name: 'bash',
+        description: 'run a command',
+        parameters: {
+          type: 'object',
+          properties: { command: { type: 'string' } },
+          required: ['command'],
+        },
+      }],
+    })) chunks.push(chunk)
+    expect(chunks.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'text'))
+      .toEqual({ type: 'block-end', index: 0, block: { type: 'text', text: 'On it.' } })
+    const call = chunks.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+    expect(call).toMatchObject({
+      block: { type: 'tool-call', name: 'bash', arguments: '{"command":"ls"}' },
+    })
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
     await fiber.dispose()
   })
 })
