@@ -218,22 +218,30 @@ run(['clang', '-mmacosx-version-min=13.0', '-Wall', '-Wextra', '-Werror', join(b
   '-o', join(resources, 'bin', 'anton-bonjour-publisher')])
 await bundledNode(join(resources, 'node'))
 
-  // Bundle the c0ntext memory engine app inside Anton.app
-  if (!existsSync(c0ntextAppPath)) {
-    throw new Error(`c0ntext engine app not found at ${c0ntextAppPath}. Build it first with: cd ${c0ntext2Root} && C0NTEXT_VERSION=0.1.0 ./packaging/macos/build-app.sh`)
-  }
-  console.log(`==> Bundling c0ntext engine from ${c0ntextAppPath}`)
-  rmSync(join(resources, 'c0ntext'), { recursive: true, force: true })
-  cpSync(c0ntextAppPath, join(resources, 'c0ntext'), { recursive: true })
+// Bundle the c0ntext memory engine app inside Anton.app
+if (!existsSync(c0ntextAppPath)) {
+  throw new Error(`c0ntext engine app not found at ${c0ntextAppPath}. Build it first with: cd ${c0ntext2Root} && C0NTEXT_VERSION=0.1.0 ./packaging/macos/build-app.sh`)
+}
+console.log(`==> Bundling c0ntext engine from ${c0ntextAppPath}`)
+rmSync(join(resources, 'c0ntext'), { recursive: true, force: true })
+cpSync(c0ntextAppPath, join(resources, 'c0ntext'), { recursive: true })
 
-  cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
-  appIcon(join(resources, 'Anton.icns'))
+cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
+appIcon(join(resources, 'Anton.icns'))
 // Desktop tools plugin (browser driver + notifications) the bridge copies into
 // the main profile. Built separately from the compiled bridge because the
 // Harness loader imports it as a profile-local ESM module.
 mkdirSync(join(resources, 'plugins'), { recursive: true })
 run(['bun', 'build', '--target', 'node', '--format', 'esm',
   '--outfile', join(resources, 'plugins', 'anton-desktop-tools.js'), 'src/desktop-tools.ts'], bridgeRoot)
+// The OpenCode Console plugin ships as a self-contained ESM module beside the
+// desktop tools; the bridge copies both into the profile and rewrites its
+// managed patch block on every start.
+for (const file of ['opencode-console.js', 'opencode-console-routes.json']) {
+  const source = join(bridgeRoot, 'resources', file)
+  if (!existsSync(source)) throw new Error(`OpenCode Console resource missing: ${source}`)
+  cpSync(source, join(resources, 'plugins', file))
+}
 // The launcher must run on every macOS the bundle declares; without an
 // explicit target swiftc uses the build machine's OS as the minimum.
 const minimumSystemVersion = /<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/

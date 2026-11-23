@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { removeObsoleteToolsRow, upsertDesktopToolsRow } from '../src/profile-migration.ts'
+import { removeObsoleteToolsRow, upsertDesktopToolsRow, upsertOpenCodeConsoleRow } from '../src/profile-migration.ts'
 
 const directories: string[] = []
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }) })
@@ -89,5 +89,48 @@ describe('upsertDesktopToolsRow', () => {
     expect(next).toContain('name: ./plugins/anton-desktop-tools.js')
     expect(next).not.toContain('old-desktop-tools.js')
     expect(upsertDesktopToolsRow(next)).toBe(next)
+  })
+})
+
+describe('upsertOpenCodeConsoleRow', () => {
+  const entry = '/app/packages/llm/llm-pi-ai/lib/index.js'
+  const routes = {
+    'opencode-console': {
+      displayName: 'antoncode / OpenCode',
+      api: 'anthropic-messages',
+      baseURL: 'https://opencode.ai/inference/go/anthropic',
+      apiKeyEnv: 'OPENCODE_CONSOLE_TOKEN',
+      models: [{ id: 'hy4-flash-free' }, { id: 'deepseek-v4-pro' }],
+    },
+  }
+
+  it('appends one managed block and keeps user rows', () => {
+    const next = upsertOpenCodeConsoleRow('- id: web\n  config:\n    port: 1\n', routes, entry, { provider: 'opencode-console', model: 'hy4-flash-free' })
+    expect(next).toContain('- id: web\n  config:\n    port: 1')
+    expect(next).toContain('# opencode-console:start')
+    expect(next).toContain('name: ./plugins/opencode-console.js')
+    expect(next).toContain(`name: ${JSON.stringify(entry)}`)
+    expect(next).toContain('inject: [opencodeConsoleMcp]')
+    expect(next).toContain('inject: [opencodeConsole]')
+    expect(next).toContain('    - id: llm-pi-ai-console')
+    expect(next).not.toContain('\n- id: llm-pi-ai-console')
+    expect(next).toContain('declareCatalog: false')
+    expect(next).toContain('- id: agent-default-model')
+    expect(next).toContain('provider: "opencode-console"')
+    expect(next).toContain('model: "hy4-flash-free"')
+    expect(next).toContain('deepseek-v4-pro')
+    expect(next).not.toContain('[]')
+  })
+
+  it('replaces the previous block instead of appending a second one', () => {
+    const first = upsertOpenCodeConsoleRow('[]\n', routes, entry, { provider: 'opencode-console', model: 'hy4-flash-free' })
+    const second = upsertOpenCodeConsoleRow(first, routes, entry, { provider: 'opencode-console', model: 'hy4-flash-free' })
+    expect(second.match(/# opencode-console:start/g)).toHaveLength(1)
+    expect(upsertOpenCodeConsoleRow(second, routes, entry, { provider: 'opencode-console', model: 'hy4-flash-free' })).toBe(second)
+  })
+
+  it('rejects a block with only one marker', () => {
+    expect(() => upsertOpenCodeConsoleRow('# opencode-console:start\n- id: web\n', routes, entry, { provider: 'opencode-console', model: 'm' }))
+      .toThrow('Malformed managed OpenCode Console block in profile patch')
   })
 })
