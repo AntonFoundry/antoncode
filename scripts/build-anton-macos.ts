@@ -248,6 +248,7 @@ run(['swiftc', '-parse-as-library',
   '-framework', 'ServiceManagement',
   join(bridgeRoot, 'macos', 'AntonApp.swift'),
   join(bridgeRoot, 'macos', 'AntonWindow.swift'),
+  join(bridgeRoot, 'macos', 'NativeSidebarBrowser.swift'),
   join(bridgeRoot, 'macos', 'NativeConsentCode.swift'),
   join(bridgeRoot, 'macos', 'AntonCore', 'Sources', 'AntonCore', 'CoreSupervision.swift'),
   '-o', join(macOS, 'Anton')])

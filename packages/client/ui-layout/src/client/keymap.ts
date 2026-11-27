@@ -17,6 +17,8 @@ export type WmCommand =
   | 'switch-buffer'
   /** Find-file minibuffer: type a path; Enter opens the file (directories land dired) (C-x C-f). */
   | 'find-file'
+  /** Incrementally search the focused Chat buffer (C-s or Command+F). */
+  | 'search-chat'
   /** Open the dired buffer at the home directory (C-x d). */
   | 'dired'
   /** Open the kill-buffer minibuffer (C-x k). */
@@ -115,6 +117,7 @@ export interface KeyEventLike {
  * - With C-x armed, the next key completes: plain b/d/k/o/w/0/1/2/3,
  *   ArrowLeft/ArrowRight (buffer cycling), and ctrl-chorded f/s
  *   (C-x C-f find-file, C-x C-s save). C-x C-g cancels.
+ * - C-s or Command+F starts an incremental search in the focused Chat buffer.
  * - With C-c armed, ArrowLeft/ArrowRight run winner undo/redo.
  * - ⌘H/⌘J/⌘K/⌘L focus left/down/up/right; with Shift the same four keys
  *   move the focused window instead (the i3 directional tables).
@@ -135,9 +138,9 @@ export function parseChord(event: KeyEventLike, prefix: ArmedPrefix): ChordResul
   // ⌘ (meta) hjkl: the i3-style directional table. Shift selects the MOVE
   // table (the window travels), plain selects FOCUS (the cursor travels):
   // ⌘H/⌘J/⌘K/⌘L focus left/down/up/right; ⌘⇧H/⌘⇧J/⌘⇧K/⌘⇧L move the window
-  // the same four ways. Only these four physical keys are claimed; every
-  // other meta chord stays other apps'.
+  // the same four ways. Plain Command+F searches the active Chat.
   if (event.metaKey === true && ! event.ctrlKey && event.altKey !== true) {
+    if (event.code === 'KeyF' && event.shiftKey !== true) return { command: 'search-chat' }
     // ⌘⇧E toggles the focused container's tabbed/split arrangement (i3
     // $mod+e); plain ⌘E stays other apps'.
     if (event.code === 'KeyE' && event.shiftKey === true) return { command: 'toggle-tabbed' }
@@ -154,6 +157,7 @@ export function parseChord(event: KeyEventLike, prefix: ArmedPrefix): ChordResul
   const key = event.key
   if (event.ctrlKey) {
     if (key === 'g' || key === 'G') return { command: 'cancel' }
+    if ((event.code === 'KeyS' || key.toLowerCase() === 's') && prefix === undefined && event.shiftKey !== true) return { command: 'search-chat' }
     if (key === 'x' || key === 'X') return { prefix: 'x' }
     if (key === 'c' || key === 'C') return { prefix: 'c' }
     if (prefix === 'x') {
@@ -199,6 +203,7 @@ export const COMMANDS: readonly CommandEntry[] = [
   { name: 'switch-buffer', command: 'switch-buffer', keys: 'C-x b' },
   { name: 'switch-workspace', command: 'switch-workspace', keys: 'C-x w' },
   { name: 'find-file', command: 'find-file', keys: 'C-x C-f' },
+  { name: 'search-chat-buffer', command: 'search-chat', keys: 'C-s / ⌘F' },
   { name: 'dired', command: 'dired', keys: 'C-x d' },
   { name: 'kill-buffer', command: 'kill-buffer', keys: 'C-x k' },
   { name: 'save-scratch', command: 'save-scratch', keys: 'C-x C-s' },

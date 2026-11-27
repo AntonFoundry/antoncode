@@ -36,7 +36,7 @@ import type { UseSessions } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the renderer's SlotMap row for 'root', the slot this frame fills.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { BrandWordmark, IconCloseOutlineMedium, IconPanelLeftOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { BrandWordmark, IconCloseOutlineMedium, IconPanelLeftOutlineMedium, modalSelector } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SidebarOwnerProps, FileViewOwnerProps, RightbarOwnerProps } from './index.ts'
 import { viewerKeyFor } from './file-view.ts'
 import {
@@ -408,6 +408,18 @@ function Sash(props: {
   )
 }
 
+function requestChatSearch(frame: HTMLElement | null, origin: Element | null): boolean {
+  if (frame === null || frame.ownerDocument.querySelector(modalSelector) !== null) return false
+  const pane = origin?.closest('[data-wm-leaf]') ?? frame.querySelector('[data-wm-leaf][data-focused]')
+  if (pane === null || !frame.contains(pane)) return false
+  const conversation = origin?.closest('[data-conversation-content]') ?? pane
+  const entries = [...conversation.querySelectorAll<HTMLElement>('[data-chat-search]')]
+    .filter(entry => entry.closest('[hidden], [inert], [aria-hidden="true"]') === null)
+  if (entries.length !== 1) return false
+  entries[0]?.dispatchEvent(new Event('chat-search:open'))
+  return true
+}
+
 /** Scratch body share (the store-backed text + flush tick). */
 interface ScratchBufferShared {
   text: string
@@ -606,7 +618,7 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   }, [focused, bufferKind])
   return (
     <div
-      ref={paneRef} className={css.pane} data-buffer={bufferKind} data-focused={focused || undefined}
+      ref={paneRef} className={css.pane} data-wm-leaf={node.id} data-buffer={bufferKind} data-focused={focused || undefined}
       onPointerDown={() => { onFocus(node.id) }}
     >
       <div className={css.modeLine}>
@@ -1822,6 +1834,9 @@ export function WmFrame({
       case 'find-file':
         setPrompt('find-file')
         return
+      case 'search-chat':
+        requestChatSearch(frameRef.current, null)
+        return
       case 'kill-buffer':
         setPrompt('kill-buffer')
         return
@@ -2028,6 +2043,10 @@ export function WmFrame({
         }
         return
       }
+      if (e.defaultPrevented || e.isComposing) return
+      const target = e.target instanceof Element ? e.target : null
+      const searchOwnsInput = target?.closest('[data-chat-search]') != null
+      if (searchOwnsInput && e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'g') return
       if (e.key === 'Escape' && prefixRef.current === undefined) return
       // Bare modifier down-strokes (the Control↓ that STARTS the next
       // chord's second keystroke) never touch the armed prefix: real
@@ -2042,6 +2061,12 @@ export function WmFrame({
           e.preventDefault()
           setPrefixArmed(undefined)
         }
+        return
+      }
+      if ('command' in result && result.command === 'search-chat') {
+        setPrefixArmed(undefined)
+        if (searchOwnsInput && prefixRef.current === undefined) return
+        if (requestChatSearch(frameRef.current, target)) e.preventDefault()
         return
       }
       e.preventDefault()

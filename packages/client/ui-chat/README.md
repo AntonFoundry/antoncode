@@ -28,6 +28,8 @@ File-mention providers receive the viewed Session ID with the closing-turn owner
 
 -----
 
+In a focused Chat pane, **Command+F** or **Ctrl+S** opens a case-insensitive search over visible rows in the loaded transcript. **Option+X** → `search-chat-buffer` opens the same search. Repeat the find key or press Enter to advance; Shift+Enter or Ctrl+R goes backward, and Escape or Ctrl+G closes the bar. The count is matching rows, not individual occurrences. Search does not open folded details or fetch older history; use **Load earlier** to include more history.
+
 <a id="reference-previews"></a>
 ## Reference previews
 

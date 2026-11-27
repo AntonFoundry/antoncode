@@ -17,6 +17,29 @@ export interface DesktopBrowserOpenRequest {
 }
 
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
+export interface NativeBrowserEvent {
+  readonly kind: 'state' | 'failed'
+  readonly url?: string
+  readonly title?: string
+  readonly loading: boolean
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+  readonly code?: number
+  readonly description?: string
+}
+
+/** Browser carrier supplied by the native Anton WKWebView shell. */
+export interface NativeBrowserBridge {
+  place(id: string, bounds: { x: number; y: number; width: number; height: number }): void
+  hide(id: string): void
+  navigate(id: string, url: string): void
+  back(id: string): void
+  forward(id: string): void
+  reload(id: string): void
+  release(id: string): Promise<void>
+  subscribe(id: string, listener: (event: NativeBrowserEvent) => void): () => void
+}
+
 export interface DesktopBrowserBridge {
   /** @param workspace - resolved storage account. @returns one approved guest reservation. */
   acquire(workspace: string): Promise<DesktopBrowserReservation>

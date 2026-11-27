@@ -17,12 +17,13 @@ import WebKit
 /// retries it with the Harness launch token and relays the `HttpOnly;
 /// SameSite=Strict` session cookie, which WebKit stores for later requests.
 /// That cookie is not `Secure` over loopback HTTP, so WebKit accepts it.
-final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
   private let origin: URL
   private var window: NSWindow?
   private var webView: WKWebView?
   /// Open sign-in windows, retained until they close.
   private var popups: [PopupWindow] = []
+  private var sidebarBrowsers: [String: NativeSidebarBrowser] = [:]
   /// Hosts whose `window.open` sign-in flows stay in a child window so the
   /// opener page receives their result. Matched exactly or as a subdomain.
   private let signInHosts = [
@@ -74,10 +75,9 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   private func createWindow() {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
-    // Inject dshDesktop so the sidebar browser uses the iframe implementation
-    // (no Electron WebView bridge available in native WKWebView app)
+    configuration.userContentController.add(self, name: "antonNativeBrowser")
     let desktopScript = WKUserScript(
-      source: "Object.defineProperty(globalThis, 'dshDesktop', { value: { protocolVersion: 1 }, writable: false, configurable: false });",
+      source: Self.nativeBrowserBootstrap,
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     )
@@ -106,7 +106,53 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     self.webView = view
   }
 
+  private static let nativeBrowserBootstrap = #"""
+  (() => {
+    const listeners = new Map();
+    const post = (op, id, value = {}) => webkit.messageHandlers.antonNativeBrowser.postMessage({op, id, ...value});
+    const bridge = {
+      place: (id, bounds) => post('place', id, {bounds}), hide: id => post('hide', id),
+      navigate: (id, url) => post('navigate', id, {url}), back: id => post('back', id),
+      forward: id => post('forward', id), reload: id => post('reload', id),
+      release: async id => { listeners.delete(id); post('release', id); },
+      subscribe: (id, listener) => { listeners.set(id, listener); return () => listeners.delete(id); },
+    };
+    globalThis.__antonNativeBrowserEvent = (id, event) => listeners.get(id)?.(event);
+    Object.defineProperty(globalThis, 'dshDesktop', { value: { protocolVersion: 1, nativeBrowser: bridge }, writable: false, configurable: false });
+  })();
+  """#
+
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.name == "antonNativeBrowser", message.frameInfo.isMainFrame,
+          let frameURL = message.frameInfo.request.url, frameURL.scheme == origin.scheme, isBridgeOrigin(frameURL),
+          let body = message.body as? [String: Any], let op = body["op"] as? String,
+          let id = body["id"] as? String, let root = webView else { return }
+    if op == "release" { sidebarBrowsers.removeValue(forKey: id)?.close(); return }
+    if op == "hide" { sidebarBrowsers[id]?.hide(); return }
+    let browser = sidebarBrowsers[id] ?? {
+      let value = NativeSidebarBrowser(id: id, parent: root, emit: { [weak self] id, event in self?.emitBrowser(id, event) })
+      sidebarBrowsers[id] = value
+      return value
+    }()
+    switch op {
+    case "place": if let bounds = body["bounds"] as? [String: Any] { browser.place(bounds) }
+    case "navigate": if let url = body["url"] as? String { browser.navigate(url) }
+    case "back": browser.webView.goBack()
+    case "forward": browser.webView.goForward()
+    case "reload": browser.webView.reload()
+    default: break
+    }
+  }
+
+  private func emitBrowser(_ id: String, _ event: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: [id, event]),
+          let arguments = String(data: data, encoding: .utf8) else { return }
+    webView?.evaluateJavaScript("globalThis.__antonNativeBrowserEvent?.(...\(arguments))")
+  }
+
   func windowWillClose(_ notification: Notification) {
+    sidebarBrowsers.values.forEach { $0.close() }
+    sidebarBrowsers.removeAll()
     onClose?()
   }
 

@@ -60,6 +60,13 @@ describe('parseChord', () => {
     expect(parseChord(ev('f', { ctrl: true }), undefined)).toBeNull()
   })
 
+  it('starts chat search on C-s without stealing C-x C-s', () => {
+    expect(parseChord(ev('s', { ctrl: true }), undefined)).toEqual({ command: 'search-chat' })
+    expect(parseChord(ev('s', { ctrl: true }), 'c')).toBeNull()
+    expect(parseChord(ev('f', { meta: true, code: 'KeyF' }), undefined)).toEqual({ command: 'search-chat' })
+    expect(parseChord(ev('s', { ctrl: true }), 'x')).toEqual({ command: 'save-scratch' })
+  })
+
   it('cancels on C-g and Escape from any prefix state', () => {
     expect(parseChord(ev('g', { ctrl: true }), 'x')).toEqual({ command: 'cancel' })
     expect(parseChord(ev('g', { ctrl: true }), 'c')).toEqual({ command: 'cancel' })
@@ -115,7 +122,7 @@ describe('⌘hjkl — the i3-style directional tables', () => {
     expect(parseChord(mev('KeyL', 'L', true), undefined)).toEqual({ command: 'move-window-right' })
   })
   it('claims nothing else under meta, and works from an armed prefix', () => {
-    expect(parseChord(mev('KeyF', 'f'), undefined)).toBeNull()
+    expect(parseChord(mev('KeyF', 'f'), undefined)).toEqual({ command: 'search-chat' })
     expect(parseChord(mev('KeyF', 'f', true), 'x')).toBeNull()
     expect(parseChord(mev('KeyH', 'h'), 'x')).toEqual({ command: 'focus-left' })
     expect(parseChord({ ...mev('KeyH', 'h'), ctrlKey: true }, undefined)).toBeNull()

@@ -1587,6 +1587,31 @@ describe('Emacs chords (window listener)', () => {
     expect(leafIds(wm.getSnapshot().tree)).toEqual([WM_LEAF_SIDEBAR])
   })
 
+  it('routes find keys and the palette command to the active Chat occurrence', () => {
+    const { container, getByLabelText } = mountFrame()
+    const chat = container.querySelector('[data-buffer="session"]')!
+    const sidebar = container.querySelector('[data-buffer="sidebar"]')!
+    const search = document.createElement('div')
+    search.dataset.chatSearch = ''
+    const composer = document.createElement('textarea')
+    chat.append(search, composer)
+    const open = vi.fn()
+    search.addEventListener('chat-search:open', open)
+
+    expect(fireEvent.keyDown(sidebar, { key: 's', ctrlKey: true, code: 'KeyS' })).toBe(true)
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.keyDown(composer, { key: 'f', metaKey: true, code: 'KeyF' })
+    expect(open).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(composer, { key: 's', ctrlKey: true, code: 'KeyS' })
+    expect(open).toHaveBeenCalledTimes(2)
+    fireEvent.pointerDown(chat)
+    press('x', { altKey: true, code: 'KeyX' })
+    const input = getByLabelText('M-x') as HTMLInputElement
+    typeInput(input, 'search-chat-buffer')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(open).toHaveBeenCalledTimes(3)
+  })
+
   it('M-x swallows the opening keystroke\'s leaked character; later typing lands', () => {
     const { getByLabelText } = mountFrame()
     press('x', { altKey: true, code: 'KeyX' })

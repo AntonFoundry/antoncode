@@ -14,6 +14,7 @@ import { isAtOrOutside } from '../contract/group-tree.ts'
 import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
+import { ChatSearch } from './ChatSearch.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
@@ -204,6 +205,7 @@ export function ChatView({
 
   return (
     <div className={css.frame}>
+      <ChatSearch columnRef={scroll.columnRef} t={t} />
       {scroll.initialized && (
         <TurnNavigator
           items={railItems}

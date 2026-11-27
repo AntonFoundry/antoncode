@@ -65,11 +65,21 @@ describe.skipIf(MODE === 'record')('web e2e: Sidebar Browser', () => {
     await composer.press('Enter')
     await settled
     await page.getByText('LIGHTHOUSE', { exact: true }).waitFor({ timeout: 15_000 })
-    const column = page.locator('[data-rightbar-col]')
+    await composer.focus()
+    await page.keyboard.press('Meta+f')
+    const find = page.getByRole('textbox', { name: 'Search chat' })
+    await find.fill('lighthouse')
+    await expect.poll(() => page.locator('[data-chat-search-match]').count()).toBe(2)
+    await find.press('Control+s')
+    await expect.poll(() => page.locator('[data-chat-search-current]').innerText()).toBe('LIGHTHOUSE')
+    await find.press('Control+g')
+    await find.waitFor({ state: 'detached' })
+    expect(await page.locator('[data-chat-search-match]').count()).toBe(0)
+
+    const column = page.locator('[data-rightbar-dock]')
     await page.locator('[data-sidebar-right-expand]').click()
-    await column.locator('[data-sidebar-right-guide-entry="browser"]').click()
     const input = column.getByRole('textbox', { name: 'Enter an HTTP(S) address' })
-    await input.fill('https://browser.test/one')
+    await input.fill('browser.test/one')
     await input.press('Enter')
     const frame = column.locator('[data-sidebar-browser-frame]')
     await frame.waitFor({ state: 'visible' })
@@ -110,6 +120,8 @@ describe.skipIf(MODE === 'record')('web e2e: Sidebar Browser', () => {
     await mkdir(SNAPSHOT_DIR, { recursive: true })
     await compareOrRefreshGolden(EXPECTED, [
       '# Sidebar Browser', '',
+      '- Chat find: Command+F opens, Ctrl+S advances, Ctrl+G clears',
+      '- Start address field: opens HTTPS for a bare host',
       '- HTTPS sandbox: allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox',
       '- Permissions Policy: browser defaults',
       '- Sandbox toggle: per-tab and temporary',
