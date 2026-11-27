@@ -896,6 +896,54 @@ describe('catalog-addressed navigation', () => {
   })
 })
 
+describe('catalog child liveness', () => {
+  const catalog = (b: Bench, ids: string[]): void => {
+    b.mock.remote.session.projections.mockImplementation(() => Promise.resolve(ok({
+      kind: 'sequenced', asOfSeq: 0,
+      values: { subagentCatalog: ids.map(id => ({ createdAt: 1, id: sid(id), mode: 'continuable', label: id })) },
+    })))
+  }
+
+  it('marks a catalog-only child running from its status frame and clears it on stop, removal and reconnect pull', async ({ bench }) => {
+    const b = bench()
+    catalog(b, ['child'])
+    await feedList(b, [{ id: 'root' }])
+    await b.svc.refreshProjections(sid('root'))
+    expect(b.svc.list.getSnapshot().byId[sid('child')]).toMatchObject({ origin: 'subagent', running: false })
+
+    b.svc.handleSessionStatus(sid('child'), true)
+    await Promise.resolve()
+    expect(b.svc.list.getSnapshot().byId[sid('child')]?.running).toBe(true)
+
+    b.svc.handleSessionStatus(sid('child'), false)
+    await Promise.resolve()
+    expect(b.svc.list.getSnapshot().byId[sid('child')]?.running).toBe(false)
+
+    b.svc.handleSessionStatus(sid('child'), true)
+    await feedList(b, [{ id: 'root' }])
+    expect(b.svc.list.getSnapshot().byId[sid('child')]?.running).toBe(false)
+  }, COLD_BOOT_TIMEOUT_MS)
+
+  it('reports running nested children from the cold baseline and a later added frame', async ({ bench }) => {
+    const b = bench()
+    await feedList(b, [
+      { id: 'root' },
+      { id: 'child', parentId: 'root', origin: 'subagent', running: true },
+      { id: 'grandchild', parentId: 'child', origin: 'subagent', running: true },
+    ])
+    expect(b.svc.list.getSnapshot().byId[sid('grandchild')]).toMatchObject({ parentId: 'child', running: true })
+    b.svc.handleSessionAdded({
+      agentAvailable: true, sessionId: sid('late'), updatedAt: 2, running: true, blank: false,
+      parentSessionId: sid('grandchild'), origin: 'subagent',
+    })
+    await Promise.resolve()
+    expect(b.svc.list.getSnapshot().byId[sid('late')]).toMatchObject({ parentId: 'grandchild', running: true })
+    b.svc.handleSessionStatus(sid('late'), false)
+    await Promise.resolve()
+    expect(b.svc.list.getSnapshot().byId[sid('late')]?.running).toBe(false)
+  }, COLD_BOOT_TIMEOUT_MS)
+})
+
 describe('create', () => {
   it('passes a preallocated id and preserves it on ordinary failure', async ({ bench }) => {
     const b = bench()

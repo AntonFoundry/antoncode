@@ -100,6 +100,12 @@ export class SessionManager {
    * holder, because it can arrive from a replaced or already-dropped Session.
    */
   private readonly engagedSessions = new Set<SessionId>()
+  /**
+   * Host-asserted running state for identities no summary row holds yet (a
+   * catalog-discovered child whose status frame precedes its row). A row, a
+   * removal, or a full list pull supersedes the hint.
+   */
+  private readonly runningHints = new Set<SessionId>()
   private disposed = false
   /** Per-session projection value stores, retained independently of instance arrival (the
    *  title-snapshot precedent, generalized): push frames land here whether or not the Session
@@ -216,6 +222,7 @@ export class SessionManager {
     this.listMutations = null
     this.listInflight = null
     this.engagedSessions.clear()
+    this.runningHints.clear()
     const reads = [...this.projectionInflight.values()]
     for (const { controller } of reads) controller.abort()
     this.projectionInflight.clear()
@@ -447,6 +454,15 @@ export class SessionManager {
           }
           const summaries = mutations.reduce(applyMutation, baseline)
           this.summaries = summaries
+          this.runningHints.clear()
+          // Statuses that arrived during the pull for identities the baseline lacks stay asserted.
+          const summarized = new Set(summaries.map(row => row.sessionId))
+          for (const mutation of mutations) {
+            if (mutation.kind === 'remove') this.runningHints.delete(mutation.sessionId)
+            if (mutation.kind !== 'status' || summarized.has(mutation.sessionId)) continue
+            if (mutation.running) this.runningHints.add(mutation.sessionId)
+            else this.runningHints.delete(mutation.sessionId)
+          }
           // A full list can remove identities without a removal frame.
           const retained = this.retainedIds(summaries)
           for (const sessionId of this.engagedSessions) this.pruneEngagement(sessionId, retained)
@@ -708,6 +724,7 @@ export class SessionManager {
    * @param summary - current Host summary for the added Session.
    */
   handleSessionAdded(summary: SessionSummary): void {
+    this.runningHints.delete(summary.sessionId)
     this.mergeSummary(summary)
     if (!this.disposed && summary.running) this.engagedSessions.add(summary.sessionId)
     this.sessions.get(summary.sessionId)?.handleBlank(this.effectiveBlank(summary))
@@ -743,6 +760,7 @@ export class SessionManager {
    * @param sessionId - removed Session identity.
    */
   handleSessionRemoved(sessionId: SessionId): void {
+    this.runningHints.delete(sessionId)
     const child = this.addresses.get(sessionId)
     void this.historyCache?.remove(child === undefined
       ? { kind: 'session', sessionId }
@@ -770,12 +788,24 @@ export class SessionManager {
   }
 
   /**
+   * Host-asserted running state for an identity without a summary row.
+   * @param sessionId - Session to read.
+   * @returns true if a status frame reports an active turn not represented in the list.
+   */
+  runningHint(sessionId: SessionId): boolean {
+    return this.runningHints.has(sessionId)
+  }
+
+  /**
    * Apply one live Agent running-state change.
    * @param sessionId - Session whose Agent state changed.
    * @param running - current Agent running state.
    */
   handleSessionStatus(sessionId: SessionId, running: boolean): void {
-    if (!this.disposed && running) this.engagedSessions.add(sessionId)
+    if (this.disposed) return
+    if (running) this.engagedSessions.add(sessionId)
+    if (running && !this.summaries.some(summary => summary.sessionId === sessionId)) this.runningHints.add(sessionId)
+    else this.runningHints.delete(sessionId)
     this.recordMutation({ kind: 'status', sessionId, running, agentAvailable: true })
     this.updateParentAvailability()
     this.sessions.get(sessionId)?.handleRunning(running)

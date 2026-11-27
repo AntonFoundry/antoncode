@@ -9,9 +9,7 @@ English
 
 ## Summary
 
-The topbar's right-hand slot accepts independently registered notification and account controls; the frame supplies no placeholder controls.
-
-This package provides the Web GUI's window-manager frame (WmFrame), which tiles the sidebar, the Conversation, the right panel, and file, terminal, scratch, and settings buffers as panes of one window tree, and the `ctx.layout` panel control. It keeps upstream's slot vocabulary (`sidebar`, `main`, `rightbar`, `shell.bottom`, `shell.overlay`, `shell.leading`), so upstream occupants register unchanged and render inside panes. The theme presenter owns color scheme, alias tokens, the theme's `--shiki-*` syntax hues, font sizes, font lists, the active theme id, and document metadata. The window tree persists in `localStorage` (`dsh.layout.wm`).
+Arrange Chat, Context, the workspace sidebar, and file or terminal buffers as panes. Split and switch panes with keyboard commands; the layout is restored when you reopen the workspace. Open **Agents** to monitor running work and subagents in the selected workspace without opening every conversation. The frame also applies the active theme and hosts notification and account controls.
 
 ## Table of Contents
 
@@ -31,11 +29,11 @@ Desktop Mod+B toggles the left sidebar through the same layout action used by it
 
 The root slot renders one window tree. Each leaf is a pane showing one buffer: the `sidebar` occupant, a chat pane, the details pane, or a file, terminal, scratch, webcam, or settings buffer. Splits divide space by weight; the sidebar and details panes keep pixel widths. Emacs-style key chords split, close, move, and switch panes, and the brand row carries the sidebar toggle and the chat/agent mode switch. Narrow viewports drop the sidebar pane and restore it on widening. An explicitly expanded pane stays mounted across viewport changes; restoring its layout resumes automatic sidebar behavior.
 
-Command+F and Ctrl+S open [Chat search](../ui-chat/README.md#use-this-package) in the visible Chat under keyboard focus. When keyboard focus is outside a pane, the command uses the focused pane. Option+X → `search-chat-buffer` uses the focused pane; a pane without a Chat does not consume the find keys.
+Command+F and Ctrl+S open [Chat search](../ui-chat/README.md) in the visible Chat under keyboard focus. When keyboard focus is outside a pane, the command uses the focused pane. Option+X → `search-chat-buffer` uses the focused pane; a pane without a Chat does not consume the find keys.
 
 Global panels occupy the root-scoped `main` keyed slot; `conversation` is the reserved key for the Conversation. Every chat pane renders the selected `main` entry. `ctx.layout.selectPanel(id)` selects a registered panel, and `null` selects the Conversation without changing the current Session. The Plugins page contributes one of the shipped global panels. The `rightbar` occupant's surface is a buffer like any other: it stays mounted in one host for the frame's lifetime, parked in a hidden element inside the frame while no window shows it, and whichever window shows its buffer adopts that host and sizes the surface to the window, wherever the user placed it. No window reserves space for it. The surface expanding (`openRightbar`) shows its buffer in a window, the surface collapsing (`closeRightbar`) quits that window, and a window showing the buffer asks the surface to expand; closing or moving the window stays the user's. A later explicit Sidebar navigation reveals its buffer again even if the surface was already expanded; it reuses and focuses a window already showing that buffer rather than duplicating it, including a window inside an inactive nested tab group. Passive presentation reports do not reopen a manually closed window.
 
-The agent board addresses prompt and stop actions to each pane's Session, independently of the selected conversation. Prompt acceptance clears only the submitted draft; rejection keeps the draft and displays the action's failure beside that pane. Temporary Session references remain owned until command settlement and release on failure or acquisition cancellation. Model labels read the Session's next or last-used model projection without opening cold conversation history.
+**Agents** shows live activity for the selected Session's workspace. Running agents and subagents from every Session in that workspace have separate tiles and counts. Waiting work remains visible; an idle parent stays visible if its descendant is active. Children follow their root Session's workspace, even after the root moves. Choose **Show idle sessions** to see other Sessions in that workspace. A tile opens its own Session in Chat; **Zoom** reveals its prompt input and **Stop** addresses its active turn. The board reads status and available model labels from the Session catalog without opening conversations.
 
 Closing a terminal view preserves its PTY while another view still shows that terminal. The final view close or a global buffer kill waits for the Host disposal receipt before changing the window tree or buffer registry. A refused disposal keeps the existing view and reports the failure; concurrent close requests share one pending disposal.
 
@@ -102,7 +100,7 @@ None; this package neither assembles nor sends a provider request.
 These limits define the current layout behavior.
 
 - **Per-pane Session pinning is not wired** — every chat pane renders the current Session. A pane pinned to another Session needs a retained `SessionReference` per pane rendered through `SessionProvider`, as ui-sidebar-right retains its Session views.
-- **The agent board cannot interrupt or prompt a Session** — the 0.2 sessions controller has no such operations yet; those actions fail with a named error, and pane tails and model labels stay empty.
+- The Agents board shows status, not live transcript text. External provider children without a Session on this Host are not part of the Session catalog.
 - **`shell.leading` is declared but not rendered** — the brand row owns the sidebar toggle, so ui-sidebar's leading controls register without mounting.
 - **Quitting the right panel's window leaves its surface expanded** — the surface keeps its own expanded record, so tools reaching it while no window shows it do not reopen a window until it reports a fresh expansion.
 - **The frame's stylesheets keep their own corner radii** — they are recorded as package-owned exceptions to the shared radius scale.

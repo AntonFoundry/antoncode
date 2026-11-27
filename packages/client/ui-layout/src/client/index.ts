@@ -13,6 +13,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionTarget } from '@deepseek-ai/dsh-api-session-controller/client'
+import { agentBoardEn } from './agent-board-locales.ts'
 import { createBoardSessionActions } from './board-session-actions.ts'
 import { createTerminalSessionDisposer } from './terminal-session-disposal.ts'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -116,6 +117,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** Layout keyboard command labels. */
     'shortcuts.layout': keyof typeof zh
+    /** Workspace-scoped Agents board labels. */
+    'layout.agentBoard': keyof typeof agentBoardEn
   }
 
   interface GlobalStandardProps {
@@ -334,6 +337,7 @@ export function apply(ctx: ClientContext): void {
   )
   ctx.effect(() => ctx.locale.register('shortcuts.layout', { zh, en, ja, es, fr, de, ru, pt }), 'layout: command labels')
   const t = ctx.locale.bind('shortcuts.layout')
+  ctx.effect(() => ctx.locale.register('layout.agentBoard', { en: agentBoardEn, zh: agentBoardEn }), 'layout: Agents board labels')
   const boardLifetime = new AbortController()
   ctx.effect(() => () => { boardLifetime.abort() }, 'ui-layout: board operations')
   const boardActions = createBoardSessionActions(ctx.sessions, boardLifetime.signal)
@@ -416,7 +420,10 @@ export function apply(ctx: ClientContext): void {
         if (surface === undefined || mainSessionOf(ctx) === undefined || surface.isExpanded()) return
         surface.toggleExpanded()
       },
-      openSession: (sessionId: string) => { workspaceUiOf(ctx)?.openSession(sessionId as SessionId) },
+      openSession: (sessionId: string) => {
+        const id = sessionId as SessionId
+        workspaceUiOf(ctx)?.openSession(ctx.sessions.subagentAddress(id) ?? id)
+      },
       interruptSession: boardActions.interruptSession,
       // Text reads go through the workspace-files Remote namespace, the same
       // call the document preview makes. The viewer needs the truncation
@@ -437,8 +444,7 @@ export function apply(ctx: ClientContext): void {
         if (!result.ok || result.value === undefined) return undefined
         return { content: result.value.content ?? '', truncated: result.value.truncated ?? false }
       },
-      fetchSessionTail: () => Promise.resolve(undefined),
-      fetchSessionModel: boardActions.fetchSessionModel,
+      agentBoardText: ctx.locale.bind('layout.agentBoard'),
       promptSession: boardActions.promptSession,
       openWorkspace: (workspaceId: string) => {
         const view = ctx.workspaces.list.getSnapshot().items.find(w => w.workspaceId === workspaceId)

@@ -32,7 +32,7 @@ import type { PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook }
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { UseSessions } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot, UseSessionStatus, UseSessions } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the renderer's SlotMap row for 'root', the slot this frame fills.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -51,7 +51,7 @@ const SIDEBAR_SHARE_MAX = 0.2
 import type { createLayoutStore, LayoutMode, ScratchState, WmState } from './stores.ts'
 import { COMMANDS, PREFIX_HINTS, parseChord, type ArmedPrefix, type WmCommand } from './keymap.ts'
 import { Minibuffer, type MinibufferCandidate } from './Minibuffer.tsx'
-import { AgentGrid, buildAgentBoard } from './AgentGrid.tsx'
+import { AgentGrid, buildAgentBoard, rootSessionId, type AgentBoardTranslate } from './AgentGrid.tsx'
 import { FileViewer } from './FileViewer.tsx'
 import { IdoFind } from './IdoFind.tsx'
 import { StatusLine } from './StatusLine.tsx'
@@ -134,12 +134,8 @@ export interface WmFrameInjected {
   interruptSession: (sessionId: string) => Promise<void>
   /** Await prompt admission for one session; reject without clearing the board draft. */
   promptSession: (sessionId: string, text: string, mode: 'queue' | 'steer') => Promise<void>
-  /** Fetch one session's activity tail lines (undefined when unavailable).
-   *  `depth: 'cli'` asks for the taller raw-style transcript. */
-  fetchSessionTail: (sessionId: string, depth?: 'brief' | 'cli') => Promise<readonly { kind: 'user' | 'tool' | 'assistant' | 'error'; label: string }[] | undefined>
-  /** Fetch one session's current model route (`provider/model`; undefined when
-   *  unavailable or unrouted) — the pane strip's swarm visibility. */
-  fetchSessionModel: (sessionId: string) => Promise<string | undefined>
+  /** Localized Agents board labels. */
+  agentBoardText: AgentBoardTranslate
   /** Read one text file inline (the file-viewer buffer's body). */
   readTextFile: (path: string) => Promise<{ content: string; truncated: boolean } | undefined>
   /** Streaming media URL for one path (the inline image/video viewers' src). */
@@ -173,6 +169,8 @@ export type WmFrameProps =
   & {
     /** Selector hook over the session list and current selection. */
     useSessions: UseSessions
+    /** Live running and interaction status, independent of opened Session views. */
+    useSessionStatus: UseSessionStatus
     /** Selector hook over the pure Workspace Controller snapshot. */
     useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>
   }
@@ -201,16 +199,14 @@ function mainSessionIdOf(list: SessionListState): SessionId | undefined {
   return undefined
 }
 
+const EMPTY_BOARD_STATUS: SessionStatusSnapshot = new Map()
+
 /** Agent-board viewing preferences persisted per workspace. */
 interface BoardPrefs {
-  /** Pane order within a section: newest first, or active panes first. */
-  sort: 'recent' | 'status'
   /** Minimum pane width driving the auto-fit column count. */
   paneWidth: number
-  /** The zoomed pane's session id (tmux-z focus), persisted with the stash. */
+  /** The zoomed tile's Session id, persisted with the workspace layout. */
   zoomed?: string | undefined
-  /** The opened workspace space (Panorama level 2); absent = overview. */
-  workspace?: string | undefined
 }
 
 /** Minimum px size of one child subtree of a split (spec: sidebar 200, rest 240). */
@@ -856,6 +852,7 @@ export function WmFrame({
   actions,
   usePanelInfo,
   useSessions,
+  useSessionStatus,
   useWorkspaces,
   renderSlot,
   useWm,
@@ -875,8 +872,7 @@ export function WmFrame({
   openSession,
   interruptSession,
   promptSession,
-  fetchSessionTail,
-  fetchSessionModel,
+  agentBoardText,
   readTextFile,
   mediaUrl,
   listDirectory,
@@ -1464,22 +1460,17 @@ export function WmFrame({
     })
   ), [workspaceSnapshot, sessionsListSnapshot])
 
-  // Agent mode board: every workspace as a section, each session a live
-  // pane with its subagents nested. Built from plain summaries; AgentGrid
-  // owns the rendering.
-  const agentBoard = useMemo(() => (
-    buildAgentBoard(
-      workspaceSnapshot.items.map(w => ({ workspaceId: w.workspaceId as string, title: w.title, sessionIds: w.sessionIds })),
-      sessionsListSnapshot.byId,
-    )
-  ), [workspaceSnapshot.items, sessionsListSnapshot.byId])
-  // Agent mode: the active workspace's sessions (the current session's
-  // workspace owns the frame's arrangement).
-  const activeWorkspaceId = useMemo(() => {
-    const current = currentSessionId
-    if (current === undefined) return undefined
-    return workspaceSnapshot.items.find(w => w.sessionIds.includes(current))?.workspaceId
-  }, [workspaceSnapshot.items, currentSessionId])
+  const activeWorkspace = useMemo(() => {
+    if (currentSessionId === undefined) return undefined
+    const root = rootSessionId(currentSessionId, sessionsListSnapshot.byId)
+    if (root === undefined) return undefined
+    return workspaceSnapshot.items.find(workspace => workspace.sessionIds.includes(root))
+  }, [workspaceSnapshot.items, currentSessionId, sessionsListSnapshot.byId])
+  const activeWorkspaceId = activeWorkspace?.workspaceId
+  const boardStatus = useSessionStatus(status => panels.mode === 'agent' ? status : EMPTY_BOARD_STATUS)
+  const agentBoard = useMemo(() => panels.mode === 'agent'
+    ? buildAgentBoard(activeWorkspace, sessionsListSnapshot, boardStatus) : [],
+  [panels.mode, activeWorkspace, sessionsListSnapshot, boardStatus])
 
   const activeWorkspacePath = useMemo(() => {
     const ws = activeWorkspaceId
@@ -1506,20 +1497,8 @@ export function WmFrame({
   // Agent-board viewing preferences: part of the per-workspace stash, seeded
   // on switch and saved with it. Component state, not the layout store — the
   // board is a mode-local view, not a panel geometry fact.
-  const [boardPrefs, setBoardPrefs] = useState<BoardPrefs>(() => ({ sort: 'recent', paneWidth: 340 }))
-  // One space per window: `#ws=<workspaceId>` pins the board to that
-  // workspace's section (multi-monitor targeting). hashchange follows manual
-  // edits and other windows; replaceState clears without re-triggering.
-  const readPinned = (): string | undefined => {
-    const match = /[#&]ws=([^&]+)/.exec(location.hash)
-    return match?.[1]
-  }
-  const [pinnedWorkspace, setPinnedWorkspace] = useState<string | undefined>(readPinned)
-  useEffect(() => {
-    const onHash = (): void => { setPinnedWorkspace(readPinned()) }
-    window.addEventListener('hashchange', onHash)
-    return () => { window.removeEventListener('hashchange', onHash) }
-  }, [])
+  const [boardPrefs, setBoardPrefs] = useState<BoardPrefs>(() => ({ paneWidth: 248 }))
+  const zoomBoard = useCallback((id: string | undefined) => { setBoardPrefs(current => ({ ...current, zoomed: id })) }, [])
   const boardPrefsRef = useRef(boardPrefs)
   boardPrefsRef.current = boardPrefs
   // The boot-drop marker is stash state too (see stashWs): mirrored into a ref
@@ -1585,7 +1564,7 @@ export function WmFrame({
         setTree(defaultTree())
         setBuffers([...SINGLETON_BUFFERS])
         setMode('chat')
-        setBoardPrefs({ sort: 'recent', paneWidth: 340 })
+        setBoardPrefs({ paneWidth: 248 })
         setFocus(undefined)
         preExpandRef.current = undefined
         setExpanded(false)
@@ -2261,20 +2240,19 @@ export function WmFrame({
         {panels.mode === 'agent'
           ? (
             <AgentGrid
-              groups={agentBoard}
-              sort={boardPrefs.sort}
+              key={activeWorkspaceId ?? ''}
+              workspace={activeWorkspace}
+              loading={workspaceSnapshot.phase === 'pending' || sessionsListSnapshot.phase === 'pending'}
+              tiles={agentBoard}
               paneWidth={boardPrefs.paneWidth}
               zoomed={boardPrefs.zoomed}
-              workspace={boardPrefs.workspace}
-              pin={pinnedWorkspace}
-              onPrefsChange={(next) => { setBoardPrefs(current => ({ ...current, ...next })) }}
-              onClearPin={() => { history.replaceState(null, '', location.pathname + location.search) ; setPinnedWorkspace(undefined) }}
+              onZoom={zoomBoard}
+              onResize={(paneWidth) => { setBoardPrefs(current => ({ ...current, paneWidth })) }}
               currentSessionId={currentSessionId}
-              onOpen={(sessionId) => { openSession(sessionId) }}
-              onInterrupt={sessionId => interruptSession(sessionId)}
-              onPrompt={(sessionId, text, mode) => promptSession(sessionId, text, mode)}
-              fetchTail={fetchSessionTail}
-              fetchModel={fetchSessionModel}
+              onOpen={(sessionId) => { openSession(sessionId); setMode('chat') }}
+              onInterrupt={interruptSession}
+              onPrompt={promptSession}
+              t={agentBoardText}
             />
           )
           : <NodeView {...renderProps} node={tree} />}

@@ -2,7 +2,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, onTestFinished, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { ok } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, webApp, type ClientTestFixtures } from '../../../test-support/client-runtime/src/assembly/index.ts'
@@ -133,40 +132,5 @@ describe('board Session commands', () => {
     await expect(actions.interruptSession(PANE)).rejects.toThrow('Session Controller is disposed')
     expect(sessions.retainInfo(PANE).getSnapshot().referenceCount).toBe(0)
     expect(fixtures.mock.remote.session.cancel).not.toHaveBeenCalled()
-  })
-})
-
-describe('board model projection reads', () => {
-  it('reads the next route from the catalog without opening history or retaining a Session', async ({ mock, start }) => {
-    const fixtures = { mock, start }
-    const { sessions, actions } = await setup(fixtures)
-    sessions.handleControlFrame({ type: 'projection', sessionId: PANE, key: 'modelSelection', seq: SessionSeq(2),
-      value: { lastUsed: { provider: 'old-provider', model: 'old-model' }, next: { provider: 'next-provider', model: 'next-model' } } })
-    await Promise.resolve()
-    expect(await actions.fetchSessionModel(PANE)).toBe('next-provider/next-model')
-    expect(fixtures.mock.remote.session.projections).not.toHaveBeenCalled()
-    expect(fixtures.mock.log.requests(FOLLOW)).toHaveLength(0)
-    expect(sessions.retainInfo(PANE).getSnapshot().referenceCount).toBe(0)
-  })
-
-  it('refreshes cold projections and uses lastUsed when there is no next route', async ({ mock, start }) => {
-    const fixtures = { mock, start }
-    const { sessions, actions } = await setup(fixtures)
-    fixtures.mock.remote.session.projections.mockResolvedValueOnce(ok({ kind: 'sequenced', asOfSeq: 2,
-      values: { modelSelection: { next: null, lastUsed: { provider: 'provider', model: 'model' } } } }))
-    expect(await actions.fetchSessionModel(PANE)).toBe('provider/model')
-    expect(fixtures.mock.remote.session.projections).toHaveBeenCalledWith({ sessionId: PANE })
-    expect(fixtures.mock.log.requests(FOLLOW)).toHaveLength(0)
-    expect(sessions.retainInfo(PANE).getSnapshot().referenceCount).toBe(0)
-  })
-
-  it('returns absent routes as absent and propagates exact projection errors', async ({ mock, start }) => {
-    const fixtures = { mock, start }
-    const { actions } = await setup(fixtures)
-    expect(await actions.fetchSessionModel(PANE)).toBeUndefined()
-    const denied = new RemoteError('session/not-found', 'This session is unavailable', { sessionId: OTHER })
-    fixtures.mock.remote.session.projections.mockResolvedValueOnce({ ok: false, error: denied })
-    await expect(actions.fetchSessionModel(OTHER)).rejects.toBe(denied)
-    expect(fixtures.mock.log.requests(FOLLOW)).toHaveLength(0)
   })
 })

@@ -549,8 +549,7 @@ function mountFrame(
       interruptSession={vi.fn(async () => {})}
       promptSession={vi.fn(async () => {})}
       disposeTerminalSession={disposeTerminalSession}
-      fetchSessionTail={vi.fn(async () => undefined)}
-      fetchSessionModel={vi.fn(async () => undefined)}
+      agentBoardText={key => key}
       previewTheme={vi.fn()}
       expandRightPanel={expandRightPanelStub}
       renderSlot={renderSlot}
@@ -558,6 +557,7 @@ function mountFrame(
       useWorkspaces={((sel: (s: WorkspaceListState) => unknown) => sel(workspaceState)) as never}
       usePanelInfo={usePanelInfoStub}
       {...unusedStandardProps}
+      useSessionStatus={select => select(new Map())}
     />
   )
   const utils = render(element())

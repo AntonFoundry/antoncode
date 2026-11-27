@@ -1,0 +1,6 @@
+workspace: {{alpha}}
+summary: running=3 total=5
+  child {{child}} running
+root board-alpha-one running
+root board-alpha-owner done
+root board-alpha-two running
