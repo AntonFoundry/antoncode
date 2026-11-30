@@ -77,6 +77,8 @@ After `failureThreshold` consecutive failed calls to one tool, with identical or
 
 This section explains how the guard detects repeats and delivers reminders, and points at the code that realizes it; the observable behavior is fully covered in [Use this package](#use-this-package).
 
+The plugin uses the shared LLM package to construct reminder messages. Its runtime peer dependency keeps the published bundle from embedding a separate LLM implementation.
+
 ### Design philosophy
 
 The guard is built on four commitments:
