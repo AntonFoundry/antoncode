@@ -64,9 +64,8 @@ export const PUBLIC_BASE_URL = 'https://chatgpt.com/backend-api/codex'
 
 /**
  * Advisory default catalog (observed on a ChatGPT/Codex subscription via the
- * CLI's models cache). The adapter additionally discovers the subscription's
- * live model list from `~/.codex/models_cache.json` when present, so the
- * picker always reflects what the account actually supports.
+ * CLI's models cache). Account-cache entries take priority in display order;
+ * this catalog supplies fallback choices when the cache lacks them.
  */
 const DEFAULT_MODELS: CodexCatalogModel[] = [
   // Keep the shipped catalog useful before the Codex CLI cache is available.
@@ -343,4 +342,12 @@ export function apply(ctx: Context, config: Config): void {
   const routes = Object.keys(config.providers ?? {})
   for (const provider of routes) options(provider)
   if (routes.length > 0) ctx.llm.registerAdapter(routes, adapter)
+  for (const provider of routes) {
+    ctx.llm.registerModelCatalog(provider, `codex:${options(provider).codexHome}`, async (signal) => {
+      signal.throwIfAborted()
+      const models = await adapter.listModels(provider)
+      signal.throwIfAborted()
+      return models
+    })
+  }
 }

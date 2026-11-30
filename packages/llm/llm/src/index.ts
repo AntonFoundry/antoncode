@@ -675,15 +675,7 @@ export class LlmRuntime extends TypertRemoteService {
    * @returns the upstreams whose listing changed.
    */
   async refreshModelCatalogs(): Promise<string[]> {
-    const changed = await this.catalogs.refreshAll()
-    if (changed.length > 0) {
-      for (const route of this.catalogs.registeredRoutes()) {
-        if (changed.includes(this.catalogs.upstreamOf(route) ?? '')) {
-          this.ctx.emit('llm/models-updated', route)
-        }
-      }
-    }
-    return changed
+    return this.catalogs.refreshAll()
   }
 
   /**

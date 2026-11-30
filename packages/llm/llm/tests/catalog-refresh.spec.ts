@@ -50,6 +50,29 @@ describe('CatalogRefresher', () => {
     return { refresher: new CatalogRefresher(ctx, config), ctx }
   }
 
+  it('notifies consumers after both initial and recurring scheduled catalog changes', async () => {
+    vi.useFakeTimers()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime, { catalogInitialDelayMs: 0, catalogRefreshMs: 100 })
+      let ids = ['previous']
+      const changed: string[] = []
+      ctx.on('llm/models-updated', (provider) => { changed.push(provider) })
+      ctx.llm.registerModelCatalog('route', 'vendor', async () => ids.map(id => model(id)))
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(changed).toEqual(['route'])
+      ids = ['latest', 'previous']
+      await vi.advanceTimersByTimeAsync(100)
+      expect(changed).toEqual(['route', 'route'])
+      expect(ctx.llm.catalog('route').catalog?.models.map(entry => entry.id)).toEqual(ids)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(changed).toHaveLength(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('shares one fetch between two routes on the same upstream', async () => {
     const { refresher } = setup()
     const fetchModels = vi.fn(async () => [model('a')])

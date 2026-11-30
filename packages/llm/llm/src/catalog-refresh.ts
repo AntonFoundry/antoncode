@@ -183,7 +183,7 @@ export class CatalogRefresher {
    * @param ctx - owning context, used for logging.
    * @param config - validated refresh configuration.
    */
-  constructor(ctx: Context, config: CatalogRefreshConfig) {
+  constructor(private readonly ctx: Context, config: CatalogRefreshConfig) {
     this.logger = ctx.logger
     this.refreshMs = resolveCatalogRefreshMs(config.catalogRefreshMs)
     this.timeoutMs = resolveCatalogTimeoutMs(config.catalogTimeoutMs)
@@ -279,6 +279,7 @@ export class CatalogRefresher {
   /**
    * Refresh every registered upstream, one after another. Sequential rather
    * than concurrent so a tick cannot burst dozens of simultaneous requests.
+   * Changed upstreams notify their registered routes through `llm/models-updated`.
    * @returns the upstreams whose refresh changed what readers see.
    */
   async refreshAll(): Promise<string[]> {
@@ -287,6 +288,9 @@ export class CatalogRefresher {
       const before = this.upstreams.get(upstream)?.catalog?.models
       const outcome = await this.refresh(upstream)
       if (outcome.models !== undefined && !sameModels(before, outcome.models)) changed.push(upstream)
+    }
+    for (const [route, upstream] of this.routes) {
+      if (changed.includes(upstream)) this.ctx.emit('llm/models-updated', route)
     }
     return changed
   }
@@ -409,12 +413,12 @@ export class CatalogRefresher {
     this.firstTick = setTimeout(() => {
       void this.refreshAll().catch(() => { /* failures are recorded per upstream */ })
     }, this.initialDelayMs)
-    this.firstTick.unref?.()
+    this.firstTick.unref()
     this.timer = setInterval(() => {
       void this.refreshAll().catch(() => { /* failures are recorded per upstream */ })
     }, this.refreshMs)
     // A refresh cadence must never keep a process alive on its own.
-    this.timer.unref?.()
+    this.timer.unref()
   }
 
   /** Stop the deferred and recurring ticks. */

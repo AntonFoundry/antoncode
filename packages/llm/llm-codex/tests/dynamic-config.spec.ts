@@ -318,6 +318,56 @@ describe('request-level dynamic profile', () => {
     })
   })
 
+  it('lists cached models in account order before configured fallback entries', async () => {
+    const dir = await home()
+    const codexDir = await codexHome(dir)
+    await writeFile(join(codexDir, 'models_cache.json'), JSON.stringify({
+      models: [
+        { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol', context_window: 500_000 },
+        { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', context_window: 272_000 },
+      ],
+    }))
+    const ctx = await boot(dir, {
+      providers: { codex: { codexHome: codexDir } },
+      models: [
+        { id: 'gpt-5.6-sol', name: 'Configured name', contextWindow: 300_000 },
+        { id: 'custom-model', name: 'Custom model' },
+      ],
+    })
+
+    expect((await ctx.llm.listModels('codex')).map(model => model.id))
+      .toEqual(['gpt-6.2-sol', 'gpt-5.6-sol', 'custom-model'])
+    await expect(ctx.llm.resolveModelInfo('codex', 'gpt-5.6-sol')).resolves.toMatchObject({
+      name: 'Configured name', context: { contextWindow: 300_000 },
+    })
+  })
+
+  it('notifies catalog consumers after the Codex cache changes and withdraws the source on unload', async () => {
+    const dir = await home()
+    const codexDir = await codexHome(dir)
+    const cachePath = join(codexDir, 'models_cache.json')
+    await writeFile(cachePath, JSON.stringify({ models: [{ slug: 'gpt-6.1-sol' }] }))
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime, { catalogInitialDelayMs: 300_000 })
+    const plugin = await ctx.plugin(LlmCodex, { providers: { codex: { codexHome: codexDir } } })
+    const changed: string[] = []
+    ctx.on('llm/models-updated', (provider) => { changed.push(provider) })
+
+    await ctx.llm.refreshModelCatalogs()
+    expect(changed).toEqual(['codex'])
+    await writeFile(cachePath, JSON.stringify({ models: [{ slug: 'gpt-6.2-sol' }] }))
+    await ctx.llm.refreshModelCatalogs()
+    expect(changed).toEqual(['codex', 'codex'])
+    expect((await ctx.llm.listModels('codex'))[0]?.id).toBe('gpt-6.2-sol')
+    await ctx.llm.refreshModelCatalogs()
+    expect(changed).toHaveLength(2)
+
+    await plugin.dispose()
+    expect(ctx.llm.catalog('codex').catalog).toBeUndefined()
+    expect(ctx.llm.listProviders()).toEqual([])
+  })
+
   it('refreshes once when the Codex backend rejects the cached token as expired', async () => {
     const dir = await home()
     const codexDir = await codexHome(dir, 'refresh-1')

@@ -1,5 +1,15 @@
 # Keyless replay keeps both recorded model routes in the replay catalog and
 # applies the same selection change before the second step as the live composition.
+- id: llm
+  config:
+    catalogInitialDelayMs: 300000
+
+- id: llm-codex
+  config:
+    codexHome: !!js dshHomePath('codex')
+    providers:
+      codex: {}
+
 - id: compaction-basic
   config:
     modelPolicies:

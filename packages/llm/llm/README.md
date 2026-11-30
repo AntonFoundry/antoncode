@@ -35,7 +35,7 @@ Any composition that calls a model provider — an agent loop, a session-title g
 
 ### Live model catalogs and the refresh cadence
 
-An adapter's own catalog is a build artifact: it is accurate on the packaging date and drifts as the vendor publishes and retires models. A provider route therefore registers a **catalog source** with `ctx.llm.registerModelCatalog(route, upstream, fetchModels)`, and the service refreshes every registered upstream on `catalogRefreshMs` (default one hour), plus one deferred refresh shortly after the first source registers.
+An adapter's own catalog is a build artifact: it is accurate on the packaging date and drifts as the vendor publishes and retires models. A provider route therefore registers a **catalog source** with `ctx.llm.registerModelCatalog(route, upstream, fetchModels)`, and the service refreshes every registered upstream on `catalogRefreshMs` (default one hour), plus one deferred refresh shortly after the first source registers. Scheduled and explicit refreshes emit `llm/models-updated` for routes whose listing changes, allowing open selectors to reload without reconnecting.
 
 Sources are keyed by **upstream**, not by route. Two routes that speak the same vendor — an API-key route and a subscription route — register the same upstream key and share a single fetched list, so one request answers both and a selector shows one identical set. `registerModelCatalog` returns a disposer and is fiber-owned like every other registration.
 

@@ -1,5 +1,16 @@
 # The test-only driver changes the selection captured for the second step so
 # headless emits its durable notice before the changed request.
+- id: llm
+  config:
+    # The driver owns explicit refreshes; the cadence starts after the test deadline.
+    catalogInitialDelayMs: 300000
+
+- id: llm-codex
+  config:
+    codexHome: !!js dshHomePath('codex')
+    providers:
+      codex: {}
+
 - id: compaction-basic
   config:
     modelPolicies:

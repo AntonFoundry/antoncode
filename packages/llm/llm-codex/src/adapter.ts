@@ -280,32 +280,33 @@ async function discoverModels(codexHome: string): Promise<CodexCatalogModel[]> {
   return []
 }
 
-/** Keep configured model facts, enriching missing capacity and reasoning data from Codex's live catalog cache. */
+/** Keep account ordering and configured model facts; append configured-only fallback entries. */
 function mergeModels(catalog: readonly CodexCatalogModel[], discovered: readonly CodexCatalogModel[]): CodexCatalogModel[] {
-  const known = new Set(catalog.map(model => model.id))
   const byId = new Map(discovered.map(model => [model.id, model]))
+  const configured = catalog.map((model) => {
+    const live = byId.get(model.id)
+    if (live === undefined) return model
+    return {
+      ...live,
+      ...model,
+      ...(model.contextWindow === undefined && live.contextWindow !== undefined
+        ? { contextWindow: live.contextWindow }
+        : {}),
+      ...(model.reasoningEfforts === undefined && live.reasoningEfforts !== undefined
+        ? { reasoningEfforts: live.reasoningEfforts }
+        : {}),
+      ...(model.defaultReasoningEffort === undefined && live.defaultReasoningEffort !== undefined
+        ? { defaultReasoningEffort: live.defaultReasoningEffort }
+        : {}),
+      ...(model.reasoningEffortDescriptions === undefined && live.reasoningEffortDescriptions !== undefined
+        ? { reasoningEffortDescriptions: live.reasoningEffortDescriptions }
+        : {}),
+    }
+  })
+  const configuredById = new Map(configured.map(model => [model.id, model]))
   return [
-    ...catalog.map((model) => {
-      const live = byId.get(model.id)
-      if (live === undefined) return model
-      return {
-        ...live,
-        ...model,
-        ...(model.contextWindow === undefined && live.contextWindow !== undefined
-          ? { contextWindow: live.contextWindow }
-          : {}),
-        ...(model.reasoningEfforts === undefined && live.reasoningEfforts !== undefined
-          ? { reasoningEfforts: live.reasoningEfforts }
-          : {}),
-        ...(model.defaultReasoningEffort === undefined && live.defaultReasoningEffort !== undefined
-          ? { defaultReasoningEffort: live.defaultReasoningEffort }
-          : {}),
-        ...(model.reasoningEffortDescriptions === undefined && live.reasoningEffortDescriptions !== undefined
-          ? { reasoningEffortDescriptions: live.reasoningEffortDescriptions }
-          : {}),
-      }
-    }),
-    ...discovered.filter(model => !known.has(model.id)),
+    ...discovered.map(model => configuredById.get(model.id) ?? model),
+    ...configured.filter(model => !byId.has(model.id)),
   ]
 }
 
