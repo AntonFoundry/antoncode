@@ -2,10 +2,19 @@
   "initial": [
     {
       "name": "anton_restart",
-      "description": "Restart the agent runtime service so freshly deployed code takes effect. Call this ONLY after a build/deploy step completed (e.g. a plugin or bundle was rebuilt), never mid-task: it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per deployment.",
+      "description": "Restart the agent runtime service so freshly rebuilt code takes effect. Call this ONLY after a build step completed (e.g. a plugin or bundle was rebuilt), never mid-task: once it runs it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per rebuild. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the restart is queued behind them and this call returns status \"waiting\" with what it waits on, without restarting yet. The restart then runs by itself when they finish, or gives up after wait_seconds (default 600) and notifies the user. After a \"waiting\" result, finish your turn and stop your own background jobs so it can proceed; do not call again. `force` restarts now and kills the running work: use it only when the user explicitly says so.",
       "parameters": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Proceed now even though other turns, subagents or background jobs are running, killing them. Only when the user explicitly said to force it."
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "How long the bridge keeps the change queued behind running work, in seconds (default 600). 0 refuses instead of queueing."
+          }
+        }
       }
     },
     {
@@ -26,10 +35,19 @@
     },
     {
       "name": "anton_stop",
-      "description": "Shut down the agent runtime service. WARNING: you ARE that process — calling this ends your current turn and conversation immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task.",
+      "description": "Shut down the agent runtime service. WARNING: you ARE that process — once it runs, your current turn and conversation end immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the stop is queued behind them and this call returns status \"waiting\" with what it waits on; it then runs by itself when they finish, or gives up after wait_seconds (default 600). `force` proceeds over running work and kills it: use it only when the user explicitly says so.",
       "parameters": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Proceed now even though other turns, subagents or background jobs are running, killing them. Only when the user explicitly said to force it."
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "How long the bridge keeps the change queued behind running work, in seconds (default 600). 0 refuses instead of queueing."
+          }
+        }
       }
     },
     {
@@ -988,10 +1006,19 @@
     [
       {
         "name": "anton_restart",
-        "description": "Restart the agent runtime service so freshly deployed code takes effect. Call this ONLY after a build/deploy step completed (e.g. a plugin or bundle was rebuilt), never mid-task: it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per deployment.",
+        "description": "Restart the agent runtime service so freshly rebuilt code takes effect. Call this ONLY after a build step completed (e.g. a plugin or bundle was rebuilt), never mid-task: once it runs it terminates this very process, so the CURRENT turn ends immediately and the user starts a new conversation on the restarted app. Do not call it speculatively or more than once per rebuild. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the restart is queued behind them and this call returns status \"waiting\" with what it waits on, without restarting yet. The restart then runs by itself when they finish, or gives up after wait_seconds (default 600) and notifies the user. After a \"waiting\" result, finish your turn and stop your own background jobs so it can proceed; do not call again. `force` restarts now and kills the running work: use it only when the user explicitly says so.",
         "parameters": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "force": {
+              "type": "boolean",
+              "description": "Proceed now even though other turns, subagents or background jobs are running, killing them. Only when the user explicitly said to force it."
+            },
+            "wait_seconds": {
+              "type": "number",
+              "description": "How long the bridge keeps the change queued behind running work, in seconds (default 600). 0 refuses instead of queueing."
+            }
+          }
         }
       },
       {
@@ -1012,10 +1039,19 @@
       },
       {
         "name": "anton_stop",
-        "description": "Shut down the agent runtime service. WARNING: you ARE that process — calling this ends your current turn and conversation immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task.",
+        "description": "Shut down the agent runtime service. WARNING: you ARE that process — once it runs, your current turn and conversation end immediately, and the user brings the app back from its control surface. Call it ONLY when the user explicitly asks to stop or quit the application, never mid-task. It never kills other running work: if turns, subagents or background jobs are running in any workspace (your own background jobs included), the stop is queued behind them and this call returns status \"waiting\" with what it waits on; it then runs by itself when they finish, or gives up after wait_seconds (default 600). `force` proceeds over running work and kills it: use it only when the user explicitly says so.",
         "parameters": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "force": {
+              "type": "boolean",
+              "description": "Proceed now even though other turns, subagents or background jobs are running, killing them. Only when the user explicitly said to force it."
+            },
+            "wait_seconds": {
+              "type": "number",
+              "description": "How long the bridge keeps the change queued behind running work, in seconds (default 600). 0 refuses instead of queueing."
+            }
+          }
         }
       },
       {

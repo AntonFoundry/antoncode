@@ -1,5 +1,13 @@
 # The test-only driver changes the selection captured for the second step so
 # headless emits its durable notice before the changed request.
+- id: compaction-basic
+  config:
+    modelPolicies:
+      - provider: deepseek-official
+        model: deepseek-v4-pro
+        # An unusable pressure budget must not prevent model selection.
+        headroomTokens: 1000000
+
 - insert:
     - id: model-switch-driver
       name: './model-switch-driver.mjs'

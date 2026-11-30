@@ -1674,10 +1674,10 @@ describe('default one-shot summarizer', () => {
   })
 })
 
-describe('model-switch pressure', () => {
-  function request(ctx: Context, session: Session, config: LlmCallConfig, signal = SIGNAL) {
+describe('model selection preserves history', () => {
+  function request(ctx: Context, session: Session, config: LlmCallConfig) {
     return agentEvents(ctx, agent(session, MODEL)).waterfall(
-      'agent/request', { turn: 5, step: 1, signal }, () => Promise.resolve(config),
+      'agent/request', { turn: 5, step: 1, signal: SIGNAL }, () => Promise.resolve(config),
     )
   }
 
@@ -1699,213 +1699,71 @@ describe('model-switch pressure', () => {
     return { ctx, adapter, compact }
   }
 
-  it('checks the newly routed window and summarizes with the previous model before returning it', async () => {
-    const { ctx, adapter } = harness()
-    const session = conversation(4, 'fixture '.repeat(80))
-    const previous = session.requestHeader()
-    const selected = { provider: 'small', model: 'small' }
-    const before = ctx.tokenMeter.measure(session).totalTokens
-    expect(before).toBeGreaterThan(1_000)
-    ctx.on('agent/request', async (_payload, next) => ({ ...await next(), ...selected }))
-
-    await expect(request(ctx, session, { provider: MODEL, model: MODEL })).resolves.toEqual(selected)
-
-    expect(adapter.lastOptions).toMatchObject({ provider: MODEL, model: MODEL, purpose: 'compaction' })
-    expect(ctx.tokenMeter.measure(session, { config: selected }).totalTokens).toBeLessThan(500)
-    expect(session.requestHeader()).toEqual(previous)
-    expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary'))
-      .toHaveLength(1)
-  })
-
-  it('uses the proposed output reservation and the destination retention policy', async () => {
-    const { ctx, adapter } = harness({
-      modelPolicies: [{ provider: 'small', model: 'small', retainTokens: 0 }],
-    })
-    const session = conversation(2)
-    expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(500)
-    await request(ctx, session, { provider: 'small', model: 'small', maxTokens: 700 })
-    expect(adapter.lastOptions).toBeDefined()
-    expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(300)
-  })
-
-  it.each([false, true])('requires a valid small-window policy even for short history (override: %s)', async (override) => {
-    const { ctx, adapter } = harness({
-      headroomTokens: 65_536, maxTokens: 65_536,
-      modelPolicies: override ? [{ provider: '64k', model: '64k', headroomTokens: 4_096, maxTokens: 4_096 }] : [],
-    })
-    ctx.llm.registerAdapter(['64k'], new ContextAdapter(65_536))
-    const session = conversation(1, 'short')
-    const previous = session.requestHeader()
-    const selected = { provider: '64k', model: '64k', maxTokens: 4_096 }
-    const switching = request(ctx, session, selected)
-    if (override) await expect(switching).resolves.toEqual(selected)
-    else await expect(switching).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
-    expect(session.requestHeader()).toEqual(previous)
-    expect(adapter.lastOptions).toBeUndefined()
-  })
-
-  it('repeatedly summarizes on the previous route until destination pressure is below threshold', async () => {
-    const { ctx, adapter } = harness()
-    const first = new ScriptedAdapter([{ type: 'text', text: 'm'.repeat(1_600) }])
-    const calls = vi.spyOn(adapter, 'stream').mockImplementationOnce(options => first.stream(options))
-    const session = conversation(4, 'fixture '.repeat(80))
-    const previous = session.requestHeader()
-    const selected = { provider: 'small', model: 'small' }
-
-    await expect(request(ctx, session, selected)).resolves.toEqual(selected)
-
-    expect(calls).toHaveBeenCalledTimes(2)
-    for (const [options] of calls.mock.calls) expect(options).toMatchObject({ provider: MODEL, model: MODEL })
-    expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(2)
-    expect(ctx.tokenMeter.measure(session, { config: selected }).totalTokens).toBeLessThan(500)
-    expect(session.requestHeader()).toEqual(previous)
-  })
-
-  it.each(['summary error', 'non-shrinking summary', 'cancellation'] as const)(
-    'keeps the first checkpoint and permits retry after a second-attempt %s',
-    async (failure) => {
-      const { ctx, adapter } = harness()
-      const first = new ScriptedAdapter([{ type: 'text', text: 'm'.repeat(1_600) }])
-      const second = failure === 'non-shrinking summary' ? first : new ScriptedAdapter([], {
-        kind: 'error', failure: { code: 'AUTH', message: 'summary credentials expired' },
+  it.each(['RATE_LIMIT', 'QUOTA', 'AUTH', undefined])(
+    'leaves history intact when the previous route failed with %s',
+    async (code) => {
+      const { ctx, adapter, compact } = harness({}, {
+        kind: 'error', failure: { code: 'RATE_LIMIT', message: 'previous provider unavailable' },
       })
-      const controller = new AbortController()
-      const cancelled = new Error('cancel second summary')
-      vi.spyOn(adapter, 'stream')
-        .mockImplementationOnce(options => first.stream(options))
-        .mockImplementationOnce((options) => {
-          if (failure === 'cancellation') controller.abort(cancelled)
-          return second.stream(options)
-        })
       const session = conversation(4, 'fixture '.repeat(80))
-      const previous = session.requestHeader()
+      if (code !== undefined) {
+        session.append('assistant/attempt', {
+          turn: 5, step: 1, stream: [{ type: 'chunk', time: 1, chunk: {
+            type: 'finish', reason: { kind: 'error', failure: { code, message: 'previous provider unavailable' } },
+          } }],
+        })
+      }
+      const before = session.snapshotEvents()
+      const messages = session.deriveMessages()
+      const compactRegion = vi.spyOn(compact, 'compactRegion')
+      const resolveModelInfo = vi.spyOn(ctx.llm, 'resolveModelInfo')
       const selected = { provider: 'small', model: 'small' }
+      expect(ctx.tokenMeter.measure(session).totalTokens).toBeGreaterThan(1_000)
+      ctx.on('agent/request', async (_payload, next) => ({ ...await next(), ...selected }))
 
-      const switching = request(ctx, session, selected, controller.signal)
-      if (failure === 'cancellation') await expect(switching).rejects.toBe(cancelled)
-      else await expect(switching).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
+      await expect(request(ctx, session, { provider: MODEL, model: MODEL })).resolves.toEqual(selected)
 
-      expect(session.requestHeader()).toEqual(previous)
-      expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(1)
-      expect(session.snapshotEvents().filter(event => event.type === 'compaction/start')).toHaveLength(2)
-      expect(session.snapshotEvents().filter(event => event.type === 'compaction/end')).toHaveLength(2)
-      expect(session.deriveMessages().some(message => message.source.kind === 'compact-checkpoint')).toBe(true)
-      await expect(request(ctx, session, selected)).resolves.toEqual(selected)
-      expect(ctx.tokenMeter.measure(session, { config: selected }).totalTokens).toBeLessThan(500)
+      expect(session.snapshotEvents()).toEqual(before)
+      expect(session.deriveMessages()).toEqual(messages)
+      expect(compactRegion).not.toHaveBeenCalled()
+      expect(resolveModelInfo).not.toHaveBeenCalled()
+      expect(adapter.lastOptions).toBeUndefined()
     },
   )
 
-  it('stops after the destination retry budget while retaining completed checkpoints', async () => {
-    const { ctx, adapter } = harness({ compactionRetries: 2 })
-    const calls = vi.spyOn(adapter, 'stream')
-    for (const length of [1_600, 1_500, 1_400]) {
-      const summary = new ScriptedAdapter([{ type: 'text', text: 'm'.repeat(length) }])
-      calls.mockImplementationOnce(options => summary.stream(options))
-    }
+  it('does not apply pressure configuration or summary targets during selection', async () => {
+    const { ctx, adapter } = harness({
+      headroomTokens: 65_536, maxTokens: 65_536,
+      summarizationProvider: 'missing', summarizationModel: 'missing',
+    })
+    const session = conversation(1, 'short')
+    const before = session.snapshotEvents()
+    const selected = { provider: 'small', model: 'small', maxTokens: 4_096 }
+
+    await expect(request(ctx, session, selected)).resolves.toEqual(selected)
+
+    expect(session.snapshotEvents()).toEqual(before)
+    expect(adapter.lastOptions).toBeUndefined()
+  })
+
+  it('manages pressure on the committed destination without calling the previous provider', async () => {
+    const { ctx, adapter, compact } = harness()
+    const destination = new ScriptedAdapter([{ type: 'text', text: 'checkpoint' }])
+    vi.spyOn(destination, 'resolveModel').mockResolvedValue({
+      provider: 'destination', id: 'destination', name: 'destination', context: { contextWindow: 1_000 },
+    })
+    ctx.llm.registerAdapter(['destination'], destination)
     const session = conversation(4, 'fixture '.repeat(80))
-    const previous = session.requestHeader()
-    const switching = request(ctx, session, { provider: 'small', model: 'small' })
+    const selected = { provider: 'destination', model: 'destination' }
+    await request(ctx, session, selected)
+    session.append('request/header', { header: { config: selected }, reason: 'change' })
 
-    await expect(switching).rejects.toThrow('still above threshold after 3 compaction attempts')
+    await compact.compactIfNeeded(agent(session, MODEL), 'pressure', SIGNAL, selected)
 
-    expect(calls).toHaveBeenCalledTimes(3)
-    expect(session.requestHeader()).toEqual(previous)
-    expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(3)
-    expect(session.snapshotEvents().filter(event => event.type === 'compaction/end')).toHaveLength(3)
-  })
-
-  it('retains an explicit summary target when switching models', async () => {
-    const { ctx, adapter } = harness({ summarizationProvider: 'summary', summarizationModel: 'summary' })
-    ctx.llm.registerAdapter(['summary'], adapter)
-    const session = conversation(4)
-    await request(ctx, session, { provider: 'small', model: 'small' })
-    expect(adapter.lastOptions).toMatchObject({ provider: 'summary', model: 'summary' })
-  })
-
-  it('skips initial, incomplete, unchanged, below-threshold, disabled and already cancelled requests', async () => {
-    const { ctx, adapter } = harness()
-    const selected = { provider: 'small', model: 'small' }
-    await request(ctx, Session.create(SessionId('initial-switch')), selected)
-    await request(ctx, conversation(4), { provider: MODEL, model: MODEL })
-    for (const config of [{ provider: '', model: 'small' }, { provider: 'small', model: '' }]) {
-      await expect(request(ctx, conversation(4), config)).resolves.toEqual(config)
-    }
-    await request(ctx, conversation(1), selected)
-    await request(ctx, conversation(4), selected, AbortSignal.abort('cancelled'))
     expect(adapter.lastOptions).toBeUndefined()
-    const disabled = harness({ auto: false })
-    await request(disabled.ctx, conversation(4), selected)
-    expect(disabled.adapter.lastOptions).toBeUndefined()
-  })
-
-  it('rejects a failed summary without committing the destination model', async () => {
-    const { ctx } = harness({}, {
-      kind: 'error', failure: { code: 'AUTH', message: 'summary credentials expired' },
-    })
-    const session = conversation(4)
-    const previous = session.requestHeader()
-    const nodes = [...session.surface.nodes]
-    const switching = request(ctx, session, { provider: 'small', model: 'small' })
-    await expect(switching).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
-    await expect(switching).rejects.toThrow('summary credentials expired')
-    expect(session.requestHeader()).toEqual(previous)
-    expect(session.surface.nodes).toEqual(nodes)
-    expect(session.snapshotEvents().at(-1)).toMatchObject({
-      type: 'compaction/end', data: { error: 'summary credentials expired' },
-    })
-  })
-
-  it('rejects an oversized indivisible tail instead of accepting the switch', async () => {
-    const { ctx } = harness()
-    const session = conversation(1, 'large '.repeat(800))
-    await expect(request(ctx, session, { provider: 'small', model: 'small' }))
-      .rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
-    expect(session.requestHeader()?.config.provider).toBe(MODEL)
-  })
-
-  it('rejects pressure with no compactable span before making a summary call', async () => {
-    const { ctx, adapter } = harness()
-    const session = Session.create(SessionId('indivisible-switch'))
-    session.append('request/header', { header: { config: { provider: MODEL, model: MODEL } }, reason: 'initial' })
-    session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'large '.repeat(800) }], source: { kind: 'user' },
-    }), { surfaceOp: 'append' })
-    const switching = request(ctx, session, { provider: 'small', model: 'small' })
-    await expect(switching).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
-    await expect(switching).rejects.toThrow('no safe compaction range')
-    expect(adapter.lastOptions).toBeUndefined()
-  })
-
-  it('reports a non-Error capacity failure without changing the route', async () => {
-    const { ctx } = harness()
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockRejectedValueOnce('capacity lookup unavailable')
-    const session = conversation(4)
-    const switching = request(ctx, session, { provider: 'small', model: 'small' })
-    await expect(switching).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
-    await expect(switching).rejects.toThrow('capacity lookup unavailable')
-    expect(session.requestHeader()?.config.provider).toBe(MODEL)
-  })
-
-  it('preserves cancellation while resolving the destination capacity', async () => {
-    const { ctx, adapter } = harness()
-    const controller = new AbortController()
-    const cancelled = new Error('cancel destination check')
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementationOnce(async () => {
-      controller.abort(cancelled)
-      throw cancelled
-    })
-    await expect(request(ctx, conversation(4), { provider: 'small', model: 'small' }, controller.signal))
-      .rejects.toBe(cancelled)
-    expect(adapter.lastOptions).toBeUndefined()
-  })
-
-  it('removes the switch check when the contributing plugin is unloaded', async () => {
-    const ctx = createContext()
-    onTestFinished(() => ctx.fiber.dispose())
-    const fiber = await ctx.plugin(BasicCompactionEngine, { headroomTokens: 0, maxTokens: 32 })
-    await fiber.dispose()
-    const selected = { provider: 'missing', model: 'missing' }
-    await expect(request(ctx, conversation(4), selected)).resolves.toEqual(selected)
+    expect(destination.lastOptions).toMatchObject({ ...selected, purpose: 'compaction' })
+    expect(session.snapshotEvents().find(event => event.type === 'compaction/summary')?.data)
+      .toMatchObject(selected)
   })
 })
 

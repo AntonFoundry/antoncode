@@ -9,7 +9,7 @@ import z from '@deepseek-ai/schemastery'
 import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig, Message } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -161,9 +161,8 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /**
-   * Register request-stage pressure, model-switch pressure, and request-overflow
-   * recovery. Request-prepared and overflow listeners dispatch through `compactIfNeeded`;
-   * model switches price the proposed header directly. All summaries use `summarize`.
+   * Register request-stage pressure and request-overflow recovery through
+   * `compactIfNeeded`. Model selection does not compact or replace history.
    */
   private _registerAutomaticCompaction(): void {
     const { ctx } = this
@@ -195,31 +194,6 @@ export class BasicCompactionEngine extends CompactionEngine {
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') this.overflowRetries.delete(agent)
     })
-
-    // Prepend wraps routing listeners: await their final selection while the
-    // committed header still identifies the model that can summarize the history.
-    ctx.on('agent/request', async ({ agent, signal, routeRecovery }, next) => {
-      const config = await next()
-      if (routeRecovery === true) return config
-      const previous = agent.session.requestHeader()
-      if (signal.aborted || previous === undefined || config.provider === '' || config.model === ''
-        || (previous.config.provider === config.provider && previous.config.model === config.model)) return config
-      try {
-        const header = { ...previous, config }
-        const result = await this.compactPressure(agent, header, signal, true)
-        if (result !== null) logResult(result, 'model switch')
-      } catch (error: unknown) {
-        signal.throwIfAborted()
-        const message = error instanceof Error ? error.message : String(error)
-        throw new LlmError(
-          `Cannot switch to ${config.provider}/${config.model}: context compaction failed: ${message}. `
-          + 'The previous request model is preserved; retry or select a model with a larger context window.',
-          'MODEL_SWITCH_COMPACTION_FAILED',
-          { cause: error },
-        )
-      }
-      return config
-    }, { prepend: true })
 
     // A successful response starts a fresh overflow-recovery sequence even
     // when tool calls continue the same turn into another request.
@@ -322,13 +296,13 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (durable === undefined || routedTarget(agent.session) === undefined) return null
     switch (trigger) {
       case 'pressure': {
-        if (preparedTarget === undefined) return this.compactPressure(agent, durable, signal, false)
+        if (preparedTarget === undefined) return this.compactPressure(agent, durable, signal)
         // Request-stage pressure prices the route the prepared request will use.
         const { provider, model, contextWindow, messages } = preparedTarget
         const header = durable.config.provider === provider && durable.config.model === model
           ? durable
           : { ...durable, config: { ...durable.config, provider, model } }
-        return this.compactPressure(agent, header, signal, false, {
+        return this.compactPressure(agent, header, signal, {
           ...(contextWindow === undefined ? {} : { contextWindow }),
           ...(messages === undefined ? {} : { messages }),
         })
@@ -356,15 +330,13 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /**
-   * Price the proposed header; switch checks require history below its threshold.
-   * Request-stage pressure also prices prepared messages not yet durable on the
-   * surface, and may supply the prepared route's capacity.
+   * Price request-stage pressure, including prepared messages not yet durable
+   * on the surface and the prepared route's capacity when supplied.
    */
   private async compactPressure(
     agent: Agent,
     header: EpochHeader,
     signal: AbortSignal,
-    requireBelowThreshold: boolean,
     pending?: { readonly contextWindow?: number; readonly messages?: readonly Message[] },
   ): Promise<CompactionResult | null> {
     const target = header.config
@@ -420,7 +392,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
       if (range === null) {
-        if (result === null && !requireBelowThreshold) return null
+        if (result === null) return null
         throw new Error(
           'no safe compaction range can reduce context below threshold '
           + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
