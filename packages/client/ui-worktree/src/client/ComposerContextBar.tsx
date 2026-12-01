@@ -75,9 +75,8 @@ function worktreeDisplayName(record: { path: string; alias?: string }): string {
 /** The preference id a stored (or effective-default) mode selects in the menu. */
 function selectedModeId(
   pref: WorktreeModePrefView | undefined,
-  locked: boolean,
 ): string {
-  if (pref === undefined) return locked === true ? 'checkout' : 'new'
+  if (pref === undefined) return 'checkout'
   if (pref.mode === 'reuse') return `reuse:${pref.worktreeId}`
   return pref.mode
 }
@@ -124,8 +123,8 @@ export function ComposerContextBar(
   useEffect(() => { refresh() }, [refresh])
 
   const repo = useMemo(
-    () => (cwd === undefined ? undefined : (resolveRepo(cwd, prefs) ?? { key: cwd, pref: undefined })),
-    [cwd, prefs],
+    () => (cwd === undefined ? undefined : (resolveRepo(cwd, prefs, byRepo) ?? { key: cwd, pref: undefined })),
+    [cwd, prefs, byRepo],
   )
   // The worktree record this session's cwd runs in, when any: it labels the
   // trigger with the location fact, never with the next-session preference.
@@ -157,10 +156,7 @@ export function ComposerContextBar(
     setBaseOpen(false)
     /* v8 ignore next -- the picker mounts only for repositories, so a non-repo choose cannot arrive. */
     if (repo === undefined) return
-    // Storing a base never changes the mode: a stored preference is kept as-is,
-    // and an unstored one keeps the effective default (fresh worktree per
-    // session) instead of writing an explicit checkout as a side effect.
-    const next = { ...(repo.pref ?? { mode: 'new' as const }), base: id }
+    const next = { ...(repo.pref ?? { mode: 'checkout' as const }), base: id }
     void setMode(repo.key, next).catch(() => {})
   }
 
@@ -212,7 +208,7 @@ export function ComposerContextBar(
       <Menu
         open={selectOpen}
         items={selectItems}
-        selectedId={selectedModeId(repo?.pref, locked)}
+        selectedId={selectedModeId(repo?.pref)}
         onSelect={chooseMode}
         onClose={() => { setSelectOpen(false) }}
         side="top"

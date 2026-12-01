@@ -7,6 +7,7 @@
 
 import type { WorktreeModePrefView } from '@deepseek-ai/dsh-api-workspace-controller/worktree-types'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { workspaceRepositoryPath } from '@deepseek-ai/dsh-util-workspace-path'
 
 /**
  * Select the worktree directory basename used to prefix Session labels.
@@ -18,25 +19,17 @@ export function worktreeName(path: string): string {
 }
 
 /**
- * The governing repository entry for a cwd: the exact key, or the longest
- * recorded key containing the path as a child (`repo/…`) or in the worktree
- * sibling layout (`repo.…`). Mirrors the runtime's resolution so the control
- * and the New Session flow agree.
- * @param path - Working directory to match without normalizing separators or case.
+ * The governing repository preference for a checkout or registered worktree directory.
+ * @param path - Working directory; separators normalize for matching, case is preserved.
  * @param prefs - Recorded repository paths and their new-session preferences.
- * @returns Exact repository match first, otherwise the longest slash-child or dot-sibling match;
- * undefined when no recorded key governs the path.
+ * @param byRepo - Registered worktrees grouped by repository.
+ * @returns The owning repository and its optional stored preference, or undefined when no root matches.
  */
 export function resolveRepo(
   path: string,
   prefs: WorkspaceSnapshot['worktrees']['prefs'],
-): { key: string; pref: WorktreeModePrefView } | undefined {
-  const direct = Object.entries(prefs).find(([repo]) => repo === path)
-  if (direct !== undefined) return { key: direct[0], pref: direct[1] }
-  let best: { key: string; pref: WorktreeModePrefView } | undefined
-  for (const [repo, pref] of Object.entries(prefs)) {
-    const contained = path.startsWith(`${repo}/`) || path.startsWith(`${repo}.`)
-    if (contained && (best === undefined || repo.length > best.key.length)) best = { key: repo, pref }
-  }
-  return best
+  byRepo: WorkspaceSnapshot['worktrees']['byRepo'],
+): { key: string; pref: WorktreeModePrefView | undefined } | undefined {
+  const key = workspaceRepositoryPath(path, [...Object.keys(prefs), ...Object.keys(byRepo)], Object.values(byRepo).flat())
+  return key === undefined ? undefined : { key, pref: prefs[key] }
 }

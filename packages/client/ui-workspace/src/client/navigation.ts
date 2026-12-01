@@ -19,6 +19,7 @@ import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { WorktreeModePrefView } from '@deepseek-ai/dsh-api-workspace-controller/worktree-types'
+import { workspaceRepositoryPath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { DraftInitializationOptions } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -365,7 +366,13 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       this.clearMain()
       return
     }
-    const landing = workspaceId === undefined ? await this.worktreeTarget(target, workspace) : workspaceId
+    let landing: WorkspaceId
+    try {
+      landing = workspaceId === undefined ? await this.worktreeTarget(target, workspace) : workspaceId
+    } catch (reason: unknown) {
+      if (!this.lifetime.signal.aborted) this.notify({ kind: 'createFailed', message: creationFailureMessage(reason) })
+      throw reason
+    }
     const opening = this.openWorkspace(landing, initializeDraft ? (id) => {
       const binding = this.sessions.binding(id)
       if (binding === undefined) this.draftPreparationFailed()
@@ -378,9 +385,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const workspace = snapshot.items.find(item => item.workspaceId === target)
     if (workspace === undefined) return target
     const prefs = snapshot.worktrees.prefs
-    const repoKey = Object.keys(prefs)
-      .filter(path => workspace.path === path || workspace.path.startsWith(`${path}/`) || workspace.path.startsWith(`${path}.`))
-      .sort((left, right) => right.length - left.length)[0]
+    const repoKey = workspaceRepositoryPath(workspace.path,
+      [...Object.keys(prefs), ...Object.keys(snapshot.worktrees.byRepo)], Object.values(snapshot.worktrees.byRepo).flat())
     const pref: WorktreeModePrefView | undefined = repoKey === undefined ? undefined : prefs[repoKey]
     if (pref?.mode === 'reuse') {
       const record = Object.values(snapshot.worktrees.byRepo).flat()
@@ -392,22 +398,14 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       await this.workspaces.setWorktreePref(repoKey ?? workspace.path, { mode: 'checkout' })
       return target
     }
-    if (pref?.mode === 'checkout') return target
-    if (pref === undefined) {
-      try { await this.workspaces.worktreeStatus(workspace.path) }
-      catch { return target }
-    }
-    try {
-      const record = await this.workspaces.createWorktree({
-        repoPath: workspace.path,
-        ...(pref?.base === undefined ? {} : { base: pref.base }),
-      })
-      const created = await this.workspaces.create({ path: record.path })
-      return created.workspaceId
-    } catch (reason: unknown) {
-      console.warn('new worktree session failed; connecting the checkout:', reason)
-      return target
-    }
+    if (pref === undefined || pref.mode === 'checkout') return target
+    const record = await this.workspaces.createWorktree({
+      repoPath: repoKey ?? workspace.path,
+      ...(pref.base === undefined ? {} : { base: pref.base }),
+    })
+    if (record.workspaceId !== undefined) return record.workspaceId
+    const created = await this.workspaces.create({ path: record.path })
+    return created.workspaceId
   }
 
   private prepareDraft(binding: SessionBinding, options: DraftInitializationOptions): void {

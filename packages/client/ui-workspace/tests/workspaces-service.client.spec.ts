@@ -737,7 +737,8 @@ describe('UiWorkspaceService', () => {
   })
 
   it('reports a refused explicit Session creation through the Workspace notice', async () => {
-    const b = bench({ workspaces: workspaceState([workspace('a')]), sessions: sessionState() })
+    const b = bench({ workspaces: workspaceState([workspace('a', [sid('current')])]) })
+    b.uiWorkspace.openSession(sid('current'))
     // Startup restoration creates its own Session first and stays quiet on failure (pinned above).
     await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledOnce() })
     b.sessions.retain.mockClear()
@@ -843,6 +844,83 @@ describe('UiWorkspaceService', () => {
     expect(b.workspaces.createWorktree).not.toHaveBeenCalled()
     expect(b.workspaces.worktreeStatus).not.toHaveBeenCalled()
     expect(b.workspaces.setWorktreePref).not.toHaveBeenCalled()
+  })
+
+  it('keeps new Sessions in the selected Workspace without an explicit worktree preference', async () => {
+    const b = bench({ workspaces: workspaceState([workspace('a')]), sessions: sessionState() })
+    b.uiWorkspace.startSession()
+    await vi.waitFor(() => { expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a') }) })
+    expect(b.workspaces.createWorktree).not.toHaveBeenCalled()
+    expect(b.workspaces.worktreeStatus).not.toHaveBeenCalled()
+    expect(b.workspaces.setWorktreePref).not.toHaveBeenCalled()
+  })
+
+  it('honors a new-worktree preference from a managed worktree and uses its registered Workspace', async () => {
+    const source = { ...workspace('a'), path: '/managed/repository/previous' }
+    const record = {
+      worktreeId: 'wt-previous' as never, repoPath: '/repo', path: source.path,
+      branch: 'agent/previous', base: 'HEAD', workspaceId: source.workspaceId, createdAt: source.createdAt,
+    }
+    const state = workspaceState([source, workspace('isolated')])
+    const b = bench({
+      workspaces: { ...state, worktrees: { ...state.worktrees, byRepo: { '/repo': [record] }, prefs: { '/repo': { mode: 'new', base: 'HEAD' } } } },
+      configureWorkspaces: (workspaces) => {
+        workspaces.createWorktree.mockResolvedValue({
+          ...record, worktreeId: 'wt-new' as never, path: '/managed/repository/new', workspaceId: wid('isolated'),
+        })
+      },
+    })
+    b.uiWorkspace.openSession(sid('previous'))
+    b.sessions.list.set(sessionState([summary('previous', { cwd: source.path })]))
+    b.workspaces.list.update(value => ({
+      ...value, items: value.items.map(item => item.workspaceId === source.workspaceId ? { ...item, sessionIds: [sid('previous')] } : item),
+    }))
+    b.uiWorkspace.startSession()
+    await vi.waitFor(() => { expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('isolated') }) })
+    expect(b.workspaces.createWorktree).toHaveBeenCalledExactlyOnceWith({ repoPath: '/repo', base: 'HEAD' })
+  })
+
+  it('reports failed worktree creation without opening a Session in the shared checkout', async () => {
+    const state = workspaceState([workspace('a', [sid('current')])])
+    const b = bench({ workspaces: { ...state, worktrees: { ...state.worktrees, prefs: { '/w/a': { mode: 'new' } } } } })
+    b.uiWorkspace.openSession(sid('current'))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    b.uiWorkspace.startSession()
+    await vi.waitFor(() => { expect(b.notify).toHaveBeenCalledWith({ kind: 'createFailed', message: 'no git repository' }) })
+    expect(b.sessions.create).not.toHaveBeenCalled()
+    expect(b.workspaces.setWorktreePref).not.toHaveBeenCalled()
+    expect(warning).toHaveBeenCalledWith('new session failed:', expect.any(Error))
+  })
+
+  it('does not inherit a parent repository preference for a registered nested repository', async () => {
+    const item = { ...workspace('nested', [sid('current')]), path: '/repo/nested' }
+    const state = workspaceState([item])
+    const b = bench({
+      workspaces: {
+        ...state,
+        worktrees: { ...state.worktrees, byRepo: { '/repo/nested': [] }, prefs: { '/repo': { mode: 'new' } } },
+      },
+    })
+    b.uiWorkspace.openSession(sid('current'))
+    b.uiWorkspace.startSession()
+    await vi.waitFor(() => { expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('nested') }) })
+    expect(b.workspaces.createWorktree).not.toHaveBeenCalled()
+  })
+
+  it('suppresses a failed worktree notice after its UI owner is disposed', async () => {
+    const state = workspaceState([workspace('a', [sid('current')])])
+    const b = bench({ workspaces: { ...state, worktrees: { ...state.worktrees, prefs: { '/w/a': { mode: 'new' } } } } })
+    const creating = Promise.withResolvers<Awaited<ReturnType<IWorkspaces['createWorktree']>>>()
+    b.workspaces.createWorktree.mockReturnValue(creating.promise)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    b.uiWorkspace.openSession(sid('current'))
+    b.uiWorkspace.startSession()
+    await vi.waitFor(() => { expect(b.workspaces.createWorktree).toHaveBeenCalledOnce() })
+    await b.ctx.fiber.dispose()
+    creating.reject(new Error('storage unavailable'))
+    await vi.waitFor(() => { expect(warning).toHaveBeenCalledWith('new session failed:', expect.any(Error)) })
+    expect(b.notify).not.toHaveBeenCalled()
+    expect(b.sessions.create).not.toHaveBeenCalled()
   })
 
   describe('startSession draft initialization', () => {

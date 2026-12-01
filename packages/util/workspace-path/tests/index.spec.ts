@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import {
   abbreviateHomePath, fileAddressFor, isAbsoluteWorkspacePath, parseFileAddress, pathPartsOf, relativizeToCwd,
-  resolveWorkspacePath, workspaceTitleOf,
+  resolveWorkspacePath, workspaceTitleOf, workspaceRepositoryPath,
 } from '@deepseek-ai/dsh-util-workspace-path'
 
 describe('Workspace path helpers', () => {
+  it('resolves managed and legacy worktrees from registrations without guessing sibling ownership', () => {
+    const worktrees = [
+      { path: '/managed/key/task', repoPath: '/repo' },
+      { path: '/repo.worktrees/old', repoPath: '/repo' },
+    ]
+    expect(workspaceRepositoryPath('/managed/key/task', ['/repo'], worktrees)).toBe('/repo')
+    expect(workspaceRepositoryPath('/managed/key/task/src', ['/repo'], worktrees)).toBe('/repo')
+    expect(workspaceRepositoryPath('/repo.worktrees/old', ['/repo'], worktrees)).toBe('/repo')
+    expect(workspaceRepositoryPath('/repo.other', ['/repo'], worktrees)).toBeUndefined()
+    expect(workspaceRepositoryPath('/managed/key/task-other', ['/repo'], worktrees)).toBeUndefined()
+    expect(workspaceRepositoryPath('/repo/src', ['/repo'], [])).toBe('/repo')
+    expect(workspaceRepositoryPath('/repo/nested/src', ['/repo', '/repo/nested'], [])).toBe('/repo/nested')
+    expect(workspaceRepositoryPath('/managed/key/task/nested', ['/managed/key/task/nested'], worktrees)).toBe('/managed/key/task/nested')
+    expect(workspaceRepositoryPath('C:\\managed\\task\\src', ['C:\\repo'], [
+      { path: 'C:/managed/task/', repoPath: 'C:\\repo' },
+    ])).toBe('C:\\repo')
+    expect(workspaceRepositoryPath('/unknown', [], [])).toBeUndefined()
+  })
+
   it('addresses every path by session and keeps absolute paths outside the workspace', () => {
     expect(fileAddressFor('s', '/w', 'src/a.ts')).toBe('dsh-resource://file/session/s/src/a.ts')
     expect(fileAddressFor('s', undefined, 'src/a.ts')).toBe('dsh-resource://file/session/s/src/a.ts')

@@ -4,6 +4,29 @@
  */
 import { sessionFileAddress } from './file-address.ts'
 
+/**
+ * Resolve repository ownership from registered checkout and worktree roots, not directory naming conventions.
+ * This is a lexical display/navigation lookup, not an access check.
+ * @param path - Canonical Host directory, including a directory inside a registered root.
+ * @param repositories - Known repository checkout paths.
+ * @param worktrees - Registered worktree paths and their repository owners.
+ * @returns Owner of the longest matching root, or undefined when no root contains the directory.
+ */
+export function workspaceRepositoryPath(
+  path: string,
+  repositories: readonly string[],
+  worktrees: readonly { readonly path: string; readonly repoPath: string }[],
+): string | undefined {
+  const normalized = path.replaceAll('\\', '/').replace(/\/+$/u, '')
+  let best: { path: string; repoPath: string } | undefined
+  for (const entry of [...repositories.map(repoPath => ({ path: repoPath, repoPath })), ...worktrees]) {
+    const root = entry.path.replaceAll('\\', '/').replace(/\/+$/u, '')
+    if (normalized !== root && !normalized.startsWith(`${root}/`)) continue
+    if (best === undefined || root.length > best.path.length) best = { path: root, repoPath: entry.repoPath }
+  }
+  return best?.repoPath
+}
+
 /** Whether a path uses a Windows drive or UNC prefix. */
 function isWindowsStylePath(value: string): boolean {
   return /^[A-Za-z]:[/\\]/.test(value) || value.startsWith('\\\\')

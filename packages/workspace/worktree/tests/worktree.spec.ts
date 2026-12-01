@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { worktreeStatus } from '../src/git.ts'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -61,10 +62,10 @@ interface Harness {
 }
 
 /** Boot the real storage/domain composition over a recording workspace-registry stub. */
-async function harness(): Promise<Harness> {
+async function harness(storageRoot?: string, pool = new MemoryMediaPool()): Promise<Harness> {
   const ctx = new Context()
   await ctx.plugin(Storage)
-  ctx.storage.backend.register('memory', new MemoryStorageBackend(new MemoryMediaPool()))
+  ctx.storage.backend.register('memory', new MemoryStorageBackend(pool))
   const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', facility)
   ctx.provide('storageDomain', facility)
@@ -90,19 +91,78 @@ async function harness(): Promise<Harness> {
     },
   } as never)
 
-  await ctx.plugin(WorktreeRegistry, { branchPrefix: 'agent/', parentSuffix: '.worktrees' })
+  await ctx.plugin(WorktreeRegistry, { branchPrefix: 'agent/', parentSuffix: '.worktrees', ...(storageRoot === undefined ? {} : { storageRoot }) })
   return { ctx, registry: ctx.worktreeRegistry, workspaceCreates, workspaceDeletes }
 }
 
 describe('worktree registry', () => {
   let root: string
+  const contexts: Context[] = []
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-worktree-'))
   })
 
   afterEach(async () => {
+    for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('keeps same-named repositories separate under managed storage and isolates their files', async () => {
+    const first = await makeRepo(join(root, 'first'), 'repo')
+    const second = await makeRepo(join(root, 'second'), 'repo')
+    const storageRoot = join(root, 'managed')
+    const { ctx, registry, workspaceCreates } = await harness(storageRoot)
+    contexts.push(ctx)
+    const one = await registry.create(first.path, { name: 'task' })
+    const two = await registry.create(second.path, { name: 'task' })
+    expect(one.path).toBe(join(await realpathNormalize(storageRoot), createHash('sha256').update(first.canonical).digest('hex'), 'task'))
+    expect(two.path).not.toBe(one.path)
+    expect(two.path.startsWith(`${await realpathNormalize(storageRoot)}/`)).toBe(true)
+    await expect(stat(first.worktreeParent)).rejects.toThrow()
+    await expect(stat(second.worktreeParent)).rejects.toThrow()
+    await writeFile(join(one.path, 'file.txt'), 'isolated\n')
+    expect(await readFile(join(first.path, 'file.txt'), 'utf8')).toBe('one\n')
+    expect(await readFile(join(two.path, 'file.txt'), 'utf8')).toBe('one\n')
+    expect((await registry.list(one.path)).map(record => record.id)).toEqual([one.id])
+    expect(workspaceCreates.map(item => item.path)).toEqual([one.path, two.path])
+    await expect(registry.remove(one.id)).rejects.toThrow()
+    await registry.remove(one.id, { force: true })
+    await expect(stat(one.path)).rejects.toThrow()
+    expect(await readFile(join(two.path, 'file.txt'), 'utf8')).toBe('one\n')
+  })
+
+  it('canonicalizes a symlinked managed root before recording the Workspace path', async () => {
+    const repo = await makeRepo(root, 'symlink-root')
+    const actual = join(root, 'actual')
+    const link = join(root, 'linked')
+    await mkdir(actual)
+    await symlink(actual, link, process.platform === 'win32' ? 'junction' : 'dir')
+    const { ctx, registry, workspaceCreates } = await harness(link)
+    contexts.push(ctx)
+    const record = await registry.create(repo.path, { name: 'task' })
+    expect(record.path).toBe(await realpathNormalize(record.path))
+    expect(record.path.startsWith(`${await realpathNormalize(actual)}/`)).toBe(true)
+    expect(workspaceCreates[0]?.path).toBe(record.path)
+  })
+
+  it('retains legacy records and preferences when managed storage is enabled after restart', async () => {
+    const repo = await makeRepo(root, 'legacy')
+    const pool = new MemoryMediaPool()
+    const legacy = await harness(undefined, pool)
+    contexts.push(legacy.ctx)
+    const record = await legacy.registry.create(repo.path, { name: 'retained' })
+    await legacy.registry.setPref(repo.path, { mode: 'reuse', worktreeId: record.id })
+    await legacy.ctx.fiber.dispose()
+    const managed = await harness(join(root, 'managed'), pool)
+    contexts.push(managed.ctx)
+    expect(await managed.registry.list(repo.path)).toEqual([record])
+    expect(await managed.registry.pref(record.path)).toEqual({ mode: 'reuse', worktreeId: record.id })
+    expect(managed.workspaceCreates).toEqual([])
+    expect(await readFile(join(record.path, 'file.txt'), 'utf8')).toBe('one\n')
+    const next = await managed.registry.create(repo.path, { name: 'next' })
+    expect(next.path).not.toContain('.worktrees')
+    expect((await managed.registry.list()).map(item => item.id)).toContain(record.id)
   })
 
   it('creates a worktree off origin/main, registers its workspace, and persists the record', async () => {
@@ -397,6 +457,12 @@ describe('worktree registry', () => {
 })
 
 describe('worktree registry guards', () => {
+  it.each(['', 'relative/storage'])('rejects a non-absolute managed root %j before creating files', (storageRoot) => {
+    expect(() => new WorktreeRegistry(new Context(), {
+      branchPrefix: 'agent/', parentSuffix: '.worktrees', storageRoot,
+    })).toThrow('worktree storageRoot must be an absolute directory path')
+  })
+
   it('rejects reads and writes before the domain starts, with one message naming the lifecycle', async () => {
     const registry = new WorktreeRegistry(new Context(), { branchPrefix: 'agent/', parentSuffix: '.worktrees' })
     // prefs() is the one public read whose first statement is its guard.

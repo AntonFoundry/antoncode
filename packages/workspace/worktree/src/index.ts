@@ -6,9 +6,9 @@
  * @module @deepseek-ai/dsh-worktree
  */
 
-import { randomUUID } from 'node:crypto'
-import { access } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { access, mkdir } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { DomainGlobal, KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -51,6 +51,8 @@ export interface WorktreeRegistryConfig {
   branchPrefix: string
   /** Sibling-directory suffix for the worktree parent: `<repo><suffix>/<slug>`. */
   parentSuffix: string
+  /** Absolute managed root; omitted retains the sibling-directory layout. Existing records never move. */
+  storageRoot?: string
 }
 
 /** A removal named a worktree id the registry never issued. */
@@ -87,10 +89,12 @@ export class WorktreeRegistry extends Service {
   static Config: z<WorktreeRegistryConfig> = z.object({
     branchPrefix: z.string().default('agent/'),
     parentSuffix: z.string().default('.worktrees'),
+    storageRoot: z.string(),
   })
 
   private readonly branchPrefix: string
   private readonly parentSuffix: string
+  private readonly storageRoot: string | undefined
   private table?: KvTable<WorktreeId, WorktreeRecord>
   private global?: DomainGlobal<WorktreeDomainState>
   private state?: WorktreeDomainState
@@ -105,6 +109,10 @@ export class WorktreeRegistry extends Service {
     super(ctx, 'worktreeRegistry')
     this.branchPrefix = config.branchPrefix
     this.parentSuffix = config.parentSuffix
+    if (config.storageRoot !== undefined && !isAbsolute(config.storageRoot)) {
+      throw new Error('worktree storageRoot must be an absolute directory path')
+    }
+    this.storageRoot = config.storageRoot
   }
 
   /** Open the domain and rebuild the record cache. */
@@ -339,7 +347,15 @@ export class WorktreeRegistry extends Service {
   }
 
   private async allocate(repo: string, slug: string): Promise<{ path: string; branch: string; attempt: number }> {
-    const parent = join(dirname(repo), `${basename(repo)}${this.parentSuffix}`)
+    let parent: string
+    if (this.storageRoot === undefined) {
+      parent = join(dirname(repo), `${basename(repo)}${this.parentSuffix}`)
+    } else {
+      const repositoryKey = createHash('sha256').update(repo).digest('hex')
+      const directory = join(this.storageRoot, repositoryKey)
+      await mkdir(directory, { recursive: true })
+      parent = await realpathNormalize(directory)
+    }
     for (let attempt = 1; ; attempt += 1) {
       const candidate = attempt === 1 ? slug : `${slug}-${attempt}`
       const path = join(parent, candidate)

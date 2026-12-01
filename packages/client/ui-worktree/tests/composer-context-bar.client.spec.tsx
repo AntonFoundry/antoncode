@@ -130,9 +130,8 @@ describe('ComposerContextBar', () => {
     await openSelector(view, 'agent/slug')
     expect(view.container.textContent).toContain('This session: agent/slug')
     expect(view.container.textContent).toContain('Default location for the next session in repo')
-    // The effective default (a fresh worktree per session — no stored
-    // preference) is the selected row.
-    expect(view.container.textContent).toContain('Current checkout (next session)')
+    expect(view.getByRole('menuitem', { name: 'Current checkout (next session)' }).querySelector('[data-icon="dsw-icon-check-outline-regular"]')).not.toBeNull()
+    expect(view.getByRole('menuitem', { name: 'New worktree (next session)' }).querySelector('[data-icon="dsw-icon-check-outline-regular"]')).toBeNull()
   })
 
   it('names the trigger after the worktree when the session cwd is a registered worktree', async () => {
@@ -153,6 +152,23 @@ describe('ComposerContextBar', () => {
     })} />)
     await waitFor(() => { expect(view.getByText('fix-compiler-warnings')).toBeTruthy() })
     expect(view.queryByText('slug')).toBeNull()
+  })
+
+  it('uses the repository preference and reuse rows inside a managed worktree', async () => {
+    const setMode = vi.fn(async () => {})
+    const managed = { ...worktreeRecord, path: '/managed/repository/slug' }
+    const view = render(<ComposerContextBar {...props({
+      summary: { cwd: managed.path },
+      prefs: { '/repo': { mode: 'new' } },
+      byRepo: { '/repo': [managed] },
+      setMode,
+    })} />)
+    await waitFor(() => { expect(view.getByText('slug')).toBeTruthy() })
+    await openSelector(view, 'slug')
+    expect(view.container.textContent).toContain('Default location for the next session in repo')
+    expect(view.getByRole('menuitem', { name: 'New worktree (next session)' }).querySelector('[data-icon="dsw-icon-check-outline-regular"]')).not.toBeNull()
+    fireEvent.click(view.getByText('Current checkout (next session)'))
+    await waitFor(() => { expect(setMode).toHaveBeenCalledWith('/repo', { mode: 'checkout' }) })
   })
 
   it('disambiguates duplicate worktree aliases with their branches', async () => {
@@ -230,9 +246,7 @@ describe('ComposerContextBar', () => {
     fireEvent.click(view.getByLabelText('Base branch for new worktrees, current: origin/main'))
     fireEvent.click(view.getByText('origin/develop'))
     await waitFor(() => {
-      // Storing a base alone never downgrades the effective fresh-worktree
-      // default to an explicit checkout.
-      expect(setMode).toHaveBeenCalledWith('/repo', { mode: 'new', base: 'origin/develop' })
+      expect(setMode).toHaveBeenCalledWith('/repo', { mode: 'checkout', base: 'origin/develop' })
     })
   })
 

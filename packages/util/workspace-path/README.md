@@ -26,6 +26,8 @@ A resource address is `dsh-resource://<type>/…`, and the type — the URI host
 
 `fileMediaUrl(base, path)` builds an authenticated file-route URL from an already-decoded absolute path. It accepts HTTP(S) application bases and the Desktop `dsh-app://app/` origin, preserves literal percent signs and deployment prefixes, and rejects other application bases, relative paths, network-path prefixes, and control characters. Markdown owners decode authored URLs before calling it; native file-card paths are passed unchanged.
 
+`workspaceRepositoryPath(path, repositories, worktrees)` resolves the longest containing registered checkout or worktree root to its repository path. It normalizes separators for matching, preserves the owner's path spelling, and does not infer ownership from sibling-directory names. This navigation lookup neither accesses the filesystem nor grants permissions.
+
 -----
 
 ## Known Limitations and Deferred Work

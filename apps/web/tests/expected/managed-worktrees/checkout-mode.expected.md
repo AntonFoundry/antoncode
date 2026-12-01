@@ -1,0 +1,6 @@
+- 'button "Repository branch: main"': main
+- menu:
+  - text: "This session: main Default location for the next session in {{workspace}}"
+  - menuitem "Current checkout (next session)"
+  - menuitem "New worktree (next session)"
+- 'button "Base branch for new worktrees, current: HEAD"': From HEAD

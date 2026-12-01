@@ -98,6 +98,8 @@
 
     - id: worktree
       name: '@deepseek-ai/dsh-worktree'
+      config:
+        storageRoot: !!js dshHomePath('worktrees')
 
     - id: session-reference
       name: '@deepseek-ai/dsh-session-reference'

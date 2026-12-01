@@ -61,6 +61,8 @@ The `minimal` agent preset uses a persistent shell, the `read_image` tool, and a
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-web-app) lists this runtime plugin's accepted fields and their JSDoc. The shipped composition inserts the `schedule` service row and the `ui-schedule` task page row, while the clock reading and the four reminder tools belong to the `standard`, `cordis`, and `ptc` presets. The `tool-subagent` and `tool-subagent-fork` rows in those presets deny the four tools, so a delegated child's scope never lists them.
 
+The composition keeps explicitly requested worktrees in [managed storage](../../workspace/worktree/README.md#config). Without a saved repository preference, the general New Session action shares the selected Workspace's files; use the [composer selector](../../client/ui-worktree/README.md#use-this-package) to request isolation.
+
 <a id="public-deployments"></a>
 ### Listening, trust, and public deployments
 

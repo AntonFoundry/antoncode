@@ -24,7 +24,7 @@ Create and track separate Git worktrees, inspect repository status, and retain a
 
 `WorktreeRegistry` is provided as `ctx.worktreeRegistry` (`inject: ['storageDomain', 'workspaceRegistry']`).
 
-- `create(repoPath, { name?, base? })` — canonicalizes the repository toplevel (`git rev-parse --show-toplevel`), materializes `<repo-parent>/<repo>.worktrees/<slug>` with branch `<branchPrefix><slug>` off `base` (default: locally resolvable `origin/main`, else HEAD; an existing branch is checked out as-is for reattachment), registers the directory as a workspace (title = branch), and writes the durable record. Git runs before any durable write; a failed durable write rolls the git worktree and the workspace registration back.
+- `create(repoPath, { name?, base? })` — resolves the shared repository root, materializes a separate checkout with branch `<branchPrefix><slug>` off `base` (default: locally resolvable `origin/main`, else HEAD; an existing branch is checked out as-is for reattachment), registers the directory as a workspace (title = branch), and writes the durable record. Git runs before any durable write; a failed durable write rolls the git worktree and the workspace registration back.
 - `list(repoPath?)` — newest-first records, optionally filtered to one repository.
 - `status(path)` — live `{ branch, head, dirty, stashCount, ahead, behind }` for any git working directory; stash count is repo-global (stashes live in the common dir).
 - `pref(repoPath)` / `setPref(repoPath, pref)` — the durable per-repository default workspace mode: `checkout`, `new`, or `reuse:<worktreeId>`.
@@ -37,6 +37,9 @@ Create and track separate Git worktrees, inspect repository status, and retain a
 |---|---|---|
 | `branchPrefix` | `agent/` | Branch namespace for created worktree branches. |
 | `parentSuffix` | `.worktrees` | Sibling-directory suffix: worktrees live at `<repo-parent>/<repo><parentSuffix>/<slug>`. |
+| `storageRoot` | Unset | Absolute managed root. When set, new worktrees use `<storageRoot>/<sha256-of-canonical-repository-path>/<slug>` instead of the sibling layout. The Web bundle sets this to `dshHomePath('worktrees')`. |
+
+Managed storage keeps worktrees outside project directories. Repository-path hashes separate repositories with identical directory names. The registry canonicalizes the managed parent before registration. Changing `storageRoot` affects future creation only; stored paths, Workspace ids, Session directories, and preferences remain unchanged.
 
 ## Durability
 
@@ -64,6 +67,7 @@ Creating or inspecting a worktree does not rewrite model history. Selecting anot
 - `node_modules` per worktree costs disk and install time; no sharing or symlink strategy exists yet.
 - Worktree creation does not fetch from remotes — the default base is only as fresh as the local `origin/main`.
 - Merge conflicts between agents remain a merge-time concern; isolation removes concurrent-edit corruption, not semantic conflicts.
+- Managed storage still contains physical Git worktrees, not copy-on-write clones or mounted overlays. It does not merge path-based identities in external memory plugins.
 
 ### Dev Note
 
