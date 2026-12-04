@@ -200,3 +200,30 @@ describe('apply', () => {
     expect(select(owner({ address, parentAvailable: false }, true))).toBeNull()
   })
 })
+
+describe('/btw sidebar opening', () => {
+  /** Fire one command result through the registered `command/executed` listener. */
+  async function emit(sessionId: string, commandName: string, result: unknown): Promise<unknown[][]> {
+    const { face, ctx } = await fullBench(FAMILY)
+    ctx.emit('command/executed', sid(sessionId), commandName, result as never)
+    return face.actionCalls.filter(call => call.method === 'openResource').map(call => call.args)
+  }
+
+  it('opens a continuable child in the sidebar for a valid /btw result', async () => {
+    const opened = await emit('parent', 'btw', {
+      kind: 'success',
+      meta: { kind: 'btw', parentSessionId: 'parent', childSessionId: 'side-1', mode: 'continuable' },
+    })
+    expect(opened).toHaveLength(1)
+    expect(opened[0]?.[1]).toEqual({ kind: 'subagentchat', preferNewPane: true })
+  })
+
+  it('ignores other commands, other parents, non-continuable children, and missing metadata', async () => {
+    const valid = { kind: 'success', meta: { kind: 'btw', parentSessionId: 'parent', childSessionId: 'side-1', mode: 'continuable' } }
+    expect(await emit('parent', 'goal', valid)).toEqual([])
+    expect(await emit('parent', 'btw', { kind: 'success', meta: { ...valid.meta, parentSessionId: 'elsewhere' } })).toEqual([])
+    expect(await emit('parent', 'btw', { kind: 'success', meta: { ...valid.meta, mode: 'one-shot' } })).toEqual([])
+    expect(await emit('parent', 'btw', { kind: 'success' })).toEqual([])
+    expect(await emit('parent', 'btw', { kind: 'error', text: 'Usage' })).toEqual([])
+  })
+})

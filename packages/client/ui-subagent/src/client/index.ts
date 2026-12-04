@@ -1,7 +1,9 @@
 /** Web subagent catalog, navigation, and addressed-session composer owner. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+import { SessionId as sessionIdOf } from '@deepseek-ai/dsh-session/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { CommandResult } from '@deepseek-ai/dsh-commands/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   SubagentCatalogAction, SubagentHeaderLineage, type SubagentCatalogInjected, type SubagentResumeInjected,
@@ -11,6 +13,7 @@ import {
 } from './SubagentReadOnlyComposer.tsx'
 import { registerSidebarChat, subagentChatAddress } from './sidebar-chat/index.tsx'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -36,6 +39,21 @@ export type {
 /** Required services for subagent presentation and navigation. */
 export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight']
 
+/** Recognize a continuable `/btw` child reference carried by command metadata. */
+function btwAddress(sessionId: SessionId, result: CommandResult) {
+  if (result.kind !== 'success' || typeof result.meta !== 'object' || result.meta === null || Array.isArray(result.meta)) return undefined
+  const { kind, parentSessionId, childSessionId, mode } = result.meta
+  if (kind !== 'btw' || parentSessionId !== sessionId || typeof childSessionId !== 'string' || mode !== 'continuable') return undefined
+  return { parentSessionId: sessionId, childSessionId: sessionIdOf(childSessionId), mode: 'continuable' as const }
+}
+
+/** Open a valid `/btw` result in the existing continuable-child Sidebar chat. */
+function openBtwResult(ctx: ClientContext, sessionId: SessionId, result: CommandResult): void {
+  const address = btwAddress(sessionId, result)
+  if (address === undefined) return
+  ctx.sidebarRight.openResource(subagentChatAddress(address), { kind: 'subagentchat', preferNewPane: true })
+}
+
 /** Claim the composer for one-shot history or an unavailable continuation owner. */
 function selectReadOnlySubagent(owner: ComposerChainProps): SubagentReadOnlyMatch | null {
   const subagent = owner.session?.subagent
@@ -57,6 +75,9 @@ function selectReadOnlySubagent(owner: ComposerChainProps): SubagentReadOnlyMatc
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-subagent: dictionaries')
+  ctx.on('command/executed', (sessionId, commandName, result) => {
+    if (commandName === 'btw') openBtwResult(ctx, sessionId, result)
+  })
   ctx.inject(['resources', 'sidebarRightTabs'], (scope) => {
     registerSidebarChat(scope, ctx.locale.bind(NS))
   })
