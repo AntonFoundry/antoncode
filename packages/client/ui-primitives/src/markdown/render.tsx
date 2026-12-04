@@ -551,11 +551,21 @@ function renderTable(node: Md.Table, key: Key, context: MarkdownRenderContext): 
     // On hover-capable inputs, wide tables rest with overflow-x hidden (the
     // hover-revealed bar in MarkdownText.module.css), dropping Chromium's implicit scroller
     // focusability — the explicit tabindex keeps them keyboard-reachable,
-    // and :focus-visible restores scrolling.
+    // and :focus-visible restores scrolling. Reverting to hidden keeps the
+    // scroll offset, so the rest handlers below return a wide table to its start.
     <div
       key={key}
       className={clsx(css.tableScroll, wide ? 'md-table-wide' : css.tableFill)}
       tabIndex={wide ? 0 : undefined}
+      onPointerLeave={wide ? (event) => {
+        if (event.pointerType !== 'touch' && !event.currentTarget.contains(document.activeElement)) {
+          restWideTable(event.currentTarget)
+        }
+      } : undefined}
+      onBlur={wide ? (event) => {
+        const next = event.relatedTarget
+        if (!(next instanceof Node) || !event.currentTarget.contains(next)) restWideTable(event.currentTarget)
+      } : undefined}
     >
       <table>
         {headRow !== undefined && <thead>{renderTableRow(headRow, 'th', align, 0, context)}</thead>}
@@ -567,6 +577,16 @@ function renderTable(node: Md.Table, key: Key, context: MarkdownRenderContext): 
       </table>
     </div>
   )
+}
+
+/**
+ * Return a wide table to its start when the pointer or focus leaves it. The
+ * hidden resting state keeps the scroll offset, so without this the first
+ * columns stay cut off with no visible bar until the table is hovered again.
+ * @param element - the `md-table-wide` scroll wrapper that lost its holder.
+ */
+function restWideTable(element: HTMLElement): void {
+  if (element.scrollLeft !== 0) element.scrollLeft = 0
 }
 
 function renderTableRow(

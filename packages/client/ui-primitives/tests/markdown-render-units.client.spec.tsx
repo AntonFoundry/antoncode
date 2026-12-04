@@ -5,7 +5,7 @@
 // renderer is a pure function over mdast, so hand-built trees exercise its
 // defensive arms directly.
 import { StrictMode } from 'react'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type * as Md from 'mdast'
 import { MarkdownText } from './markdown-test-components.tsx'
@@ -233,5 +233,47 @@ describe('MarkdownText under StrictMode', () => {
     expect(strict.container.innerHTML).toBe(plain.container.innerHTML)
     strict.unmount()
     plain.unmount()
+  })
+})
+
+describe('wide markdown table resting position', () => {
+  const WIDE = [
+    '| a | b | c | d |', '| - | - | - | - |', '| 1 | 2 | 3 | 4 |',
+  ].join('\n')
+
+  /** Give jsdom a stored horizontal offset, since it has no layout engine. */
+  function scrolledWide(text: string): HTMLElement {
+    const { container } = render(<MarkdownText text={text} />)
+    const wrapper = container.querySelector<HTMLElement>('.md-table-wide')
+    if (wrapper === null) throw new Error('expected a wide table wrapper')
+    let offset = 0
+    Object.defineProperty(wrapper, 'scrollLeft', { configurable: true, get: () => offset, set: (value: number) => { offset = value } })
+    wrapper.scrollLeft = 40
+    return wrapper
+  }
+
+  it('returns a mouse-left wide table to its start', () => {
+    const wrapper = scrolledWide(WIDE)
+    fireEvent.pointerLeave(wrapper, { pointerType: 'mouse' })
+    expect(wrapper.scrollLeft).toBe(0)
+  })
+
+  it('keeps a touch-scrolled table where the reader left it', () => {
+    const wrapper = scrolledWide(WIDE)
+    fireEvent.pointerLeave(wrapper, { pointerType: 'touch' })
+    expect(wrapper.scrollLeft).toBe(40)
+  })
+
+  it('keeps the offset while keyboard focus remains inside the table', () => {
+    const wrapper = scrolledWide(WIDE)
+    wrapper.focus()
+    fireEvent.pointerLeave(wrapper, { pointerType: 'mouse' })
+    expect(wrapper.scrollLeft).toBe(40)
+  })
+
+  it('returns the table to its start when focus leaves it', () => {
+    const wrapper = scrolledWide(WIDE)
+    fireEvent.focusOut(wrapper, { relatedTarget: document.body })
+    expect(wrapper.scrollLeft).toBe(0)
   })
 })
