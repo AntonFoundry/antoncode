@@ -1,6 +1,7 @@
 import { startBonjour, stopBonjourProcess } from './bonjour.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname, basename, join, resolve } from 'node:path'
 import { getChromeManager } from './chrome.ts'
 import { readNativeConsentKey } from './consent-key.ts'
@@ -30,6 +31,8 @@ const autoStart = process.env.ANTON_AUTO_START !== 'false'
 const harnessUrl = `http://127.0.0.1:${harnessPort}`
 const harnessWebSocketUrl = `ws://127.0.0.1:${harnessPort}`
 const bridgeUrl = `http://antoncode.localhost:${bridgePort}`
+/** Per-launch secret for the isolated-browser endpoints; never persisted and never logged. */
+const desktopToolsCapability = randomBytes(32).toString('base64url')
 
 let harnessProcess: Bun.Subprocess | undefined
 /** Set by the settings UI; consumed once by the Mac app's engine restart poll. */
@@ -643,6 +646,8 @@ async function startHarness(): Promise<{ started: boolean; reused: boolean }> {
         ANTON_NATIVE_CONSENT_STDIN: nativeConsentKey === undefined ? '' : '1',
         ANTON_CONTEXT_ENDPOINT: contextEndpoint,
         ANTON_CONTEXT_API_KEY: resolveContextApiKey(),
+        ANTON_BRIDGE_PORT: String(bridgePort),
+        ANTON_DESKTOP_TOOLS_CAPABILITY: desktopToolsCapability,
         DSH_HOME: dshHome,
         // The Console plugin reads its key login from this environment name;
         // an entry under the console route's own reference wins over the
@@ -848,6 +853,15 @@ function sameOrigin(request: Request): boolean {
  */
 function loopbackControlAllowed(request: Request): boolean {
   return request.headers.get('origin') === null && sameOrigin(request)
+}
+
+/** Require the per-launch capability on privileged isolated-browser endpoints. */
+function desktopBrowserAllowed(request: Request): boolean {
+  if (!loopbackControlAllowed(request)) return false
+  const supplied = request.headers.get('authorization')?.replace(/^Bearer /u, '') ?? ''
+  const expected = Buffer.from(desktopToolsCapability)
+  const actual = Buffer.from(supplied)
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
 /**
@@ -1174,8 +1188,18 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
       }
     }
 
+    if (pathname === '/bridge/api/chrome/tabs' && request.method === 'GET') {
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
+      try {
+        const owner = new URL(request.url).searchParams.get('owner') ?? undefined
+        return json({ tabs: await getChromeManager().listTabs(owner) })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'chrome_tabs_failed' }, { status: 500 })
+      }
+    }
+
     if (pathname === '/bridge/api/chrome/open' && request.method === 'POST') {
-      if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
       try {
         const payload: unknown = await request.json()
         const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
@@ -1183,8 +1207,11 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
         if (rawUrl === '') return json({ error: 'url_required' }, { status: 400 })
         const parsed = URL.parse(rawUrl) ?? URL.parse(`https://${rawUrl}`)
         if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return json({ error: 'url_must_be_http' }, { status: 400 })
-        const { title } = await getChromeManager().openUrl(parsed.href, body.reuse === true)
-        return json({ ok: true, title })
+        const owner = typeof body.owner === 'string' && body.owner !== '' ? body.owner : undefined
+        // Reuse navigates the shared active tab, so it is only available without an owner.
+        const reuse = body.reuse === true && owner === undefined
+        const { tabId, title } = await getChromeManager().openUrl(parsed.href, reuse, owner)
+        return json({ ok: true, tabId, title })
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'chrome_open_failed' }, { status: 500 })
       }
@@ -1192,16 +1219,53 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
 
     if (pathname === '/bridge/api/chrome/read' && request.method === 'GET') {
       // Ask tier: reading the agent profile's own tab is read-only.
-      if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
       try {
-        return json(await getChromeManager().readActive())
+        const query = new URL(request.url).searchParams
+        const tabId = query.get('tabId') ?? undefined
+        const owner = query.get('owner') ?? undefined
+        if (tabId !== undefined) getChromeManager().assertTabOwner(tabId, owner)
+        return json(await getChromeManager().readTab(tabId))
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'chrome_read_failed' }, { status: 500 })
       }
     }
 
+    if (pathname === '/bridge/api/chrome/navigate' && request.method === 'POST') {
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
+      try {
+        const payload: unknown = await request.json()
+        const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
+        const tabId = typeof body.tabId === 'string' ? body.tabId : ''
+        const owner = typeof body.owner === 'string' ? body.owner : undefined
+        const parsed = typeof body.url === 'string' ? URL.parse(body.url) : null
+        if (tabId === '') return json({ error: 'tab_id_required' }, { status: 400 })
+        if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return json({ error: 'url_must_be_http' }, { status: 400 })
+        getChromeManager().assertTabOwner(tabId, owner)
+        return json(await getChromeManager().runTabExclusive(tabId, () => getChromeManager().navigateTab(tabId, parsed.href)))
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'chrome_navigate_failed' }, { status: 500 })
+      }
+    }
+
+    if (pathname === '/bridge/api/chrome/close' && request.method === 'POST') {
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
+      try {
+        const payload: unknown = await request.json()
+        const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
+        const tabId = typeof body.tabId === 'string' ? body.tabId : ''
+        const owner = typeof body.owner === 'string' ? body.owner : undefined
+        if (tabId === '') return json({ error: 'tab_id_required' }, { status: 400 })
+        getChromeManager().assertTabOwner(tabId, owner)
+        await getChromeManager().runTabExclusive(tabId, () => getChromeManager().closeTab(tabId))
+        return json({ closed: true, tabId })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'chrome_close_failed' }, { status: 500 })
+      }
+    }
+
     if (pathname === '/bridge/api/chrome/act' && request.method === 'POST') {
-      if (!loopbackControlAllowed(request)) return json({ error: 'cross_origin_request_rejected' }, { status: 403 })
+      if (!desktopBrowserAllowed(request)) return json({ error: 'browser_capability_required' }, { status: 403 })
       try {
         const payload: unknown = await request.json()
         const body = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
@@ -1212,7 +1276,13 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
         const value = typeof body.value === 'string' ? body.value.slice(0, 2000) : undefined
         if (action === 'fill' && value === undefined) return json({ error: 'value_required_for_fill' }, { status: 400 })
         const pageTitle = typeof body.pageTitle === 'string' ? body.pageTitle.slice(0, 200) : ''
-        const output = await getChromeManager().performAct({ action, selector, value, pageTitle })
+        const tabId = typeof body.tabId === 'string' ? body.tabId : undefined
+        const owner = typeof body.owner === 'string' ? body.owner : undefined
+        if (tabId !== undefined) getChromeManager().assertTabOwner(tabId, owner)
+        const act = { action, selector, pageTitle, ...value === undefined ? {} : { value } }
+        const output = tabId === undefined
+          ? await getChromeManager().performAct(act)
+          : await getChromeManager().runTabExclusive(tabId, () => getChromeManager().performAct(act, tabId))
         return json({ output })
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'chrome_act_failed' }, { status: 500 })
@@ -1330,6 +1400,11 @@ async function shutdown(signal: string): Promise<void> {
   console.info(`Received ${signal}; stopping Anton Bridge`)
   server.stop(true)
   await stopBonjour()
+  try {
+    await getChromeManager().shutdown()
+  } catch (error) {
+    console.warn(error instanceof Error ? error.message : error)
+  }
   try {
     await stopHarness()
   } catch (error) {

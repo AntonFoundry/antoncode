@@ -1,7 +1,7 @@
 /**
  * The desktop-tools plugin the Anton app copies into the Harness profile:
- * registration shape, the bridge calls each tool makes, and the page outline
- * it hands the model.
+ * registration shape, the bridge calls each tool makes, the owner each call
+ * carries, and the page outline it hands the model.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,8 +10,11 @@ import { apply } from '../src/desktop-tools.ts'
 interface RegisteredTool {
   name: string
   description: string
-  execute: (args: Record<string, unknown>, execution: { signal?: AbortSignal }) => Promise<string>
+  execute: (args: Record<string, unknown>, execution: { signal?: AbortSignal; agent?: { id: string } }) => Promise<string>
 }
+
+/** The exact live Agent every browser call is made on behalf of. */
+const EXECUTION = { agent: { id: 'agent-a' } }
 
 /** Collect the tools an apply call registers, in registration order. */
 function register(publishNative?: (notice: { id: string; title: string; body: string }) => void): Map<string, RegisteredTool> {
@@ -39,31 +42,44 @@ function stubBridge(payload: Record<string, unknown>, status = 200): ReturnType<
   return fetchMock
 }
 
+/** The JSON body of the Nth bridge call, parsed for assertions. */
+function bodyOf(fetchMock: ReturnType<typeof vi.fn>, index = 0): Record<string, unknown> {
+  const init = fetchMock.mock.calls[index]?.[1] as { body?: string } | undefined
+  return JSON.parse(init?.body ?? '{}') as Record<string, unknown>
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('anton desktop tools', () => {
-  it('registers the browser driver and notification tools', () => {
+  it('registers the isolated-browser and notification tools', () => {
     expect([...register().keys()]).toEqual([
-      'browser_open', 'browser_read', 'browser_fill', 'browser_click', 'notify',
+      'browser_open', 'browser_tabs', 'browser_read', 'browser_navigate',
+      'browser_fill', 'browser_click', 'browser_close', 'notify',
     ])
   })
 
-  it('opens a URL through the bridge and reports the page title', async () => {
-    const fetchMock = stubBridge({ ok: true, title: 'Sign in' })
-    await expect(register().get('browser_open')!.execute(
-      { url: 'https://example.com/login', reuse: true },
-      {},
-    )).resolves.toBe('opened in the Anton browser: Sign in')
+  it('opens a URL as the calling Agent and names the tab it owns', async () => {
+    const fetchMock = stubBridge({ ok: true, tabId: 'tab-a', title: 'Sign in' })
+    await expect(register().get('browser_open')!.execute({ url: 'https://example.com/login' }, EXECUTION))
+      .resolves.toBe('opened in the Anton browser: Sign in (tab tab-a)')
     expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:3742/bridge/api/chrome/open', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ url: 'https://example.com/login', reuse: true }),
     }))
+    expect(bodyOf(fetchMock)).toEqual({ url: 'https://example.com/login', owner: 'agent-a' })
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Headers
+    expect(headers.get('authorization')).toMatch(/^Bearer/)
   })
 
-  it('renders the form outline with usable selectors', async () => {
-    stubBridge({
+  it('lists only this Agent\'s tabs', async () => {
+    const fetchMock = stubBridge({ tabs: [{ tabId: 'tab-a', title: 'A', url: 'https://a.example' }] })
+    await expect(register().get('browser_tabs')!.execute({}, EXECUTION)).resolves.toContain('tab-a')
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/bridge/api/chrome/tabs?owner=agent-a')
+  })
+
+  it('renders the form outline of the named tab with usable selectors', async () => {
+    const fetchMock = stubBridge({
       title: 'Sign in',
       url: 'https://example.com/login',
       text: 'Welcome back',
@@ -74,27 +90,67 @@ describe('anton desktop tools', () => {
       ],
       buttons: ['Sign in', ''],
     })
-    const outline = await register().get('browser_read')!.execute({}, {})
+    const outline = await register().get('browser_read')!.execute({ tabId: 'tab-a' }, EXECUTION)
     expect(outline).toContain('PAGE: Sign in (https://example.com/login)')
     expect(outline).toContain("- input[type=email] #email label 'Email' value 'a@b.c' (selector: #email)")
     expect(outline).toContain('(selector: [name=region])')
     expect(outline).toContain("BUTTONS:\n- 'Sign in'")
     expect(outline).not.toContain("- ''")
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('owner=agent-a&tabId=tab-a')
+  })
+
+  it('refuses to read without an explicit tab', async () => {
+    const fetchMock = stubBridge({})
+    await expect(register().get('browser_read')!.execute({}, EXECUTION)).rejects.toThrow(/tab id/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a browser call without a live Agent', async () => {
+    const fetchMock = stubBridge({ tabs: [] })
+    await expect(register().get('browser_tabs')!.execute({}, {})).rejects.toThrow(/exact live Agent/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('navigates and closes one owned tab', async () => {
+    const fetchMock = vi.fn(async (input: unknown) => String(input).endsWith('/chrome/navigate')
+      ? new Response(JSON.stringify({ tabId: 'tab-a', url: 'https://example.com/' }), { status: 200 })
+      : new Response(JSON.stringify({ closed: true, tabId: 'tab-a' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(register().get('browser_navigate')!.execute({ tabId: 'tab-a', url: 'https://example.com' }, EXECUTION))
+      .resolves.toContain('tab-a')
+    expect(bodyOf(fetchMock, 0)).toEqual({ tabId: 'tab-a', url: 'https://example.com', owner: 'agent-a' })
+    await expect(register().get('browser_close')!.execute({ tabId: 'tab-a' }, EXECUTION)).resolves.toBe('closed tab tab-a')
+    expect(bodyOf(fetchMock, 1)).toEqual({ tabId: 'tab-a', owner: 'agent-a' })
   })
 
   it('names the page it fills, so the result is verifiable', async () => {
-    const fetchMock = vi.fn(async (input: unknown) => String(input).endsWith('/chrome/read')
+    const fetchMock = vi.fn(async (input: unknown) => String(input).includes('/chrome/read')
       ? new Response(JSON.stringify({ title: 'Sign in', url: 'https://example.com' }), { status: 200 })
       : new Response(JSON.stringify({ output: "OK: filled '#email' with 'a@b.c' on 'Sign in' (field now: 'a@b.c')" }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     await expect(register().get('browser_fill')!.execute(
-      { selector: '#email', value: 'a@b.c' },
-      {},
+      { tabId: 'tab-a', selector: '#email', value: 'a@b.c' },
+      EXECUTION,
     )).resolves.toContain("field now: 'a@b.c'")
     const act = fetchMock.mock.calls.find(call => String(call[0]).endsWith('/chrome/act'))
     expect(act).toBeDefined()
     const init = (act as unknown[])[1] as { body: string }
-    expect(JSON.parse(init.body)).toMatchObject({ action: 'fill', selector: '#email', pageTitle: 'Sign in' })
+    expect(JSON.parse(init.body)).toMatchObject({
+      action: 'fill', owner: 'agent-a', tabId: 'tab-a', selector: '#email', pageTitle: 'Sign in',
+    })
+  })
+
+  it('clicks only in the named owned tab', async () => {
+    const fetchMock = vi.fn(async (input: unknown) => String(input).includes('/chrome/read')
+      ? new Response(JSON.stringify({ title: 'Checkout' }), { status: 200 })
+      : new Response(JSON.stringify({ output: "OK: clicked 'button' on 'Checkout'" }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(register().get('browser_click')!.execute({ tabId: 'tab-a', selector: 'button' }, EXECUTION))
+      .resolves.toContain("clicked 'button'")
+    const act = fetchMock.mock.calls.find(call => String(call[0]).endsWith('/chrome/act'))
+    expect(JSON.parse(((act as unknown[])[1] as { body: string }).body)).toMatchObject({
+      action: 'click', owner: 'agent-a', tabId: 'tab-a', selector: 'button',
+    })
   })
 
   it('queues a notification', async () => {
@@ -107,6 +163,8 @@ describe('anton desktop tools', () => {
       method: 'POST',
       body: JSON.stringify({ title: 'Build finished', body: 'The release build passed.' }),
     }))
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Headers
+    expect(headers.get('authorization')).toBeNull()
   })
 
   it('adds only an accepted native notice to the optional owner inbox', async () => {
@@ -129,7 +187,7 @@ describe('anton desktop tools', () => {
 
   it('surfaces a refused call with its status', async () => {
     stubBridge({ error: 'selector_required' }, 400)
-    await expect(register().get('browser_click')!.execute({ selector: '' }, {}))
+    await expect(register().get('browser_click')!.execute({ tabId: 'tab-a', selector: '' }, EXECUTION))
       .rejects.toThrow(/HTTP 400/)
   })
 })

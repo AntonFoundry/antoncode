@@ -10,7 +10,29 @@ import { join } from 'node:path'
  * Actions execute through the bridge and return their page result directly.
  */
 
-const chromeBinary = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const browserCandidates = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+] as const
+
+/**
+ * Resolve the installed Chromium-family browser used only with Anton's isolated
+ * profile. `ANTON_BROWSER_BINARY` wins; otherwise Chrome, then Brave.
+ * @param exists - filesystem probe, injectable for tests.
+ * @returns the executable path to launch.
+ */
+export function resolveBrowserBinary(exists: (path: string) => boolean = existsSync): string {
+  const configured = process.env.ANTON_BROWSER_BINARY
+  if (configured !== undefined && configured !== '') return configured
+  return browserCandidates.find(exists) ?? browserCandidates[0]
+}
+
+export interface ChromeManagerOptions {
+  /** Browser executable; defaults to {@link resolveBrowserBinary}. */
+  browserBinary?: string
+  /** Isolated user-data directory; defaults to Anton's private profile. */
+  profileDir?: string
+}
 
 export interface ChromeReadResult {
   title: string
@@ -37,6 +59,13 @@ export interface ChromeActRequest {
   pageTitle: string
 }
 
+/** One explicit tab in Anton's isolated browser profile. */
+export interface AntonBrowserTab {
+  tabId: string
+  title: string
+  url: string
+}
+
 type CdpMessage = {
   id?: number
   method: string
@@ -54,24 +83,44 @@ export class ChromeManager {
   private nextId = 1
   private pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
   private sessions = new Map<string, string>() // targetId -> CDP sessionId
+  private starting: Promise<void> | undefined
+  private readonly tabTails = new Map<string, Promise<void>>()
+  private readonly tabOwners = new Map<string, string>()
+  private readonly browserBinary: string
+  private readonly profileDir: string
   activeTargetId = ''
+
+  constructor(options: ChromeManagerOptions = {}) {
+    this.browserBinary = options.browserBinary ?? resolveBrowserBinary()
+    this.profileDir = options.profileDir ?? join(homedir(), 'Library', 'Application Support', 'Anton', 'anton-chrome')
+  }
 
   get running(): boolean {
     return this.ws !== undefined && this.ws.readyState === WebSocket.OPEN
   }
 
-  /** Launch (or attach to) the agent Chrome; resolves the ephemeral debug port. */
-  async ensureRunning(): Promise<void> {
+  /**
+   * Launch (or attach to) the agent Chrome; concurrent first calls share one
+   * startup, so a second browser process is never spawned for the same profile.
+   * @returns once the DevTools connection is open.
+   */
+  ensureRunning(): Promise<void> {
+    if (this.running) return Promise.resolve()
+    return this.starting ??= this.start().finally(() => { this.starting = undefined })
+  }
+
+  private async start(): Promise<void> {
     if (this.running) return
-    const profileDir = join(homedir(), 'Library', 'Application Support', 'Anton', 'anton-chrome')
+    const profileDir = this.profileDir
     mkdirSync(profileDir, { recursive: true })
-    if (!existsSync(chromeBinary)) throw new Error('Google Chrome is not installed at /Applications')
+    if (!existsSync(this.browserBinary)) throw new Error(`Browser executable is not installed at ${this.browserBinary}`)
     // Attach first: a Chrome from a previous bridge run may still be up, and
     // spawning a second instance only triggers the singleton handoff.
     if (await this.tryAttach(profileDir)) return
-    this.process = Bun.spawn([chromeBinary, `--user-data-dir=${profileDir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check'], {
-      stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
-    })
+    this.process = Bun.spawn([
+      this.browserBinary, `--user-data-dir=${profileDir}`, '--remote-debugging-address=127.0.0.1',
+      '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
     // DevToolsActivePort: [port, browser ws path], written once the socket is
     // up. Liveness uses kill(0) — awaiting process.exited here would block
     // for exactly as long as Chrome is healthy.
@@ -168,15 +217,73 @@ export class ChromeManager {
   }
 
   private async pageTargets(): Promise<Array<{ targetId: string; title: string; url: string }>> {
-    const { targetInfos } = await this.send('Target.getTargets')
+    const { targetInfos } = await this.send('Target.getTargets', { filter: [{ type: 'page', exclude: false }] })
     const infos: Array<{ targetId: string; type: string; title: string; url: string }> = Array.isArray(targetInfos)
       ? (targetInfos as Array<{ targetId: string; type: string; title: string; url: string; attached: boolean }>)
       : []
     return infos.filter(target => target.type === 'page').map(({ targetId, title, url }) => ({ targetId, title, url }))
   }
 
-  /** Ask tier: open a URL in a new tab of the agent profile (or navigate the active tab when `reuse`). */
-  async openUrl(url: string, reuse = false): Promise<{ title: string }> {
+  /**
+   * List the tabs an Agent may see. Without `owner` every page in the profile is
+   * returned; with `owner` only tabs whose ownership was recorded for that Agent.
+   * @param owner - exact Agent identity from the Host, or undefined for the whole profile.
+   * @returns tab identifiers with the current title and URL when the page inventory has them.
+   */
+  async listTabs(owner?: string): Promise<AntonBrowserTab[]> {
+    await this.ensureRunning()
+    const targets = await this.pageTargets()
+    if (owner === undefined) return targets.map(tab => ({ tabId: tab.targetId, title: tab.title, url: tab.url }))
+    const byId = new Map(targets.map(tab => [tab.targetId, tab]))
+    return [...this.tabOwners.entries()]
+      .filter(([, current]) => current === owner)
+      .map(([tabId]) => {
+        const target = byId.get(tabId)
+        return { tabId, title: target?.title ?? '', url: target?.url ?? '' }
+      })
+  }
+
+  /**
+   * Reject access to a tab owned by another Agent, and an unowned tab when the
+   * caller names an owner.
+   * @param tabId - explicit tab identifier from a Host-created tab.
+   * @param owner - exact Agent identity; undefined means the unscoped profile view.
+   * @throws Error when the tab is owned by another Agent or is not owned by `owner`.
+   */
+  assertTabOwner(tabId: string, owner?: string): void {
+    const current = this.tabOwners.get(tabId)
+    if (current !== undefined && current !== owner) throw new Error(`tab ${tabId} belongs to another Agent`)
+    if (owner !== undefined && current === undefined) throw new Error(`tab ${tabId} is not owned by this Agent`)
+  }
+
+  /**
+   * Run one operation after prior work on the same tab; different tabs proceed independently.
+   * @param tabId - tab whose operations must stay FIFO-ordered.
+   * @param operation - work to run after the tab's previous operation settles.
+   * @returns the operation's result.
+   */
+  async runTabExclusive<T>(tabId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.tabTails.get(tabId) ?? Promise.resolve()
+    const task = previous.then(operation)
+    const tail = task.then(() => {}, () => {})
+    this.tabTails.set(tabId, tail)
+    try {
+      return await task
+    } finally {
+      if (this.tabTails.get(tabId) === tail) this.tabTails.delete(tabId)
+    }
+  }
+
+  /**
+   * Open a URL in a new tab of the agent profile (or navigate the active tab when `reuse`).
+   * Brave can replace a provisional target during initial navigation, so the
+   * created id is adopted from the page inventory when it changes.
+   * @param url - http(s) URL already validated by the caller.
+   * @param reuse - navigate the active tab instead of creating one.
+   * @param owner - Agent identity recorded as the tab owner.
+   * @returns the owned tab identifier and the page title when known.
+   */
+  async openUrl(url: string, reuse = false, owner?: string): Promise<{ tabId: string; title: string }> {
     await this.ensureRunning()
     let targetId: string
     if (reuse && this.activeTargetId !== '') {
@@ -187,22 +294,34 @@ export class ChromeManager {
       const { targetId: created } = await this.send('Target.createTarget', { url })
       targetId = String(created)
     }
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const pages = await this.pageTargets()
+      if (pages.some(target => target.targetId === targetId)) break
+      const replacement = pages.find(target => target.url === url)
+      if (replacement !== undefined) { targetId = replacement.targetId; break }
+      await new Promise(resolveTimer => setTimeout(resolveTimer, 50))
+    }
     this.activeTargetId = targetId
+    if (owner !== undefined) this.tabOwners.set(targetId, owner)
     // Give the page a beat to set its title, then report it.
     await new Promise(resolveTimer => setTimeout(resolveTimer, 800))
     try {
       const { sessionId } = await this.sessionFor(targetId)
       const { result } = await this.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true }, sessionId)
-      return { title: String((result as { value?: unknown })?.value ?? '') }
+      return { tabId: targetId, title: String((result as { value?: unknown })?.value ?? '') }
     } catch {
-      return { title: '' }
+      return { tabId: targetId, title: '' }
     }
   }
 
-  /** Ask tier: read the active tab — title, URL, visible text, and a form outline. */
-  async readActive(): Promise<ChromeReadResult> {
+  /**
+   * Read one tab: title, URL, visible text, and a form outline.
+   * @param tabId - explicit tab; omitted reads the active tab.
+   * @returns the page snapshot.
+   */
+  async readTab(tabId?: string): Promise<ChromeReadResult> {
     await this.ensureRunning()
-    const { sessionId } = await this.sessionFor()
+    const { sessionId } = await this.sessionFor(tabId)
     const outline = `(() => {
       const fields = [...document.querySelectorAll('input, select, textarea')].filter(el => {
         const style = getComputedStyle(el); const rect = el.getBoundingClientRect()
@@ -233,14 +352,22 @@ export class ChromeManager {
     return value
   }
 
+  /** Compatibility wrapper for the single-tab desktop tools: reads the active tab. */
+  readActive(): Promise<ChromeReadResult> {
+    return this.readTab()
+  }
+
   /**
    * Execute a page mutation and report the observed result.
    * Fill = trusted click to focus + Input.insertText (site handlers behave);
    * click = trusted mouse press/release at the element's center.
+   * @param request - action, selector, and optional fill value.
+   * @param tabId - explicit tab; omitted acts on the active tab.
+   * @returns a one-line result the model can read.
    */
-  async performAct(request: ChromeActRequest): Promise<string> {
+  async performAct(request: ChromeActRequest, tabId?: string): Promise<string> {
     await this.ensureRunning()
-    const { sessionId } = await this.sessionFor()
+    const { sessionId } = await this.sessionFor(tabId)
     const locate = `(el => {
       if (!el) return null
       el.scrollIntoView({ block: 'center' })
@@ -268,18 +395,53 @@ export class ChromeManager {
     return `OK: clicked '${request.selector}' on '${request.pageTitle}'`
   }
 
+  /**
+   * Navigate one explicit tab; other tabs and their owners are unchanged.
+   * @param tabId - tab identifier already checked for ownership by the caller.
+   * @param url - validated http(s) destination.
+   * @returns the tab identifier and requested URL.
+   */
+  async navigateTab(tabId: string, url: string): Promise<AntonBrowserTab> {
+    await this.ensureRunning()
+    const { sessionId } = await this.sessionFor(tabId)
+    await this.send('Page.navigate', { url }, sessionId)
+    return { tabId, title: '', url }
+  }
+
+  /**
+   * Close one explicit tab and drop its CDP session, queue, and ownership record.
+   * @param tabId - tab identifier already checked for ownership by the caller.
+   */
+  async closeTab(tabId: string): Promise<void> {
+    await this.ensureRunning()
+    await this.send('Target.closeTarget', { targetId: tabId })
+    this.sessions.delete(tabId)
+    this.tabTails.delete(tabId)
+    this.tabOwners.delete(tabId)
+    if (this.activeTargetId === tabId) this.activeTargetId = ''
+  }
+
+  /**
+   * Stop the browser this manager launched and wait for its process to exit.
+   * Attached browsers that were not spawned here are only disconnected.
+   */
   async shutdown(): Promise<void> {
     this.ws?.close()
-    this.process?.kill()
+    const child = this.process
+    child?.kill()
+    if (child !== undefined) await child.exited
     this.ws = undefined
     this.process = undefined
     this.sessions.clear()
+    this.tabTails.clear()
+    this.tabOwners.clear()
     this.activeTargetId = ''
   }
 }
 
 let manager: ChromeManager | undefined
 
+/** Process-wide browser manager for the bridge's Anton profile. */
 export function getChromeManager(): ChromeManager {
   if (manager === undefined) manager = new ChromeManager()
   return manager
