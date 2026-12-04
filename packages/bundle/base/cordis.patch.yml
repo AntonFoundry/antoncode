@@ -351,6 +351,18 @@
     - id: command-feedback
       name: '@deepseek-ai/dsh-command-feedback'
 
+    - id: command-btw
+      name: '@deepseek-ai/dsh-command-btw'
+      config:
+        routes:
+          - provider: vazhi
+            model: auto
+        fallback: inherit-parent
+        spawnProvider: spawn
+        forkProvider: fork
+        maxDepth: 1
+        label: Side question
+
     - id: goal
       name: '@deepseek-ai/dsh-goal'
 
