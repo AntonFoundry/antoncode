@@ -674,3 +674,43 @@ describe('command attachments', () => {
     })
   })
 })
+
+describe('CommandResult metadata', () => {
+  it('detaches and deep-freezes lossless JSON metadata', async () => {
+    const ctx = await mount()
+    const { agent } = await mintAgentScope(ctx, 'metadata')
+    const meta = { kind: 'btw', child: { id: 'child-1' }, entries: [1, true] }
+    ctx.commands.register({
+      name: 'metadata',
+      description: 'Return metadata',
+      handler: () => ({ kind: 'success', meta }),
+    })
+
+    const execution = await ctx.commands.execute(agent, '/metadata', [], new AbortController().signal)
+
+    expect(execution?.result).toEqual({ kind: 'success', meta })
+    if (execution?.result.kind !== 'success') throw new Error('expected success')
+    expect(execution.result.meta).not.toBe(meta)
+    expect(Object.isFrozen(execution.result.meta)).toBe(true)
+    if (execution.result.meta === null || typeof execution.result.meta !== 'object' || Array.isArray(execution.result.meta)) {
+      throw new Error('expected record metadata')
+    }
+    expect(Object.isFrozen(execution.result.meta.child)).toBe(true)
+  })
+
+  it.each([
+    ['function', { callback: () => undefined }],
+    ['bigint', { count: 1n }],
+  ])('rejects %s command metadata', async (_kind, meta) => {
+    const ctx = await mount()
+    const { agent } = await mintAgentScope(ctx, `metadata-${_kind}`)
+    ctx.commands.register({
+      name: `metadata-${_kind}`,
+      description: 'Return invalid metadata',
+      handler: () => ({ kind: 'success', meta }),
+    })
+
+    await expect(ctx.commands.execute(agent, `/metadata-${_kind}`, [], new AbortController().signal))
+      .rejects.toThrow('success meta must be lossless JSON')
+  })
+})

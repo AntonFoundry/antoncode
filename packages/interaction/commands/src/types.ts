@@ -8,6 +8,7 @@
  */
 
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CommandDefinitionId, CommandId } from './brand.ts'
 import type { EncodedImageAttachment } from '@deepseek-ai/dsh-attachment/types'
 
@@ -30,6 +31,9 @@ export interface CommandInputDescriptor {
   readonly attachments?: boolean
 }
 
+/** Lossless JSON metadata returned only to the dispatching client. */
+export type CommandResultMeta = JsonValue
+
 /** Expected command outcome rendered directly by the dispatching UI. */
 export type CommandResult =
   | {
@@ -37,6 +41,8 @@ export type CommandResult =
     readonly text?: string
     /** Earlier authoritative domain event that owns a richer presentation. */
     readonly sourceEventSeq?: SessionSeq
+    /** Optional local client routing metadata; never written to the Session log. */
+    readonly meta?: CommandResultMeta
   }
   | { readonly kind: 'error'; readonly text: string }
 

@@ -5,6 +5,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import { deepFreeze, isJsonValue, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AttachmentError, admitEncodedImages } from '@deepseek-ai/dsh-attachment'
 import type { EncodedImageAttachment, FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
@@ -21,6 +22,7 @@ import type {
   CommandExecution,
   CommandInputDescriptor,
   CommandResult,
+  CommandResultMeta,
   CommandSubmitAttachment,
 } from './types.ts'
 
@@ -224,12 +226,17 @@ function normalizeDefinition(definition: CommandDefinition): RegisteredCommand {
   return { definition: normalized, descriptor }
 }
 
+/** Narrow unknown handler metadata to the command result's lossless JSON boundary. */
+function isCommandResultMeta(value: unknown): value is CommandResultMeta {
+  return isJsonValue(value)
+}
+
 /** Validate and detach an untrusted handler result at the registry boundary. */
 function normalizeResult(command: string, value: unknown): CommandResult {
   if (typeof value !== 'object' || value === null || !('kind' in value)) {
     throw new TypeError(`command "${command}" handler must return a CommandResult`)
   }
-  const result = value as { kind?: unknown; text?: unknown; sourceEventSeq?: unknown }
+  const result = value as { kind?: unknown; text?: unknown; sourceEventSeq?: unknown; meta?: unknown }
   if (result.kind === 'success') {
     if (result.text !== undefined && typeof result.text !== 'string') {
       throw new TypeError(`command "${command}" success text must be a string when supplied`)
@@ -240,10 +247,17 @@ function normalizeResult(command: string, value: unknown): CommandResult {
         || Object.is(result.sourceEventSeq, -0))) {
       throw new TypeError(`command "${command}" success sourceEventSeq must be a non-negative safe integer when supplied`)
     }
+    const meta = result.meta === undefined || !isCommandResultMeta(result.meta)
+      ? undefined
+      : snapshotJsonValue(result.meta)
+    if (result.meta !== undefined && meta === undefined) {
+      throw new TypeError(`command "${command}" success meta must be lossless JSON when supplied`)
+    }
     return Object.freeze({
       kind: 'success',
       ...result.text === undefined ? {} : { text: result.text },
       ...result.sourceEventSeq === undefined ? {} : { sourceEventSeq: SessionSeq(result.sourceEventSeq as number) },
+      ...meta === undefined ? {} : { meta: deepFreeze(meta) },
     })
   }
   if (result.kind === 'error') {
