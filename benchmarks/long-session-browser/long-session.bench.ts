@@ -385,7 +385,7 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
             await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
             await waitForTrajectory(page)
           })
-          await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+          await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).click()
           await page.waitForFunction(({ selector, expected }) => document.querySelectorAll(selector).length === expected, { selector: TAIL, expected: HISTORY_TURNS })
           const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
           await composer.fill('Continue the synthetic review and summarize the validation. '.repeat(30))
