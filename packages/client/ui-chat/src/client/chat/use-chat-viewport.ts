@@ -118,11 +118,23 @@ export class ChatViewport {
     scroller.addEventListener('scrollend', this.onScrollEnd, { passive: true, capture: true })
     for (const type of READING_INTENTS) scroller.addEventListener(type, this.onIntent, { passive: true, capture: true })
     if (typeof ResizeObserver !== 'undefined') {
-      this.observer = new ResizeObserver(() => {
+      let listWidth = 0
+      let columnWidth = 0
+      let gutter = 0
+      this.observer = new ResizeObserver((entries) => {
         if (this.elements !== elements) return
         // Read while layout is still clean, before this callback writes room or scroll positions. Those writes
         // leave the content height unchanged, so it is also the content this frame paints.
         this.settledContent = elements.scroller.scrollHeight - this.spacerHeight()
+        for (const { target, contentRect } of entries) {
+          if (target === list) listWidth = contentRect.width
+          if (target === column) columnWidth = contentRect.width
+        }
+        const nextGutter = Math.max(0, (listWidth - columnWidth) / 2)
+        if (nextGutter !== gutter) {
+          gutter = nextGutter
+          column.style.setProperty('--dsh-chat-end-gutter', `${gutter}px`)
+        }
         this.keepAboveClosing()
         this.reclaimBelow()
         this.invalidate()
@@ -130,6 +142,7 @@ export class ChatViewport {
       })
       this.observer.observe(column)
       this.observer.observe(scroller)
+      if (scroller !== list) this.observer.observe(list)
       if (composer !== null) this.observer.observe(composer)
     }
   }
@@ -139,6 +152,7 @@ export class ChatViewport {
     this.stopPreserving()
     this.motion.clear()
     if (this.elements !== null) this.elements.scroller.style.overflowAnchor = ''
+    this.elements?.column.style.removeProperty('--dsh-chat-end-gutter')
     this.dropClosing()
     this.elements?.scroller.removeEventListener('scroll', this.onScroll)
     this.elements?.scroller.removeEventListener('scrollend', this.onScrollEnd, true)
