@@ -140,6 +140,9 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     await seedSession(scaffold, await readFile(SEED, 'utf8'), SEED_ID)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
+    await page.addInitScript(() => {
+      localStorage.setItem('dsh.sidebar.memoryHeight', '120')
+    })
     await page.routeWebSocket('**/api/remote.mux', (route) => {
       const server = route.connectToServer()
       server.onMessage((message) => {
@@ -510,13 +513,13 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
    * @returns the session row locator, already present.
    */
   async function seededSessionRow(target = page) {
-    const ungroupedRow = target.getByText('Ungrouped', { exact: true }).locator('..').locator('..')
+    const ungroupedRow = target.locator('[data-row-key="workspace:"]')
     const ungroupedSection = ungroupedRow.locator('..')
     // Initial-current auto-expansion can race this gesture; converge on
     // expanded rather than assuming which update wins first.
     await expect.poll(async () => {
       if (await ungroupedRow.getAttribute('aria-expanded') !== 'true') {
-        await target.getByText('Ungrouped', { exact: true }).click()
+        await ungroupedRow.click()
         await target.waitForTimeout(50)
       }
       return await ungroupedRow.getAttribute('aria-expanded')
@@ -658,6 +661,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
       await hoverPage.goto(hoverScaffold.authenticatedUrl)
       await hoverPage.getByRole('button', { name: 'View options', exact: true }).click()
       await hoverPage.getByRole('menuitem', { name: 'Show all workspaces', exact: true }).click()
+      await hoverPage.locator('[data-row-key="archive-workspaces"] button').click()
       const session = await seededSessionRow(hoverPage)
       const sessionTitle = await session.locator('[class*="title"]').innerText()
       const workspace = (title: string) => hoverPage.locator('[data-row-key^="workspace:"]')
@@ -722,10 +726,12 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
           const consoleWatch = watchConsole(ui)
           await ui.context().grantPermissions(['clipboard-read', 'clipboard-write'])
           await ui.goto(hoverScaffold.authenticatedUrl)
+          await ui.getByRole('button', { name: 'View options', exact: true }).click()
+          await ui.getByRole('menuitem', { name: 'Show all workspaces', exact: true }).click()
           await ui.getByRole('button', { name: 'View options' }).click()
           await ui.getByRole('menuitem', { name: layout, exact: true }).click()
           if (layout !== 'In one list') {
-            const header = ui.getByRole('treeitem', { name: 'Ungrouped', exact: true })
+            const header = ui.locator('[data-row-key="workspace:"]')
             await expect.poll(async () => {
               if (await header.getAttribute('aria-expanded') !== 'true') await header.click()
               return header.getAttribute('aria-expanded')
@@ -947,8 +953,8 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
       scaffold.workspaceCwd,
     ), MODE)
     const sourceWorkspace = scaffold.ctx.workspaceRegistry.list().find(workspace => workspace.title === 'xx')!
-    await sourceWorkspace.setTitle('drag-source')
-    const dragSource = page.getByRole('treeitem').filter({ has: page.getByText('drag-source', { exact: true }) })
+    await sourceWorkspace.setTitle('workspace-drag-source')
+    const dragSource = page.getByRole('treeitem').filter({ has: page.getByText('workspace-drag-source', { exact: true }) })
     await dragSource.waitFor()
     await dragSource.dragTo(parent, { targetPosition: { x: 10, y: 3 } })
     await expect.poll(() => {
@@ -956,7 +962,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
       return ordered.findIndex(workspace => workspace.id === sourceWorkspace.id)
         < ordered.findIndex(workspace => workspace.id === parentWorkspace.id)
     }, { timeout: 10_000 }).toBe(true)
-    const lastChild = section.getByRole('treeitem', { name: 'project-one', exact: true })
+    const lastChild = section.getByRole('treeitem').last()
     const targetBounds = (await lastChild.boundingBox())!
     const sectionBounds = (await section.boundingBox())!
     expect(targetBounds.y + targetBounds.height / 2).toBeGreaterThan(sectionBounds.y + sectionBounds.height / 2)
@@ -1035,7 +1041,7 @@ describe('web e2e: New Session after an outdated blank cache', () => {
       onTestFailed(() => saveFailureShot(page, 'web-e2e-new-session-stale-blank'))
 
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-      const selected = page.locator('[role="treeitem"][aria-selected="true"]')
+      const selected = page.locator('[role="treeitem"][aria-selected="true"][data-row-key]')
       // Startup asks for a new conversation with the stale blank as its reuse
       // candidate; the Host declines the started Session and creates a blank one.
       await expect.poll(() => selected.innerText()).toBe('New Session')
@@ -1045,21 +1051,26 @@ describe('web e2e: New Session after an outdated blank cache', () => {
       // The declined Session's projections are reloaded, so its stale blank row reappears.
       await page.getByRole('treeitem', { name: /^Use the read tool twice/ }).click()
       await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).waitFor()
-      await expect.poll(() => selected.innerText()).not.toBe('New Session')
+      await selected.getByText('Use the read tool twice', { exact: true }).waitFor()
+      const layoutModes = page.getByRole('tablist', { name: 'Layout mode' })
+      await layoutModes.hover()
       const previous = (await selected.innerText()).split('\n')[0]!
       const before = await captureStableAria(page, '[role="tree"]', scaffold.workspaceCwd)
 
-      const creation = page.waitForResponse('**/api/session/create')
-      await page.getByRole('button', { name: 'New session', exact: true }).last().click()
-      const created = await creation
+      await page.getByRole('treeitem', { name: 'New session regression', exact: true }).hover()
+      const [created] = await Promise.all([
+        page.waitForResponse('**/api/session/create'),
+        page.getByRole('button', { name: 'New session in New session regression', exact: true }).click(),
+      ])
       // New Session names the blank startup created, not the recorded conversation, and the Host reuses it.
       expect(created.request().postDataJSON()).toHaveProperty('payload.args.request.sessionId', startupBlank)
       expect(await created.json()).toMatchObject({ result: { ok: true, value: { sessionId: startupBlank } } })
       await expect.poll(() => selected.innerText()).toBe('New Session')
-      await page.getByRole('tab', { name: 'Chat', exact: true }).waitFor({ state: 'hidden' })
+      await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).waitFor({ state: 'hidden' })
       expect(workspace.sessionIds).toHaveLength(2)
       expect(workspace.sessionIds).toContain(id)
       await page.getByRole('treeitem').filter({ hasText: previous }).waitFor()
+      await layoutModes.hover()
       const after = await captureStableAria(page, '[role="tree"]', scaffold.workspaceCwd)
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'new-session.expected.md'),
         `Before New Session\n${before}\nAfter New Session\n${after}`, MODE)
