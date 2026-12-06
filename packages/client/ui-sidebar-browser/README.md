@@ -44,6 +44,8 @@ The `browser.new` command opens a separate Browser page in the focused dock pane
 
 The toolbar provides Back, Forward, Reload, Go, and Open in system browser. On native macOS Anton the embedded page appears below the toolbar after the first successful load. It hides and stops tracking its position when the tab is hidden or loading fails. Web also offers a per-tab sandbox toggle; disabling it is temporary and displays an amber warning with neutral text. Desktop shows the observed page title. After a restart, Browser shows the saved title and URL; Restore or Reload opens that address only when requested.
 
+Open Browser tabs appear in Ctrl+X B by title or address under their workspace. Selecting a result reveals its existing Session and page in Context. Visited pages retain their live history across workspace or Session switches in the running app. Native macOS Browser forwards Ctrl+X B, Ctrl+X W, and Ctrl+Tab or Ctrl+Shift+Tab when the embedded page has keyboard focus.
+
 -----
 
 <a id="understand-the-implementation"></a>

@@ -7,6 +7,7 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
   private let id: String
   private weak var parent: WKWebView?
   private let emit: (String, [String: Any]) -> Void
+  private var bufferPrefixTime: TimeInterval?
 
   init(id: String, parent: WKWebView, emit: @escaping (String, [String: Any]) -> Void) {
     self.id = id
@@ -36,12 +37,47 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
     webView.isHidden = width <= 0 || height <= 0
   }
 
-  func hide() { webView.isHidden = true }
+  func hide() {
+    bufferPrefixTime = nil
+    webView.isHidden = true
+  }
+
+  /// Give keyboard focus to an already presented guest.
+  func focus() {
+    if !webView.isHidden { webView.window?.makeFirstResponder(webView) }
+  }
 
   /// Report a click in this guest without changing AppKit's first responder.
   func activate(ifHit hit: NSView) -> Bool {
     guard !webView.isHidden, hit === webView || hit.isDescendant(of: webView) else { return false }
+    bufferPrefixTime = nil
     emit(id, ["kind": "activated"])
+    return true
+  }
+
+  /// Forward Anton navigation chords only while this visible guest owns the keyboard.
+  func handleShortcut(_ event: NSEvent, responder: NSView) -> Bool {
+    guard !webView.isHidden, responder === webView || responder.isDescendant(of: webView) else { return false }
+    let modifiers = event.modifierFlags.intersection([.control, .shift, .command, .option])
+    let key = event.charactersIgnoringModifiers?.lowercased()
+    let prefix = bufferPrefixTime
+    bufferPrefixTime = nil
+    let command: String
+    if event.keyCode == 48 && (modifiers == .control || modifiers == [.control, .shift]) {
+      command = modifiers.contains(.shift) ? "previous-tab" : "next-tab"
+    } else if modifiers == .control && key == "x" {
+      bufferPrefixTime = event.timestamp
+      return true
+    } else if modifiers.isEmpty, let prefix, event.timestamp - prefix < 2 {
+      switch key {
+      case "b": command = "switch-buffer"
+      case "w": command = "switch-workspace"
+      default: return false
+      }
+    } else {
+      return false
+    }
+    emit(id, ["kind": "shortcut", "command": command])
     return true
   }
 

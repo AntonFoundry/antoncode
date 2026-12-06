@@ -134,6 +134,13 @@ export interface SidebarRightTabDefinition {
    * @returns the title in the current language.
    */
   readonly title: (address: string) => string
+  /**
+   * Include the tab in the application buffer picker when this provider can describe it.
+   * @param sessionId - Session that owns the occurrence.
+   * @param tabId - stable tab identity in that Session.
+   * @returns searchable metadata, or an empty object to use the tab's initial title.
+   */
+  readonly describeBuffer?: (sessionId: string, tabId: string) => { title?: string; detail?: string }
   /** Entry boxes for the guide page. Omit to stay off it. */
   readonly guide?: readonly SidebarRightGuideEntry[]
 }

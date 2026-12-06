@@ -1075,6 +1075,40 @@ export function tabNeighborLeaf(node: WmNode, leafId: string, dir: WmDir): strin
 }
 
 /**
+ * Cycle within the nearest tabbed ancestor, wrapping at the end.
+ * @param node - layout tree.
+ * @param leafId - focused pane.
+ * @param step - tab order direction.
+ * @returns the leaf to reveal, or undefined outside a tab group.
+ */
+export function cycleLeafTab(node: WmNode, leafId: string, step: -1 | 1): string | undefined {
+  const frame = ancestorPath(node, leafId)?.findLast(ancestor => ancestor.split.tabbed === true)
+  if (frame === undefined) return undefined
+  const { children } = frame.split
+  const child = children[(frame.index + step + children.length) % children.length]
+  return child === undefined ? undefined : firstLeafId(child)
+}
+
+/**
+ * Move one leaf out of its nearest tabbed group into a neighboring split.
+ * @param node - layout tree.
+ * @param leafId - pane to move.
+ * @returns a layout retaining the leaf and its buffer identity.
+ */
+export function splitOutLeaf(node: WmNode, leafId: string): WmNode {
+  const leaf = findLeaf(node, leafId)
+  const group = ancestorPath(node, leafId)?.findLast(ancestor => ancestor.split.tabbed === true)?.split
+  if (leaf === undefined || group === undefined) return node
+  const siblings = removeLeaf(group, leafId)
+  const replace = (part: WmNode): WmNode => {
+    if (part.kind === 'leaf') return part
+    if (part.id === group.id) return { kind: 'split', id: freshMoveSplitId(), dir: group.dir, weights: [1, 1], children: [siblings, leaf] }
+    return { ...part, children: part.children.map(replace) }
+  }
+  return replace(node)
+}
+
+/**
  * Tab one leaf onto another (i3 tabbed-container semantics): the source leaf
  * leaves its current position and becomes a tab of the target. A target
  * already living in a tabbed split gains a sibling tab; any other target is

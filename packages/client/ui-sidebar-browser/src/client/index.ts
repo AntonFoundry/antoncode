@@ -19,7 +19,7 @@ import type { BrowserPageFactory } from './browser/BrowserPage.ts'
 import { BROWSER_ID, browserDefinition } from './definition.tsx'
 import { BrowserGuide, type BrowserGuideInjected } from './BrowserGuide.tsx'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
-import { createBrowserStore } from './browser/store.ts'
+import { createBrowserStore, readSavedBrowserLabel } from './browser/store.ts'
 
 export type { BrowserBodyProps } from './view/BrowserBody.tsx'
 export type { BrowserControllerState, BrowserInjected, BrowserMountRequest } from './browser/BrowserController.ts'
@@ -78,9 +78,16 @@ export function apply(ctx: Context): void {
   const desktop = carrier?.protocolVersion === 1 ? carrier.browser : undefined
   const native = carrier?.protocolVersion === 1 ? carrier.nativeBrowser : undefined
   ctx.effect(() => ctx.locale.register(namespace, { zh, en, ja, es, fr, de, ru, pt }), 'ui-sidebar-browser.copy')
-  ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: desktop !== undefined || native !== undefined }), 'ui-sidebar-browser.type')
+  const controllers = new Map<string, BrowserInjected>()
+  ctx.effect(() => ctx.sidebarRightTabs.register({
+    ...browserDefinition(t), keepMounted: true,
+    describeBuffer(sessionId, tabId) {
+      const state = controllers.get(sessionId)?.keyedHooks.browserState(tabId)?.getSnapshot()
+      const target = state?.frame.target ?? state?.restoreTarget
+      return target === undefined ? readSavedBrowserLabel(sessionId, tabId) : { title: target.title, detail: target.url }
+    },
+  }), 'ui-sidebar-browser.type')
   const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory): void => {
-    const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected>()
     scope.effect(() => async () => {
       const pending = [...controllers.values()].map(controller => controller.dispose())
       controllers.clear()

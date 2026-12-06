@@ -23,12 +23,18 @@ class NativePresentation implements BrowserPresentation {
     host.setAttribute('data-native-browser-viewport', '')
     this.host = host
     const visibility = new MutationObserver(() => { this.trackPosition() })
+    const focus = (): void => {
+      this.trackPosition()
+      if (this.placement !== undefined) this.bridge.focus?.(this.id)
+    }
+    host.addEventListener('dsh-focus-browser-page', focus)
     for (let ancestor: HTMLElement | null = host; ancestor !== null; ancestor = ancestor.parentElement) {
       visibility.observe(ancestor, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'inert'] })
     }
     this.trackPosition()
     return () => {
       visibility.disconnect()
+      host.removeEventListener('dsh-focus-browser-page', focus)
       host.removeAttribute('data-native-browser-viewport')
       this.host = undefined
       this.trackPosition()
@@ -44,6 +50,12 @@ class NativePresentation implements BrowserPresentation {
     // Notify the dock and frame ancestors without transferring keyboard input
     // away from the native guest.
     host.dispatchEvent(new FocusEvent('focus'))
+  }
+  shortcut(command: Extract<NativeBrowserEvent, { kind: 'shortcut' }>['command']): void {
+    const host = this.host
+    if (this.placement === undefined || host === undefined || !host.isConnected || host.closest(HIDDEN) !== null) return
+    this.activate()
+    host.dispatchEvent(new CustomEvent('dsh-native-browser-shortcut', { bubbles: true, detail: command }))
   }
   private hide(): void {
     if (this.placement === undefined) return
@@ -100,6 +112,10 @@ class NativeFrame implements BrowserFrame {
   private observe(event: NativeBrowserEvent): void {
     if (event.kind === 'activated') {
       this.presentation.activate()
+      return
+    }
+    if (event.kind === 'shortcut') {
+      this.presentation.shortcut(event.command)
       return
     }
     const current = this.store.getSnapshot()

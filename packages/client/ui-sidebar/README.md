@@ -29,6 +29,8 @@ The dsh web client sidebar lets users recognize the active build, start a new se
 <a id="use-this-package"></a>
 ## Use this package
 
+The shell passes the selected workspace to the session browsing region. Workspace navigation remains available in the application's workspace strip and picker.
+
 The sidebar is the navigation shell: users see the brand, start new sessions, add Workspaces, collapse the rail, and reach Settings. Feature plugins fill its seats — ui-workspace fills `sidebar.workspaces`, memory plugins add panels to the `sidebar.memory` list, ui-settings registers the trigger row and settings panel at `sidebar.settings`.
 
 ### Brand and New Session

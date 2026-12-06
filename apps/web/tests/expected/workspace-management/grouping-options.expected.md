@@ -1,4 +1,6 @@
 - menu:
+  - menuitem "Show current workspace"
+  - separator
   - text: Group by
   - menuitem "WorkSpace"
   - menuitem "Workspace Tree"

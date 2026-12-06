@@ -16,7 +16,7 @@ import type { SessionTarget } from '@deepseek-ai/dsh-api-session-controller/clie
 import { agentBoardEn } from './agent-board-locales.ts'
 import { createBoardSessionActions } from './board-session-actions.ts'
 import { createTerminalSessionDisposer } from './terminal-session-disposal.ts'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 
 /**
  * The navigation members this frame calls on `ctx.uiWorkspace`, declared here
@@ -31,6 +31,8 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
  * change both together.
  */
 interface WorkspaceNavigation {
+  /** Release the selected Conversation and supersede pending navigation. */
+  clearSession(): void
   /** Select a Session and show its Conversation as one UI navigation action. */
   openSession(target: SessionTarget): void
   /** Create or reuse a Session in a Workspace without awaiting the open. */
@@ -50,6 +52,14 @@ interface RightPanelSurface {
   isExpanded(): boolean
   /** Collapse the column, or expand it and focus its active dock pane. */
   toggleExpanded(): void
+  /** @returns open Context buffers, including hidden Session views. */
+  listBuffers(): ReturnType<WmFrameInjected['listContextBuffers']>
+  /** @param id - buffer identity. @returns whether its tab was revealed. */
+  revealBuffer(id: string): boolean
+  /** @param step - tab order direction. @returns whether selection changed. */
+  cycleBuffer(step: -1 | 1): boolean
+  /** @param split - split out or join another pane. @returns whether the tab moved. */
+  groupBuffer(split: boolean): boolean
 }
 
 /**
@@ -84,7 +94,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { PanelInfo } from './service.ts'
-import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'
+import { en, ja, es, fr, de, ru, pt, zh, workspaceTabsEn } from './shortcut-locales.ts'
 import { WmFrame } from './WmFrame.tsx'
 import type { WmFrameInjected, WmFrameProps } from './WmFrame.tsx'
 import { useSyncExternalStore } from 'react'
@@ -119,6 +129,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'shortcuts.layout': keyof typeof zh
     /** Workspace-scoped Agents board labels. */
     'layout.agentBoard': keyof typeof agentBoardEn
+    /** Workspace navigation labels. */
+    'layout.workspaces': keyof typeof workspaceTabsEn
   }
 
   interface GlobalStandardProps {
@@ -260,6 +272,8 @@ export interface SidebarOwnerProps {
   brandInFrame?: boolean
   /** Session whose chat buffer is active; sidebar memory panels use it as their scope. */
   scopeSessionId?: string | undefined
+  /** When set, the workspace whose sessions fill the left sidebar. */
+  workspaceScopeId?: WorkspaceId | undefined
 }
 
 /** Right column owner share: resolved normal geometry and opening eligibility. */
@@ -338,6 +352,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register('shortcuts.layout', { zh, en, ja, es, fr, de, ru, pt }), 'layout: command labels')
   const t = ctx.locale.bind('shortcuts.layout')
   ctx.effect(() => ctx.locale.register('layout.agentBoard', { en: agentBoardEn, zh: agentBoardEn }), 'layout: Agents board labels')
+  ctx.effect(() => ctx.locale.register('layout.workspaces', { en: workspaceTabsEn, zh: workspaceTabsEn }), 'layout: workspace labels')
   const boardLifetime = new AbortController()
   ctx.effect(() => () => { boardLifetime.abort() }, 'ui-layout: board operations')
   const boardActions = createBoardSessionActions(ctx.sessions, boardLifetime.signal)
@@ -420,6 +435,10 @@ export function apply(ctx: ClientContext): void {
         if (surface === undefined || mainSessionOf(ctx) === undefined || surface.isExpanded()) return
         surface.toggleExpanded()
       },
+      listContextBuffers: () => (ctx.get('sidebarRight') as RightPanelSurface | undefined)?.listBuffers() ?? [],
+      revealContextBuffer: id => (ctx.get('sidebarRight') as RightPanelSurface | undefined)?.revealBuffer(id) ?? false,
+      cycleContextBuffer: step => (ctx.get('sidebarRight') as RightPanelSurface | undefined)?.cycleBuffer(step) ?? false,
+      groupContextBuffer: split => (ctx.get('sidebarRight') as RightPanelSurface | undefined)?.groupBuffer(split) ?? false,
       openSession: (sessionId: string) => {
         const id = sessionId as SessionId
         workspaceUiOf(ctx)?.openSession(ctx.sessions.subagentAddress(id) ?? id)
@@ -446,15 +465,17 @@ export function apply(ctx: ClientContext): void {
       },
       agentBoardText: ctx.locale.bind('layout.agentBoard'),
       promptSession: boardActions.promptSession,
-      openWorkspace: (workspaceId: string) => {
+      workspaceText: ctx.locale.bind('layout.workspaces'),
+      openWorkspace: (workspaceId, preferredSession) => {
         const view = ctx.workspaces.list.getSnapshot().items.find(w => w.workspaceId === workspaceId)
+        const archived = ctx.workspaces.list.getSnapshot().archivedSessionIds
         const list = ctx.sessions.list.getSnapshot()
-        const latest = view?.sessionIds
-          .map(id => list.byId[id])
-          .filter(session => session !== undefined)
-          .sort((a, b) => b.updatedAt - a.updatedAt)[0]
-        if (latest !== undefined) workspaceUiOf(ctx)?.openSession(latest.id)
-        else workspaceUiOf(ctx)?.startSession(view?.workspaceId, undefined)
+        const available = view?.sessionIds.filter(id => !archived.includes(id) && list.byId[id] !== undefined) ?? []
+        const previous = available.find(id => id === preferredSession)
+        const latest = available.sort((a, b) => (list.byId[b]?.updatedAt ?? 0) - (list.byId[a]?.updatedAt ?? 0))[0]
+        const target = previous ?? latest
+        if (target === undefined) workspaceUiOf(ctx)?.clearSession()
+        else workspaceUiOf(ctx)?.openSession(target)
       },
       // The dired faces route through the workspace navigation seam. Its
       // listing reports directories only, so the files buffer shows

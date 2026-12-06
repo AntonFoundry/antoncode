@@ -9,8 +9,10 @@ final class SidebarBrowserFixture: NSObject, WKNavigationDelegate {
     styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false
   )
   private var activations = 0
+  private var shortcuts: [String] = []
   private lazy var browser = NativeSidebarBrowser(id: "fixture", parent: root) { [weak self] _, event in
     if event["kind"] as? String == "activated" { self?.activations += 1 }
+    if let command = event["command"] as? String { self?.shortcuts.append(command) }
   }
 
   func start() {
@@ -49,8 +51,20 @@ final class SidebarBrowserFixture: NSObject, WKNavigationDelegate {
       }
       precondition(!self.browser.activate(ifHit: self.root), "Host chrome must not activate a guest")
       precondition(self.browser.activate(ifHit: hit), "A guest click must activate the Context pane")
+      func key(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1,
+                         windowNumber: self.window.windowNumber, context: nil, characters: characters,
+                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+      }
+      precondition(!self.browser.handleShortcut(key("\t", 48, .control), responder: self.root))
+      precondition(!self.browser.handleShortcut(key("b", 11), responder: hit))
+      precondition(self.browser.handleShortcut(key("x", 7, .control), responder: hit))
+      precondition(self.browser.handleShortcut(key("b", 11), responder: hit))
+      precondition(self.browser.handleShortcut(key("\t", 48, [.control, .shift]), responder: hit))
+      precondition(self.shortcuts == ["switch-buffer", "previous-tab"])
       self.browser.hide()
       precondition(!self.browser.activate(ifHit: hit), "A hidden guest cannot activate its pane")
+      precondition(!self.browser.handleShortcut(key("\t", 48, .control), responder: hit))
       precondition(self.activations == 1, "Only the guest click should notify the host")
       self.browser.close()
       print("Native sidebar guest starts below the address bar")

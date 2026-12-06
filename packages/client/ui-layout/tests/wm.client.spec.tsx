@@ -24,6 +24,7 @@ import { LayoutController } from '@deepseek-ai/dsh-client-ui-layout/src/client/s
 import type { PanelActions, WmTreeSource } from '@deepseek-ai/dsh-client-ui-layout/src/client/service.ts'
 import { WmFrame } from '@deepseek-ai/dsh-client-ui-layout/src/client/WmFrame.tsx'
 import type { WmFrameProps } from '@deepseek-ai/dsh-client-ui-layout/src/client/WmFrame.tsx'
+import { workspaceTabsEn } from '@deepseek-ai/dsh-client-ui-layout/src/client/shortcut-locales.ts'
 import { FilesBuffer } from '@deepseek-ai/dsh-client-ui-layout/src/client/FilesBuffer.tsx'
 import type { WmNode } from '@deepseek-ai/dsh-client-ui-layout/src/client/wm.ts'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
@@ -477,6 +478,7 @@ function mountFrame(
   initialTree?: WmNode,
   workspaces?: { id: string; title: string; sessionIds?: string[] }[],
   disposeTerminalSession: WmFrameProps['disposeTerminalSession'] = vi.fn(async () => {}),
+  navigation?: Partial<Pick<WmFrameProps, 'openSession' | 'openWorkspace' | 'listContextBuffers' | 'revealContextBuffer'>>,
 ) {
   window.innerWidth = frameWidth
   const layout = createLayoutStore().create()
@@ -501,7 +503,9 @@ function mountFrame(
         ? {}
         : {
           [current]: { id: current, displayTitle: 'Test', cwd: '/proj/wm', running: false, blank: selectedSessionBlank.current, updatedAt: 1, retainedBy: { mainView: 1 } },
-          ...Object.fromEntries(extraSessions.map(s => [s.id, { ...s, running: false, blank: false, updatedAt: 1, retainedBy: {} }])),
+          ...Object.fromEntries(extraSessions.filter(s => s.id !== current).map(s => [s.id, {
+            ...s, running: false, blank: false, updatedAt: 1, retainedBy: {},
+          }])),
         },
       current,
       phase: 'ready',
@@ -546,18 +550,24 @@ function mountFrame(
       readTextFile={path => Promise.resolve({ content: `text of ${path}`, truncated: false })}
       openWorkspace={openWorkspaceStub}
       openSession={vi.fn()}
+      workspaceText={key => workspaceTabsEn[key as keyof typeof workspaceTabsEn] ?? key}
       interruptSession={vi.fn(async () => {})}
       promptSession={vi.fn(async () => {})}
       disposeTerminalSession={disposeTerminalSession}
       agentBoardText={key => key}
       previewTheme={vi.fn()}
       expandRightPanel={expandRightPanelStub}
+      listContextBuffers={() => []}
+      revealContextBuffer={() => false}
+      cycleContextBuffer={() => false}
+      groupContextBuffer={() => false}
       renderSlot={renderSlot}
       useSessions={useSessions}
       useWorkspaces={((sel: (s: WorkspaceListState) => unknown) => sel(workspaceState)) as never}
       usePanelInfo={usePanelInfoStub}
       {...unusedStandardProps}
       useSessionStatus={select => select(new Map())}
+      {...navigation}
     />
   )
   const utils = render(element())
@@ -566,7 +576,7 @@ function mountFrame(
 
 /** Records the workspace-open resolutions (C-x w Enter path). */
 const openWorkspaceLog: string[] = []
-function openWorkspaceStub(workspaceId: string): void { openWorkspaceLog.push(workspaceId) }
+function openWorkspaceStub(workspaceId: string | undefined): void { openWorkspaceLog.push(workspaceId ?? '') }
 
 /** Fire one synthetic keydown at the window (capture-phase listener target). */
 interface PressMods {
@@ -1206,20 +1216,19 @@ describe('per-window session buffers', () => {
     expect(buffersOf(wm.getSnapshot().tree).filter(id => id.startsWith('buffer:session:')).length).toBe(2)
   })
 
-  it('C-x b lists one candidate per workspace session and Enter pins the focused window', () => {
+  it('C-x b switches to the workspace owning a session', () => {
     extraSessions.push({ id: 's-1', displayTitle: 'Alpha' })
-    const { getByLabelText, wm } = mountFrame(undefined, [{ id: 'ws-1', title: 'One', sessionIds: ['s-1'] }])
+    const openSession = vi.fn()
+    const { getByLabelText, wm } = mountFrame(undefined, [{ id: 'ws-1', title: 'One', sessionIds: ['s-1'] }],
+      undefined, { openSession })
     act(() => { wm.actions.setFocus(WM_LEAF_SIDEBAR) })
     press('x', { ctrlKey: true })
     press('b')
     const input = getByLabelText('Switch buffer') as HTMLInputElement
     typeInput(input, 'Alpha')
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
-    // The focused sidebar window switched to the pinned session buffer; the
-    // registry gained its entry (Emacs: a switch, never a split).
-    expect(findLeaf(wm.getSnapshot().tree, WM_LEAF_SIDEBAR)?.buffer).toBe('buffer:session:s-1')
-    expect(wm.getSnapshot().buffers.some(b => b.id === 'buffer:session:s-1')).toBe(true)
-    expect(leafIds(wm.getSnapshot().tree)).toHaveLength(2)
+    expect(openSession).toHaveBeenCalledWith('s-1')
+    expect(findLeaf(wm.getSnapshot().tree, WM_LEAF_SIDEBAR)?.buffer).toBe('sidebar')
   })
 
   // FIXME: per-pane Session pinning awaits a retained SessionReference per pane (see the ui-layout README).
@@ -1590,6 +1599,33 @@ describe('Emacs chords (window listener)', () => {
     const input = getByLabelText('Switch workspace') as HTMLInputElement
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     expect(openWorkspaceLog).toEqual(['ws-1'])
+  })
+
+  it('keeps a separate split layout and focus for each open workspace tab', () => {
+    extraSessions.push({ id: 's-2', displayTitle: 'Beta' })
+    localStorage.setItem('dsh.layout.openWorkspaces', JSON.stringify(['one', 'two']))
+    const openWorkspace = vi.fn((id: string | undefined) => {
+      selectedSession.current = (id === 'one' ? 's-test' : 's-2') as SessionId
+    })
+    const frame = mountFrame(undefined, [
+      { id: 'one', title: 'Project One', sessionIds: ['s-test'] },
+      { id: 'two', title: 'Project Two', sessionIds: ['s-2'] },
+    ], undefined, { openWorkspace })
+    const { getByRole, wm, rerenderFrame } = frame
+    act(() => { wm.actions.setFocus('conversation') })
+    press('x', { ctrlKey: true })
+    press('3')
+    const oneTree = wm.getSnapshot().tree
+    const oneFocus = wm.getSnapshot().focusedLeafId
+    act(() => { getByRole('button', { name: 'Project Two' }).click() })
+    rerenderFrame()
+    expect(leafIds(wm.getSnapshot().tree)).toHaveLength(2)
+    expect(getByRole('button', { name: 'Project Two' }).getAttribute('aria-current')).toBe('true')
+    act(() => { getByRole('button', { name: 'Project One' }).click() })
+    rerenderFrame()
+    expect(openWorkspace.mock.calls.at(-1)).toEqual(['one', 's-test'])
+    expect(wm.getSnapshot().tree).toEqual(oneTree)
+    expect(wm.getSnapshot().focusedLeafId).toBe(oneFocus)
   })
 
   it('M-x opens the extended-command palette; a filtered pick executes the command', () => {

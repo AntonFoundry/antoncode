@@ -9,3 +9,4 @@
 - HTTPS history: one -> two -> one -> two
 - Loopback HTTP: loaded under the default sandbox
 - Invalid protocol: Only HTTP and HTTPS addresses are supported; use Document Preview for local files.
+- Buffer search by browser URL: switches to the owning workspace, reveals Context, and retains the loaded page

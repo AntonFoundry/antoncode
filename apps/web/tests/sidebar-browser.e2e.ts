@@ -129,7 +129,32 @@ describe.skipIf(MODE === 'record')('web e2e: Sidebar Browser', () => {
       '- HTTPS history: one -> two -> one -> two',
       '- Loopback HTTP: loaded under the default sandbox',
       `- Invalid protocol: ${blocked}`,
+      await workspaceBufferRoundTrip(input, frame),
     ].join('\n'), MODE)
     await assertFixtureInventory(SNAPSHOT_DIR, ['browser.expected.md'])
   })
+
+  async function workspaceBufferRoundTrip(input: ReturnType<Page['locator']>, frame: ReturnType<Page['locator']>): Promise<string> {
+    await input.fill('https://browser.test/workspace-page')
+    await input.press('Enter')
+    await page.frameLocator('[data-sidebar-browser-frame]').getByRole('heading', { name: 'workspace-page' }).waitFor()
+    const workspaces = page.getByRole('navigation', { name: 'Workspaces' })
+    const original = workspaces.getByRole('button', { name: 'workspace', exact: true })
+    await expect.poll(() => original.getAttribute('aria-current')).toBe('true')
+    await connectFreshWorkspace(page, scaffold.workspaceCwd, 'second-project')
+    const second = workspaces.getByRole('button', { name: 'second-project', exact: true })
+    await expect.poll(() => second.getAttribute('aria-current')).toBe('true')
+    await frame.waitFor({ state: 'hidden' })
+
+    await page.keyboard.press('Control+x')
+    await page.keyboard.press('b')
+    const picker = page.getByRole('textbox', { name: 'Switch buffer' })
+    await picker.fill('browser.test/workspace-page')
+    await picker.press('Enter')
+    await expect.poll(() => original.getAttribute('aria-current')).toBe('true')
+    await frame.waitFor({ state: 'visible' })
+    await page.frameLocator('[data-sidebar-browser-frame]').getByRole('heading', { name: 'workspace-page' }).waitFor()
+    await page.locator('[data-buffer="details"][data-focused]').waitFor()
+    return '- Buffer search by browser URL: switches to the owning workspace, reveals Context, and retains the loaded page'
+  }
 })

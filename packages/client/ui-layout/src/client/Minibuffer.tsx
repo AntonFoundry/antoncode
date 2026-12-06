@@ -24,7 +24,9 @@ export interface MinibufferCandidate {
    * under one non-row header. Filtering matches the section text too.
    */
   section?: string
-  hint?: string
+  hint?: string | undefined
+  /** Session to reveal for a Context buffer. */
+  sessionId?: string
 }
 
 /** One rendered list entry: a section header divider or a candidate row. */
@@ -90,7 +92,8 @@ export function Minibuffer({ prompt, candidates, onExecute, onCancel, freeEntry 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     const hit = (c: MinibufferCandidate): boolean => (
-      c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q) || (c.section?.toLowerCase().includes(q) ?? false)
+      c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)
+        || (c.section?.toLowerCase().includes(q) ?? false) || (c.hint?.toLowerCase().includes(q) ?? false)
     )
     return q === '' ? candidates : candidates.filter(hit)
   }, [candidates, query])

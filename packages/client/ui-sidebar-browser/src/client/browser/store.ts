@@ -3,6 +3,27 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-sto
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { BrowserTabState } from './BrowserPersistence.ts'
 
+const browserPersistence = 'dsh.sidebar-browser.v1'
+
+/**
+ * Read searchable metadata for a saved page without attaching its view.
+ * @param sessionId - owner of the Browser checkpoint.
+ * @param tabId - selected tab within that Session.
+ * @returns the title and address if the checkpoint contains both.
+ */
+export function readSavedBrowserLabel(sessionId: string, tabId: string): { title?: string; detail?: string } {
+  try {
+    const raw = localStorage.getItem(`${browserPersistence}.${sessionId}`)
+    if (raw === null) return {}
+    const saved: { byTab?: Record<string, { index?: unknown; entries?: unknown }> } | null = JSON.parse(raw)
+    const page = saved?.byTab?.[tabId]
+    if (typeof page?.index !== 'number' || !Array.isArray(page.entries)) return {}
+    const target: { url?: unknown; title?: unknown } | undefined = page.entries[page.index]
+    if (typeof target?.url !== 'string') return {}
+    return { title: typeof target.title === 'string' ? target.title : target.url, detail: target.url }
+  } catch (_unreadableCheckpoint) { return {} }
+}
+
 /** All Browser tabs in one Session-scoped store. */
 export interface BrowserState {
   byTab: Record<TabId, BrowserTabState>
@@ -20,7 +41,7 @@ type BrowserActions = {
 export function createBrowserStore(): EngineStoreHandle<BrowserState, BrowserActions> {
   return defineStore({
     init: (): BrowserState => ({ byTab: {} }),
-    persist: 'dsh.sidebar-browser.v1',
+    persist: browserPersistence,
     actions: {
       replace: (draft, tabId: TabId, state: BrowserTabState) => { draft.byTab[tabId] = state },
       forget: (draft, tabId: TabId) => {

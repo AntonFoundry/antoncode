@@ -22,3 +22,17 @@ export const ru = { toggle: 'Переключить левую боковую п
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = { toggle: 'Alternar barra lateral esquerda' } satisfies Record<keyof typeof en, string>
+
+/** Workspace strip and picker labels. */
+export const workspaceTabsEn = {
+  workspaces: 'Workspaces',
+  open: 'Open workspace',
+  close: 'Close workspace tab',
+  ungrouped: 'Ungrouped',
+  switchBuffer: 'Switch buffer',
+  switchWorkspace: 'Switch workspace',
+  moveToGroup: 'Move to tab group',
+  noGroup: 'No tab group is available',
+  noSplit: 'This tab cannot split out at the current width or layout',
+  tabUnavailable: 'The selected tab could not be opened',
+}

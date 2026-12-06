@@ -104,6 +104,10 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
         if browser.activate(ifHit: hit) { return }
       }
     }
+    window.onGuestKeyDown = { [weak self, weak window] event in
+      guard let self, let responder = window?.firstResponder as? NSView else { return false }
+      return self.sidebarBrowsers.values.contains { $0.handleShortcut(event, responder: responder) }
+    }
     window.delegate = self
     window.tabbingMode = .disallowed
     // A saved frame wins; otherwise the window opens centred.
@@ -121,6 +125,7 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
       place: (id, bounds) => post('place', id, {bounds}), hide: id => post('hide', id),
       navigate: (id, url) => post('navigate', id, {url}), back: id => post('back', id),
       forward: id => post('forward', id), reload: id => post('reload', id),
+      focus: id => post('focus', id),
       release: async id => { listeners.delete(id); post('release', id); },
       subscribe: (id, listener) => { listeners.set(id, listener); return () => listeners.delete(id); },
     };
@@ -136,6 +141,7 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
           let id = body["id"] as? String, let root = webView else { return }
     if op == "release" { sidebarBrowsers.removeValue(forKey: id)?.close(); return }
     if op == "hide" { sidebarBrowsers[id]?.hide(); return }
+    if op == "focus" { sidebarBrowsers[id]?.focus(); return }
     let browser = sidebarBrowsers[id] ?? {
       let value = NativeSidebarBrowser(id: id, parent: root, emit: { [weak self] id, event in self?.emitBrowser(id, event) })
       sidebarBrowsers[id] = value
@@ -374,11 +380,14 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
 
 private final class AntonMainWindow: NSWindow {
   var onGuestPointerDown: ((NSEvent) -> Void)?
+  var onGuestKeyDown: ((NSEvent) -> Bool)?
 
   override func sendEvent(_ event: NSEvent) {
     switch event.type {
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       onGuestPointerDown?(event)
+    case .keyDown:
+      if onGuestKeyDown?(event) == true { return }
     default:
       break
     }

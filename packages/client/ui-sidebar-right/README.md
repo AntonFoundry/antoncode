@@ -73,6 +73,8 @@ The store saves each Session's layout, tab identities, selection, split ratios, 
 
 `sidebarRight.openTabs` publishes stable metadata for every open tab across saved and adopted Sessions. Startup discovery reads the layout keys without mounting dormant content, pinning files or activating Agents. Adopted stores replace their own metadata on membership commits, and permanently cleared scopes remove it. Other windows' storage writes do not overwrite this window's live membership. Providers use this inventory to restore their own resource lifetimes.
 
+A tab definition can provide `describeBuffer(sessionId, tabId)` to include its existing tabs in the application buffer picker. The callback reads title and search detail without mounting the body. The picker selects the owning Session before revealing the existing occurrence.
+
 <a id="extension-seats"></a>
 ## Extension seats
 

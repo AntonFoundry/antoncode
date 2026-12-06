@@ -80,7 +80,7 @@ describe('ui-sidebar-browser apply', () => {
     }
     vi.stubGlobal('dshDesktop', { protocolVersion, browser: bridge })
     const h = await boot()
-    expect(h.tabs.get(BROWSER_KIND)?.keepMounted).toBe(protocolVersion === 1)
+    expect(h.tabs.get(BROWSER_KIND)?.keepMounted).toBe(true)
     const injectFace = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab')!.inject as
       (sessionId: string, actions: Parameters<BrowserInjected['rebind']>[0]) => BrowserInjected
     const firstStore = createBrowserStore().create(`apply-first-${protocolVersion}`)

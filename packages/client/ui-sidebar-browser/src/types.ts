@@ -18,6 +18,9 @@ export interface DesktopBrowserOpenRequest {
 
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
 export type NativeBrowserEvent = { readonly kind: 'activated' } | {
+  readonly kind: 'shortcut'
+  readonly command: 'switch-buffer' | 'switch-workspace' | 'next-tab' | 'previous-tab'
+} | {
   readonly kind: 'state' | 'failed'
   readonly url?: string
   readonly title?: string
@@ -32,6 +35,8 @@ export type NativeBrowserEvent = { readonly kind: 'activated' } | {
 export interface NativeBrowserBridge {
   place(id: string, bounds: { x: number; y: number; width: number; height: number }): void
   hide(id: string): void
+  /** Focus an existing visible guest when supported by the native shell. */
+  focus?(id: string): void
   navigate(id: string, url: string): void
   back(id: string): void
   forward(id: string): void

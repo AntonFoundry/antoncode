@@ -39,6 +39,10 @@ export type WmCommand =
   | 'previous-buffer'
   /** Show the next registry buffer in the focused leaf (C-x →). */
   | 'next-buffer'
+  /** Select the previous or next tab in the focused group. */
+  | 'previous-tab' | 'next-tab'
+  /** Move the selected buffer into a tab group or out into its own split. */
+  | 'move-to-tab-group' | 'split-out-tab'
   /** Save: flush the scratch debounce; no-op elsewhere (C-x C-s). */
   | 'save-scratch'
   /** Reset the window layout to the shipped tree (C-x l). */
@@ -156,6 +160,7 @@ export function parseChord(event: KeyEventLike, prefix: ArmedPrefix): ChordResul
   if (event.metaKey || event.altKey) return null
   const key = event.key
   if (event.ctrlKey) {
+    if (key === 'Tab' && prefix === undefined) return { command: event.shiftKey === true ? 'previous-tab' : 'next-tab' }
     if (key === 'g' || key === 'G') return { command: 'cancel' }
     if ((event.code === 'KeyS' || key.toLowerCase() === 's') && prefix === undefined && event.shiftKey !== true) return { command: 'search-chat' }
     if (key === 'x' || key === 'X') return { prefix: 'x' }
@@ -214,6 +219,10 @@ export const COMMANDS: readonly CommandEntry[] = [
   { name: 'other-window', command: 'other-window', keys: 'C-x o' },
   { name: 'previous-buffer', command: 'previous-buffer', keys: 'C-x ←' },
   { name: 'next-buffer', command: 'next-buffer', keys: 'C-x →' },
+  { name: 'previous-tab', command: 'previous-tab', keys: 'Ctrl+Shift+Tab' },
+  { name: 'next-tab', command: 'next-tab', keys: 'Ctrl+Tab' },
+  { name: 'move-to-tab-group', command: 'move-to-tab-group', keys: 'M-x' },
+  { name: 'split-out-tab', command: 'split-out-tab', keys: 'M-x' },
   { name: 'winner-undo', command: 'winner-undo', keys: 'C-c ←' },
   { name: 'winner-redo', command: 'winner-redo', keys: 'C-c →' },
   { name: 'reset-layout', command: 'reset-layout', keys: 'C-x l' },

@@ -159,6 +159,8 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    await page.getByRole('button', { name: 'View options', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Show all workspaces', exact: true }).click()
   }, 120_000)
 
   afterAll(async () => {
@@ -654,6 +656,8 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
       ownedPage = hoverPage
       const consoleWatch = watchConsole(hoverPage)
       await hoverPage.goto(hoverScaffold.authenticatedUrl)
+      await hoverPage.getByRole('button', { name: 'View options', exact: true }).click()
+      await hoverPage.getByRole('menuitem', { name: 'Show all workspaces', exact: true }).click()
       const session = await seededSessionRow(hoverPage)
       const sessionTitle = await session.locator('[class*="title"]').innerText()
       const workspace = (title: string) => hoverPage.locator('[data-row-key^="workspace:"]')
@@ -721,9 +725,9 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
           await ui.getByRole('button', { name: 'View options' }).click()
           await ui.getByRole('menuitem', { name: layout, exact: true }).click()
           if (layout !== 'In one list') {
-            const header = ui.getByText('Ungrouped', { exact: true }).locator('..').locator('..')
+            const header = ui.getByRole('treeitem', { name: 'Ungrouped', exact: true })
             await expect.poll(async () => {
-              if (await header.getAttribute('aria-expanded') !== 'true') await ui.getByText('Ungrouped', { exact: true }).click()
+              if (await header.getAttribute('aria-expanded') !== 'true') await header.click()
               return header.getAttribute('aria-expanded')
             }).toBe('true')
           }
@@ -842,7 +846,8 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     })
     await expect.poll(() => sessionRow.count(), { timeout: 10_000 }).toBe(1)
     await expect.poll(() => sessionRow.getAttribute('aria-selected'), { timeout: 10_000 }).toBe('true')
-    const ungroupedSection = page.getByText('Ungrouped', { exact: true }).locator('..').locator('..').locator('..')
+    const ungrouped = page.getByRole('treeitem', { name: 'Ungrouped', exact: true })
+    const ungroupedSection = ungrouped.locator('xpath=ancestor::*[contains(@class, "groupSection")][1]')
     await expect.poll(() => ungroupedSection.locator('[role="treeitem"]').count(), { timeout: 10_000 }).toBe(2)
     // Row menu: hover reveals the actions button; Archive session commits
     // without a confirmation dialog (non-destructive: log + accounting stay).
@@ -851,7 +856,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     // The row disappears on the archive-set echo; with no other visible
     // stray, the whole Ungrouped bucket withdraws.
     await expect.poll(() => sessionRow.count(), { timeout: 10_000 }).toBe(0)
-    await expect.poll(() => page.getByText('Ungrouped', { exact: true }).count(), { timeout: 10_000 }).toBe(0)
+    await expect.poll(() => ungrouped.count(), { timeout: 10_000 }).toBe(0)
     // Durable on the host: the registry-global set carries the id while the
     // session log itself stays in persistence untouched.
     expect([...scaffold.ctx.workspaceRegistry.archivedSessionIds]).toEqual([SessionId(SEED_ID)])
@@ -1039,7 +1044,7 @@ describe('web e2e: New Session after an outdated blank cache', () => {
       expect(startupBlank).toBeDefined()
       // The declined Session's projections are reloaded, so its stale blank row reappears.
       await page.getByRole('treeitem', { name: /^Use the read tool twice/ }).click()
-      await page.getByRole('tab', { name: 'Chat', exact: true }).waitFor()
+      await page.getByRole('banner').getByRole('tab', { name: 'Chat', exact: true }).waitFor()
       await expect.poll(() => selected.innerText()).not.toBe('New Session')
       const previous = (await selected.innerText()).split('\n')[0]!
       const before = await captureStableAria(page, '[role="tree"]', scaffold.workspaceCwd)

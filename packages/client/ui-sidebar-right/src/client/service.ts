@@ -489,6 +489,84 @@ export class SidebarRightController implements ISidebarRight {
     return Object.values(layout.tabs).find(tab => tab.id === activeTabId)
   }
 
+  /** @returns metadata for the open tabs contributed to the application's buffer picker. */
+  listBuffers(): { sessionId: SessionId; id: string; title: string; detail?: string }[] {
+    return this.openTabs.getSnapshot().flatMap((tab) => {
+      const type = this.tabs.entries().find(definition => definition.kind === tab.kind)
+      if (type?.describeBuffer === undefined) return []
+      const metadata = type.describeBuffer(tab.sessionId, tab.tabId)
+      return [{ sessionId: tab.sessionId, id: `context:${tab.sessionId}:${tab.tabId}`,
+        title: metadata.title ?? type.title(tab.contentId), ...(metadata.detail === undefined ? {} : { detail: metadata.detail }) }]
+    })
+  }
+
+  /**
+   * Select an existing tab in the on-screen Session and reveal its pane.
+   * @param id - a buffer returned by listBuffers.
+   * @returns whether the target was available and selected.
+   */
+  revealBuffer(id: string): boolean {
+    const sessionId = this.mounted.getSnapshot()
+    if (sessionId === undefined) return false
+    const surface = this.mountedSurface()
+    if (surface === undefined) return false
+    const tab = Object.values(surface.layout.tabs).find(record => id === `context:${sessionId}:${record.id}`)
+    if (tab === undefined) return false
+    const pane = findTabPane(surface.layout, tab.id)
+    const { actions } = this.require()
+    this.host.openWithFocus(sessionId, () => {
+      actions.focusTab(sessionId, tab.id)
+      if (pane.host === 'dock') {
+        if (!surface.layout.expanded) actions.toggleExpanded(sessionId)
+        this.host.reveal()
+      }
+      return pane.id
+    })
+    document.activeElement?.querySelector('[data-native-browser-viewport]')?.dispatchEvent(new Event('dsh-focus-browser-page'))
+    return true
+  }
+
+  /**
+   * Cycle the selected tab in the active Context pane.
+   * @param step - tab order direction.
+   * @returns whether the pane had another tab to select.
+   */
+  cycleBuffer(step: -1 | 1): boolean {
+    const sessionId = this.mounted.getSnapshot()
+    const layout = this.mountedSurface()?.layout
+    if (sessionId === undefined || layout === undefined) return false
+    const pane = getPane(layout, layout.activePaneId)
+    if (pane.activeTabId === undefined || pane.tabs.length < 2) return false
+    const at = pane.tabs.indexOf(pane.activeTabId)
+    const target = pane.tabs[(at + step + pane.tabs.length) % pane.tabs.length]
+    return this.revealBuffer(`context:${sessionId}:${target}`)
+  }
+
+  /**
+   * Move the active Context tab without changing its content occurrence.
+   * @param split - create a neighboring pane, or join the other docked pane.
+   * @returns whether a destination was available.
+   */
+  groupBuffer(split: boolean): boolean {
+    const surface = this.mountedSurface()
+    if (surface === undefined) return false
+    const { sessionId, actions } = this.require()
+    const layout = surface.layout
+    const pane = getPane(layout, layout.activePaneId)
+    const tab = pane.activeTabId
+    if (tab === undefined || pane.host !== 'dock') return false
+    const other = dockPaneIds(layout).find(id => id !== pane.id)
+    if (split) {
+      if (other !== undefined || pane.tabs.length < 2 || !canSplit(layout) || !this.canSplitPane(sessionId, pane.id)) return false
+      actions.dropTab(sessionId, tab, pane.id, 'right')
+    } else {
+      if (other === undefined) return false
+      actions.dropTab(sessionId, tab, other, 'center')
+    }
+    const destination = this.active()
+    return destination !== undefined && this.revealBuffer(`context:${sessionId}:${destination.id}`)
+  }
+
   /**
    * Whether the column is currently showing its panel.
    * @returns `true` while expanded; `false` while collapsed or without an on-screen surface.

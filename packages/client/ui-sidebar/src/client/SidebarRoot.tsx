@@ -138,6 +138,7 @@ export function SidebarRoot({
   collapsed,
   width,
   brandInFrame,
+  workspaceScopeId,
   startSession,
   toggleSidebar,
   selectPanel,
@@ -463,6 +464,7 @@ export function SidebarRoot({
       <div className={css.regionArea}>
         {renderSlot('sidebar.workspaces', {
           wide,
+          workspaceScopeId,
           expandSidebar: () => { if (collapsed) toggleSidebar() },
           newWorkspaceRequests,
           reportAddWorkspaceAvailability: setAddWorkspaceAvailable,

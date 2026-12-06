@@ -139,10 +139,14 @@ function useNativeDragAcceptance(active: boolean): void {
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
+function ViewOptionsMenu({
+  groupBy, orderBy, archivedFilter, allWorkspaces, onScopeToggle, onGroupPick, onOrderPick, onArchivedFilterPick, t,
+}: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   archivedFilter: ArchivedFilter
+  allWorkspaces: boolean
+  onScopeToggle: () => void
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
   onArchivedFilterPick: (filter: ArchivedFilter) => void
@@ -154,6 +158,8 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
       open={open}
       onClose={() => { setOpen(false) }}
       items={[
+        { id: 'all-workspaces', label: t(allWorkspaces ? 'viewOptions.activeWorkspace' : 'viewOptions.allWorkspaces'), icon: <IconFolderCloseRegular /> },
+        { type: 'separator' as const, id: 'scope-separator' },
         { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
         { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
         { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
@@ -174,7 +180,8 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
         { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
       ]}
       onSelect={(id) => {
-        if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
+        if (id === 'all-workspaces') onScopeToggle()
+        else if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
         else if (id === 'show-archived') onArchivedFilterPick('show')
@@ -992,6 +999,7 @@ function SearchResults({
  * @returns the region element tree.
  */
 export function WorkspaceBrowser({
+  workspaceScopeId: selectedWorkspaceId,
   wide,
   usePanelInfo,
   expandSidebar,
@@ -1026,6 +1034,11 @@ export function WorkspaceBrowser({
   renderSlot,
   t,
 }: WorkspaceBrowserProps) {
+  const [allWorkspaces, setAllWorkspaces] = useState(() => {
+    try { return localStorage.getItem('dsh.workspace.sidebar.showAll') === '1' }
+    catch (_storageUnavailable) { return false }
+  })
+  const workspaceScopeId = allWorkspaces ? undefined : selectedWorkspaceId
   const home = useHostInfo(info => info.home)
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
@@ -1123,6 +1136,11 @@ export function WorkspaceBrowser({
       currentBlank !== undefined && flatMemberIds.includes(currentBlank) ? currentBlank : undefined,
     )
   }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount])
+  const visibleFlatSessionIds = useMemo(() => {
+    if (workspaceScopeId === undefined) return orderedFlatSessionIds
+    const members = new Set(storedWorkspaces.find(workspace => workspace.workspaceId === workspaceScopeId)?.sessionIds)
+    return orderedFlatSessionIds.filter(id => members.has(id))
+  }, [orderedFlatSessionIds, storedWorkspaces, workspaceScopeId])
   const activeSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => Object.fromEntries([
     ...orderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
     [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
@@ -1173,6 +1191,13 @@ export function WorkspaceBrowser({
     workspaceReady,
   ])
   const saveSessionOrder = (accountKey: string, order: readonly string[]): void => {
+    if (accountKey === FLAT_SESSION_ORDER_KEY && workspaceScopeId !== undefined) {
+      const visible = new Set<string>(visibleFlatSessionIds)
+      let index = 0
+      const merged = orderedFlatSessionIds.map(id => visible.has(id) ? order[index++] ?? id : id)
+      actions.setSessionOrder(accountKey, merged, activeSessionOrders)
+      return
+    }
     actions.setSessionOrder(accountKey, order, activeSessionOrders)
   }
   // The query outlives the tree and the input (both wide-only) so collapsing
@@ -1389,7 +1414,7 @@ export function WorkspaceBrowser({
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)}>
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            {groupBy === 'flat' || workspaceScopeId !== undefined ? t('section.sessions') : t('section.workspaces')}
           </span>
         )}
         {wide && (
@@ -1455,6 +1480,13 @@ export function WorkspaceBrowser({
               groupBy={groupBy}
               orderBy={orderBy}
               archivedFilter={archivedFilter}
+              allWorkspaces={allWorkspaces}
+              onScopeToggle={() => {
+                const next = !allWorkspaces
+                setAllWorkspaces(next)
+                try { localStorage.setItem('dsh.workspace.sidebar.showAll', next ? '1' : '0') }
+                catch (_storageUnavailable) { /* Keep the preference for this window. */ }
+              }}
               onGroupPick={actions.setGroupBy}
               onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
               onArchivedFilterPick={actions.setArchivedFilter}
@@ -1545,7 +1577,7 @@ export function WorkspaceBrowser({
                 useSessionAccess={useSessionAccess}
                 usePanelInfo={usePanelInfo}
                 list={list}
-                sessionIds={orderedFlatSessionIds}
+                sessionIds={visibleFlatSessionIds}
                 workspaces={orderedWorkspaces}
                 worktreeNames={worktreeNames}
                 rowState={rowState}
@@ -1574,12 +1606,13 @@ export function WorkspaceBrowser({
                 useSessionStatus={useSessionStatus}
                 onSessionRenameRequest={requestSessionRename}
                 renderSlot={renderSlot}
-                workspaces={activityOrderedWorkspaces}
+                workspaces={workspaceScopeId === undefined ? activityOrderedWorkspaces
+                  : activityOrderedWorkspaces.filter(workspace => workspace.workspaceId === workspaceScopeId)}
                 activeWorkspaceIds={activeWorkspaceIds}
                 archivedWorkspacesExpanded={archivedWorkspacesExpanded}
                 setArchivedWorkspacesExpanded={setArchivedWorkspacesExpanded}
                 worktreeNames={worktreeNames}
-                ungroupedSessionIds={orderedUngroupedSessionIds}
+                ungroupedSessionIds={workspaceScopeId === undefined ? orderedUngroupedSessionIds : []}
                 workspaceReady={workspaceReady}
                 nestWorkspaces={groupBy === 'workspace-tree'}
                 animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}

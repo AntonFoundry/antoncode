@@ -27,6 +27,10 @@ Arrange Chat, Context, the workspace sidebar, and file or terminal buffers as pa
 
 Desktop Mod+B toggles the left sidebar through the same layout action used by its controls. The shortcut command is unavailable behind modal dialogs and yields to terminal input.
 
+The workspace strip shows open projects. Choose **Open workspace** or press Ctrl+X W to switch to any project. Its split layout, selected conversation, and focused pane are saved per workspace. Closing a workspace tab removes it from the strip while preserving its saved layout, sessions, and running work. The sidebar starts with the selected project's sessions.
+
+Ctrl+X B searches sessions and Browser tabs grouped by workspace, alongside the current layout's file, terminal, and other buffers. Selecting a Browser page switches to its owning workspace and Session, then reveals the existing tab in Context. Ctrl+Tab and Ctrl+Shift+Tab cycle the focused tab group. Use the Option+X command palette for `move-to-tab-group` and `split-out-tab` to move the focused view between tabs and splits.
+
 The root slot renders one window tree. Each leaf is a pane showing one buffer: the `sidebar` occupant, a chat pane, the details pane, or a file, terminal, scratch, webcam, or settings buffer. Splits divide space by weight; the sidebar and details panes keep pixel widths. Emacs-style key chords split, close, move, and switch panes, and the brand row carries the sidebar toggle and the chat/agent mode switch. Narrow viewports drop the sidebar pane and restore it on widening. An explicitly expanded pane stays mounted across viewport changes; restoring its layout resumes automatic sidebar behavior.
 
 Command+F and Ctrl+S open [Chat search](../ui-chat/README.md) in the visible Chat under keyboard focus. When keyboard focus is outside a pane, the command uses the focused pane. Option+X → `search-chat-buffer` uses the focused pane; a pane without a Chat does not consume the find keys.
@@ -104,7 +108,6 @@ These limits define the current layout behavior.
 - **`shell.leading` is declared but not rendered** — the brand row owns the sidebar toggle, so ui-sidebar's leading controls register without mounting.
 - **Quitting the right panel's window leaves its surface expanded** — the surface keeps its own expanded record, so tools reaching it while no window shows it do not reopen a window until it reports a fresh expansion.
 - **The frame's stylesheets keep their own corner radii** — they are recorded as package-owned exceptions to the shared radius scale.
-- **Window layout persists per workspace, panel geometry does not** — the split tree, buffers, and focused leaf reload from the wm snapshot; sidebar-width defaults and closed-details state reset per load.
 - **No scroll anchoring during squeeze reflow** — layout changes may move the reader's viewport.
 
 <a id="dev-note"></a>

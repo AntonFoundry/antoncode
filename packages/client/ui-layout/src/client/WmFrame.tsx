@@ -51,6 +51,7 @@ const SIDEBAR_SHARE_MAX = 0.2
 import type { createLayoutStore, LayoutMode, ScratchState, WmState } from './stores.ts'
 import { COMMANDS, PREFIX_HINTS, parseChord, type ArmedPrefix, type WmCommand } from './keymap.ts'
 import { Minibuffer, type MinibufferCandidate } from './Minibuffer.tsx'
+import { WorkspaceTabs, readOpenWorkspaceTabs } from './WorkspaceTabs.tsx'
 import { AgentGrid, buildAgentBoard, rootSessionId, type AgentBoardTranslate } from './AgentGrid.tsx'
 import { FileViewer } from './FileViewer.tsx'
 import { IdoFind } from './IdoFind.tsx'
@@ -59,11 +60,11 @@ import { ScratchBuffer } from './ScratchBuffer.tsx'
 import { FilesBuffer } from './FilesBuffer.tsx'
 import {
   SINGLETON_BUFFERS, SCRATCH_BUFFER_ID, SESSION_BUFFER_ID, WM_LEAF_DETAILS, WM_LEAF_SIDEBAR, bufferRoster, bufferTitle,
-  canClose, defaultTree, migrateLegacyConversation,
+  canClose, cycleLeafTab, defaultTree, migrateLegacyConversation,
   isSingletonBuffer,
   ensureBuffer, ensureSingletons, findBuffer, findLeaf, findSplit, firstLeafId, focusDirection, lastLeafId, moveLeafTabbed, normalizeTree,
   sessionBuffer,
-  tabNeighborLeaf,
+  splitOutLeaf, tabInto, tabNeighborLeaf,
   SIDEBAR_REATTACH_WEIGHT,
   toggleTabbed,
   WEBCAM_BUFFER_ID, webcamBuffer,
@@ -125,11 +126,13 @@ export interface WmFrameInjected {
   /** Persist the *scratch* text. */
   writeScratch: (text: string) => void
   /**
-   * Open a workspace's most recently updated session; a workspace with no
-   * resolvable session falls back to the New Session flow for it.
+   * Select the saved Conversation or the most recent available one. An empty
+   * workspace clears the selection without creating a Session.
    */
-  openWorkspace: (workspaceId: string) => void
+  openWorkspace: (workspaceId: string | undefined, preferredSession?: string) => void
   openSession: (sessionId: string) => void
+  /** Localized workspace navigation labels. */
+  workspaceText: import('@deepseek-ai/dsh-client-locale/client').TranslateNS<'layout.workspaces'>
   /** Interrupt one session's active turn; reject on failure for the board to report. */
   interruptSession: (sessionId: string) => Promise<void>
   /** Await prompt admission for one session; reject without clearing the board draft. */
@@ -152,6 +155,14 @@ export interface WmFrameInjected {
   openPath: (path: string) => Promise<void>
   /** Expand the right panel's surface when a window shows its buffer (no-op while expanded or without a Session). */
   expandRightPanel: () => void
+  /** Snapshot the Context buffers when the minibuffer opens. */
+  listContextBuffers: () => { sessionId: string; id: string; title: string; detail?: string }[]
+  /** Reveal an existing tab inside the newly selected Session. */
+  revealContextBuffer: (id: string) => boolean
+  /** Switch tabs inside the focused Context pane. */
+  cycleContextBuffer: (step: -1 | 1) => boolean
+  /** Move the selected Context tab into a group or split. */
+  groupContextBuffer: (split: boolean) => boolean
   /** Await terminal disposal before removing its buffer; rejection retains the view. */
   disposeTerminalSession: (sessionId: string) => Promise<void>
 }
@@ -623,7 +634,7 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   }, [focused, bufferKind])
   return (
     <div
-      ref={paneRef} className={css.pane} data-wm-leaf={node.id} data-buffer={bufferKind} data-focused={focused || undefined}
+      ref={paneRef} className={css.pane} tabIndex={-1} data-wm-leaf={node.id} data-buffer={bufferKind} data-focused={focused || undefined}
       onPointerDown={() => { onFocus(node.id) }}
     >
       <div className={css.modeLine}>
@@ -704,6 +715,7 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
 function NodeView(props: NodeRenderProps & { node: WmNode }) {
   const { node, focusedId, buffers, onFocus } = props
   const splitRef = useRef<HTMLDivElement | null>(null)
+  const selectedTab = useRef<string | undefined>(undefined)
   const dragBase = useRef<SashDragBase>({ size: 0, index: 0, w0: 0, w1: 0, delta: 0, sidebar: null })
   if (node.kind === 'leaf') return <LeafPane {...props} node={node} />
   // Tabbed container (i3): a tab strip above exactly one visible child — the
@@ -712,9 +724,9 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
   if (node.tabbed === true) {
     const tabIdOf = (child: WmNode): string | undefined =>
       child.kind === 'leaf' ? child.id : firstLeafId(child)
-    const activeChild = (focusedId === undefined
-      ? undefined
-      : node.children.find(child => findLeaf(child, focusedId) !== undefined)) ?? node.children[0]
+    const activeChild = (focusedId === undefined ? undefined : node.children.find(child => findLeaf(child, focusedId) !== undefined))
+      ?? node.children.find(child => child.id === selectedTab.current) ?? node.children[0]
+    selectedTab.current = activeChild?.id
     const titleOf = (child: WmNode): string => {
       const id = tabIdOf(child)
       const leaf = id !== undefined ? findLeaf(node, id) : undefined
@@ -729,6 +741,7 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
         <div className={css.tabStrip} role="tablist" aria-label="Tabbed group">
           {node.children.map((child) => {
             const id = tabIdOf(child)
+            const title = titleOf(child)
             return (
               <button
                 key={child.id}
@@ -736,10 +749,10 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
                 role="tab"
                 className={css.tab}
                 aria-selected={child === activeChild || undefined}
-                title={titleOf(child)}
+                title={title}
                 onClick={() => { if (id !== undefined) onFocus(id) }}
               >
-                {titleOf(child)}
+                {title}
               </button>
             )
           })}
@@ -879,6 +892,7 @@ export function WmFrame({
   writeScratch,
   openWorkspace,
   openSession,
+  workspaceText,
   interruptSession,
   promptSession,
   agentBoardText,
@@ -890,6 +904,10 @@ export function WmFrame({
   syncStagedSessions,
   disposeTerminalSession,
   expandRightPanel,
+  listContextBuffers,
+  revealContextBuffer,
+  cycleContextBuffer,
+  groupContextBuffer,
 }: WmFrameProps) {
   const panels = useStore(s => s)
   const wmSnapshot = useWm(s => s)
@@ -911,7 +929,8 @@ export function WmFrame({
   // Chord prefix + minibuffer prompt are frame-local runtime state (keymap.ts
   // owns the pure parsing; the armed prefix is the cross-keypress state).
   const [prefixArmed, setPrefixArmed] = useState<ArmedPrefix>(undefined)
-  const [prompt, setPrompt] = useState<'buffer' | 'workspace' | 'find-file' | 'kill-buffer' | 'commands' | 'themes' | 'save-layout' | 'restore-layout' | null>(null)
+  const [prompt, setPrompt] = useState<'buffer' | 'workspace' | 'find-file' | 'kill-buffer' | 'commands' | 'themes' | 'save-layout' | 'restore-layout' | 'tab-group' | null>(null)
+  const [bufferDestination, setBufferDestination] = useState<{ contextId?: string; sessionId: string }>()
   // Restart-in-progress banner: shown while the poll waits for the host.
   const [restarting, setRestarting] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -1008,13 +1027,77 @@ export function WmFrame({
   const workspaceSnapshot = useWorkspaces(s => s)
   const sessionsListSnapshot = useSessions(s => s)
   const currentSessionId = mainSessionIdOf(sessionsListSnapshot)
-  const workspaceTitleBySession = useMemo(() => {
-    const titles = new Map<string, string>()
+  useEffect(() => {
+    if (bufferDestination === undefined || bufferDestination.sessionId !== currentSessionId) return
+    const frame = requestAnimationFrame(() => {
+      if (panels.mode !== 'chat') {
+        setMode('chat')
+        return
+      }
+      if (bufferDestination.contextId !== undefined) {
+        if (!revealContextBuffer(bufferDestination.contextId)) notify(workspaceText('tabUnavailable'))
+      } else {
+        const leaves = leafIds(treeRef.current).map(id => findLeaf(treeRef.current, id))
+        const exact = leaves.find(leaf => leaf !== undefined && findBuffer(buffersRef.current, leaf.buffer)?.sessionId === currentSessionId
+          && findBuffer(buffersRef.current, leaf.buffer)?.kind === 'session')
+        const target = exact?.id ?? leaves.find(leaf => leaf?.buffer === SESSION_BUFFER_ID)?.id
+        if (target !== undefined) {
+          setFocus(target)
+          requestAnimationFrame(() => {
+            const pane = frameRef.current?.querySelectorAll<HTMLElement>('[data-wm-leaf]')
+            Array.from(pane ?? []).find(element => element.dataset.wmLeaf === target)?.focus({ preventScroll: true })
+          })
+        }
+      }
+      setBufferDestination(undefined)
+    })
+    return () => { cancelAnimationFrame(frame) }
+  }, [bufferDestination, currentSessionId, notify, panels.mode, revealContextBuffer, setFocus, setMode, workspaceText])
+  const [emptyWorkspaceId, setEmptyWorkspaceId] = useState<string | undefined>()
+  const [openWorkspaceIds, setOpenWorkspaceIds] = useState(readOpenWorkspaceTabs)
+  const workspaceBySession = useMemo(() => {
+    const owners = new Map<string, (typeof workspaceSnapshot.items)[number]>()
     for (const workspace of workspaceSnapshot.items) {
-      for (const sessionId of workspace.sessionIds) titles.set(sessionId, workspace.title)
+      for (const sessionId of workspace.sessionIds) owners.set(sessionId, workspace)
     }
-    return titles
+    return owners
   }, [workspaceSnapshot.items])
+  const currentRoot = currentSessionId === undefined ? undefined : rootSessionId(currentSessionId, sessionsListSnapshot.byId)
+  const activeWorkspace = currentRoot === undefined
+    ? workspaceSnapshot.items.find(workspace => workspace.workspaceId === emptyWorkspaceId)
+    : workspaceBySession.get(currentRoot)
+  const activeWorkspaceId = activeWorkspace?.workspaceId
+  const workspaceScope = activeWorkspaceId ?? 'ungrouped'
+  const prevWsRef = useRef<string | undefined>(undefined)
+  const lastWorkspaceSessions = useRef(new Map<string, string>())
+  useEffect(() => {
+    if (currentSessionId !== undefined && (currentRoot === undefined || workspaceSnapshot.phase === 'ready')) {
+      lastWorkspaceSessions.current.set(workspaceScope, currentSessionId)
+    }
+  }, [currentRoot, currentSessionId, workspaceScope, workspaceSnapshot.phase])
+  const openWorkspaceTabs = useMemo(() => {
+    const ids = activeWorkspaceId !== undefined && !openWorkspaceIds.includes(activeWorkspaceId)
+      ? [...openWorkspaceIds, activeWorkspaceId]
+      : openWorkspaceIds
+    const workspaces = new Map<string, (typeof workspaceSnapshot.items)[number]>(
+      workspaceSnapshot.items.map(item => [item.workspaceId, item]),
+    )
+    return ids.flatMap((id) => {
+      const workspace = workspaces.get(id)
+      return workspace === undefined ? [] : [workspace]
+    })
+  }, [activeWorkspaceId, openWorkspaceIds, workspaceSnapshot.items])
+  useEffect(() => {
+    if (workspaceSnapshot.phase !== 'ready') return
+    const ids = openWorkspaceTabs.map(workspace => workspace.workspaceId)
+    try { localStorage.setItem('dsh.layout.openWorkspaces', JSON.stringify(ids)) } catch (_storageUnavailable) { /* Keep the tabs for this window. */ }
+    if (ids.length !== openWorkspaceIds.length || ids.some((id, index) => id !== openWorkspaceIds[index])) {
+      setOpenWorkspaceIds(ids)
+    }
+  }, [openWorkspaceIds, openWorkspaceTabs, workspaceSnapshot.phase])
+  const workspaceTitleBySession = useMemo(() => {
+    return new Map([...workspaceBySession].map(([sessionId, workspace]) => [sessionId, workspace.title]))
+  }, [workspaceBySession])
 
   // The echo area's resting face: the focused window's buffer (the registry
   // gap fallback mirrors LeafPane's body resolution so the name always
@@ -1381,7 +1464,7 @@ export function WmFrame({
     const current = currentSessionId
     const prev = prevCurrentRef.current
     prevCurrentRef.current = current
-    if (current === undefined || prev === current) return
+    if (current === undefined || prev === current || (prevWsRef.current !== undefined && prevWsRef.current !== workspaceScope)) return
     const focused = focusRef.current ?? firstLeafId(treeRef.current)
     const focusedLeaf = focused === undefined ? undefined : findLeaf(treeRef.current, focused)
     const focusedBuffer = focusedLeaf === undefined ? undefined : findBuffer(buffersRef.current, focusedLeaf.buffer)
@@ -1395,7 +1478,7 @@ export function WmFrame({
     const isChat = shown?.kind === 'session' || shown?.kind === 'conversation'
     if (!isChat) return
     rebindPane(focusId, current)
-  }, [currentSessionId, rebindPane])
+  }, [currentSessionId, rebindPane, workspaceScope])
 
   // Switch-buffer candidates: the full roster (singletons + scratch + every
   // registered buffer, any kind); open buffers hint "open", others
@@ -1404,7 +1487,21 @@ export function WmFrame({
   // registry entry with the same id (an already-pinned pane) is replaced by
   // the titled form.
   const bufferCandidates = useMemo<MinibufferCandidate[]>(() => {
+    if (prompt !== 'buffer') return []
     const openIds = new Set(leafIds(tree).map(id => findLeaf(tree, id)?.buffer))
+    const contextBuffers = listContextBuffers().filter(tab => !workspaceSnapshot.archivedSessionIds.some(id => id === tab.sessionId))
+    const contextByWorkspace = new Map<string | undefined, typeof contextBuffers>()
+    for (const tab of contextBuffers) {
+      const section = workspaceBySession.get(tab.sessionId)?.workspaceId
+      const group = contextByWorkspace.get(section)
+      if (group === undefined) contextByWorkspace.set(section, [tab])
+      else group.push(tab)
+    }
+    const addContext = (workspaceId: string | undefined, section: string): void => {
+      for (const tab of contextByWorkspace.get(workspaceId) ?? []) {
+        candidates.set(tab.id, { id: tab.id, label: tab.title, section, hint: tab.detail, sessionId: tab.sessionId })
+      }
+    }
     const candidates = new Map<string, MinibufferCandidate>()
     for (const b of bufferRoster(buffers)) {
       candidates.set(b.id, {
@@ -1418,8 +1515,11 @@ export function WmFrame({
       if (b?.kind !== 'session') return false
       return b.sessionId === sessionId || (b.sessionId === undefined && sessionId === currentSessionId)
     }
-    for (const w of workspaceSnapshot.items) {
+    const orderedWorkspaces = activeWorkspace === undefined ? workspaceSnapshot.items
+      : [activeWorkspace, ...workspaceSnapshot.items.filter(workspace => workspace !== activeWorkspace)]
+    for (const w of orderedWorkspaces) {
       for (const sessionId of w.sessionIds) {
+        if (workspaceSnapshot.archivedSessionIds.includes(sessionId)) continue
         const id = `buffer:session:${sessionId}`
         const visible = leafIds(tree).some(leafId => shownOf(findLeaf(tree, leafId)?.buffer, sessionId))
         const sessionTitle = sessionsListSnapshot.byId[sessionId]?.displayTitle ?? sessionId
@@ -1431,9 +1531,19 @@ export function WmFrame({
           hint: visible ? 'open' : 'new window',
         })
       }
+      addContext(w.workspaceId, w.title)
     }
+    for (const sessionId of sessionsListSnapshot.ids) {
+      if (workspaceBySession.has(sessionId) || workspaceSnapshot.archivedSessionIds.includes(sessionId)) continue
+      const summary = sessionsListSnapshot.byId[sessionId]
+      if (summary === undefined || summary.origin === 'subagent' || (summary.blank && sessionId !== currentSessionId)) continue
+      const id = `buffer:session:${sessionId}`
+      candidates.set(id, { id, label: summary.displayTitle, section: workspaceText('ungrouped') })
+    }
+    addContext(undefined, workspaceText('ungrouped'))
     return [...candidates.values()]
-  }, [tree, buffers, workspaceSnapshot.items, workspaceTitleBySession, sessionsListSnapshot])
+  }, [prompt, listContextBuffers, tree, buffers, workspaceSnapshot.items, workspaceSnapshot.archivedSessionIds,
+    workspaceTitleBySession, sessionsListSnapshot, activeWorkspace, currentSessionId, workspaceBySession, workspaceText])
 
   // Kill-buffer candidates (compos C-x k): the focused leaf's buffer leads
   // the list — Enter with an empty query kills it — then every other buffer
@@ -1456,26 +1566,19 @@ export function WmFrame({
     })
   }, [tree, buffers, focusedId])
 
-  // Switch-workspace candidates: workspace title + its most recently updated
-  // session (from the sessions list summaries) as the hint.
-  const workspaceCandidates = useMemo<MinibufferCandidate[]>(() => (
-    workspaceSnapshot.items.map((w) => {
+  // Workspace suggestions need session metadata only while the picker is open.
+  const workspaceCandidates = useMemo<MinibufferCandidate[]>(() => {
+    if (prompt !== 'workspace') return []
+    return [...workspaceSnapshot.items.map((w) => {
       const latest = w.sessionIds
         .map(id => sessionsListSnapshot.byId[id])
         .filter(session => session !== undefined)
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
       const hint = latest?.displayTitle
       return { id: w.workspaceId, label: w.title, ...(hint === undefined ? {} : { hint }) }
-    })
-  ), [workspaceSnapshot, sessionsListSnapshot])
+    }), { id: 'ungrouped', label: workspaceText('ungrouped') }]
+  }, [prompt, workspaceSnapshot.items, sessionsListSnapshot.byId, workspaceText])
 
-  const activeWorkspace = useMemo(() => {
-    if (currentSessionId === undefined) return undefined
-    const root = rootSessionId(currentSessionId, sessionsListSnapshot.byId)
-    if (root === undefined) return undefined
-    return workspaceSnapshot.items.find(workspace => workspace.sessionIds.includes(root))
-  }, [workspaceSnapshot.items, currentSessionId, sessionsListSnapshot.byId])
-  const activeWorkspaceId = activeWorkspace?.workspaceId
   const boardStatus = useSessionStatus(status => panels.mode === 'agent' ? status : EMPTY_BOARD_STATUS)
   const agentBoard = useMemo(() => panels.mode === 'agent'
     ? buildAgentBoard(activeWorkspace, sessionsListSnapshot, boardStatus) : [],
@@ -1498,10 +1601,11 @@ export function WmFrame({
   // the incoming one; (3) a workspace with no stash gets the clean default
   // (chat + left sidebar + right details), except for the one-time migration
   // which keeps the pre-existing global layout for the first workspace seen.
-  const prevWsRef = useRef<string | undefined>(undefined)
   const wsSaveTimerRef = useRef<number | null>(null)
   const modeRef = useRef<LayoutMode>(panels.mode)
   modeRef.current = panels.mode
+  const widthsRef = useRef({ sidebar: panels.sidebar, details: panels.details })
+  widthsRef.current = { sidebar: panels.sidebar, details: panels.details }
   const wsLabelRef = useRef<string>('')
   // Agent-board viewing preferences: part of the per-workspace stash, seeded
   // on switch and saved with it. Component state, not the layout store — the
@@ -1520,7 +1624,9 @@ export function WmFrame({
         tree: treeRef.current,
         buffers: buffersRef.current,
         focusedLeafId: focusedIdRef.current,
+        sessionId: lastWorkspaceSessions.current.get(target),
         mode: modeRef.current,
+        widths: widthsRef.current,
         agentBoard: boardPrefsRef.current,
         // The marker belongs to the stashed tree: a stash captured inside the
         // narrow-drop window must restore as boot-dropped, or the reload's
@@ -1541,8 +1647,8 @@ export function WmFrame({
     setTree(migrated.tree)
   }, [setBuffers, setTree])
   useEffect(() => {
-    const ws = activeWorkspaceId
-    if (ws === undefined) return
+    if (workspaceSnapshot.phase !== 'ready') return
+    const ws = workspaceScope
     const prev = prevWsRef.current
     if (prev === ws) return
     if (prev !== undefined) stashWs(prev)
@@ -1551,6 +1657,8 @@ export function WmFrame({
       tree?: WmNode
       buffers?: WmBuffer[]
       mode?: LayoutMode
+      widths?: { sidebar?: number; details?: number }
+      focusedLeafId?: string
       agentBoard?: BoardPrefs
       sidebarBootDropped?: boolean
     } | undefined
@@ -1565,14 +1673,16 @@ export function WmFrame({
       // the first workspace seen, not to no workspace at all.
       let migrated = false
       try { migrated = window.localStorage.getItem('dsh.layout.wm:migrated-v2') === '1' } catch { migrated = true }
-      if (!migrated) {
+      if (!migrated && activeWorkspaceId !== undefined && prev === undefined) {
         stashWs(ws)
         try { window.localStorage.setItem('dsh.layout.wm:migrated-v2', '1') } catch { /* private mode */ }
-      } else {
+      } else if (prev !== undefined || migrated) {
         // Clean default for a first-visit workspace: chat + sidebar + details.
         setTree(defaultTree())
         setBuffers([...SINGLETON_BUFFERS])
         setMode('chat')
+        setSidebarWidth(SIDEBAR_DEFAULT)
+        actions.setDetails(CONTEXT_DEFAULT)
         setBoardPrefs({ paneWidth: 248 })
         setFocus(undefined)
         preExpandRef.current = undefined
@@ -1581,32 +1691,35 @@ export function WmFrame({
     } else {
       applySnapshot(parsed.tree, parsed.buffers)
       if (parsed.mode !== undefined) setMode(parsed.mode)
+      if (typeof parsed.widths?.sidebar === 'number') setSidebarWidth(parsed.widths.sidebar)
+      if (typeof parsed.widths?.details === 'number') actions.setDetails(parsed.widths.details)
       if (parsed.agentBoard !== undefined) setBoardPrefs(parsed.agentBoard)
       // The stash's drop marker travels with its tree: restoring a stash
       // captured inside the narrow-drop window marks the absence as
       // boot-dropped so the widen re-attach heals it; a deliberately closed
       // stash restores false and stays closed.
       setSidebarBootDropped(parsed.sidebarBootDropped === true)
-      setFocus(undefined)
+      setFocus(typeof parsed.focusedLeafId === 'string' ? parsed.focusedLeafId : undefined)
       preExpandRef.current = undefined
       setExpanded(false)
     }
     const view = workspaceSnapshot.items.find(w => w.workspaceId === ws)
-    wsLabelRef.current = view?.title ?? ws
+    wsLabelRef.current = view?.title ?? ''
     // Runs on workspace change only; the prev guard makes re-runs no-ops.
-  }, [activeWorkspaceId, workspaceSnapshot.items, setFocus, setMode, setSidebarBootDropped, stashWs, applySnapshot])
+  }, [actions, activeWorkspaceId, workspaceScope, workspaceSnapshot.items, workspaceSnapshot.phase, setFocus, setMode,
+    setSidebarBootDropped, setSidebarWidth, stashWs, applySnapshot])
   // Mid-workspace edits: debounce-save into the CURRENT workspace's stash, so
   // refresh (not just workspace switches) restores the latest arrangement.
   // Runs after the load effect above; the prev guard there ran first.
   useEffect(() => {
-    const ws = activeWorkspaceId
-    if (ws === undefined || prevWsRef.current !== ws) return
+    const ws = workspaceScope
+    if (prevWsRef.current !== ws) return
     if (wsSaveTimerRef.current !== null) window.clearTimeout(wsSaveTimerRef.current)
     wsSaveTimerRef.current = window.setTimeout(() => { stashWs(ws) }, 400)
     return () => {
       if (wsSaveTimerRef.current !== null) window.clearTimeout(wsSaveTimerRef.current)
     }
-  }, [tree, buffers, panels.mode, activeWorkspaceId, stashWs])
+  }, [tree, buffers, focusedLeafId, currentSessionId, panels.mode, panels.sidebar, panels.details, workspaceScope, stashWs])
 
   // load-theme candidates: the frame palette (compos load-theme), the id as
   // the completion and the color scheme as the hint.
@@ -1631,12 +1744,39 @@ export function WmFrame({
       window.localStorage.setItem('dsh.layout.wm:named', JSON.stringify(named))
     } catch { /* private mode */ }
   }, [readNamedLayouts])
-  const readWsStash = useCallback((ws: string): { tree?: WmNode; buffers?: WmBuffer[]; mode?: LayoutMode } | undefined => {
+  const readWsStash = useCallback((ws: string): {
+    tree?: WmNode
+    buffers?: WmBuffer[]
+    mode?: LayoutMode
+    sessionId?: string
+  } | undefined => {
     try {
       const raw = window.localStorage.getItem(`dsh.layout.wm:${ws}`)
-      return raw === null ? undefined : JSON.parse(raw) as { tree?: WmNode; buffers?: WmBuffer[]; mode?: LayoutMode }
+      return raw === null ? undefined : JSON.parse(raw) as { tree?: WmNode; buffers?: WmBuffer[]; mode?: LayoutMode; sessionId?: string }
     } catch { return undefined }
   }, [])
+  const onOpenWorkspace = useCallback((id: string | undefined) => {
+    if (id === activeWorkspaceId) return
+    const saved = id === undefined ? undefined : readWsStash(id)?.sessionId
+    openWorkspace(id, typeof saved === 'string' ? saved : undefined)
+    setEmptyWorkspaceId(id)
+  }, [activeWorkspaceId, openWorkspace, readWsStash])
+  const onCloseWorkspace = useCallback((id: string) => {
+    if (id === activeWorkspaceId) {
+      const index = openWorkspaceTabs.findIndex(workspace => workspace.workspaceId === id)
+      onOpenWorkspace((openWorkspaceTabs[index + 1] ?? openWorkspaceTabs[index - 1])?.workspaceId)
+    }
+    setOpenWorkspaceIds(ids => ids.filter(openId => openId !== id))
+  }, [activeWorkspaceId, onOpenWorkspace, openWorkspaceTabs])
+  const tabGroupCandidates = useMemo<MinibufferCandidate[]>(() => {
+    if (prompt !== 'tab-group') return []
+    return leafIds(tree).flatMap((id) => {
+      if (id === focusedId) return []
+      const leaf = findLeaf(tree, id)
+      const buffer = leaf === undefined ? undefined : findBuffer(buffers, leaf.buffer)
+      return buffer === undefined ? [] : [{ id, label: bufferDisplayTitle(buffer, sessionsListSnapshot.byId) }]
+    })
+  }, [buffers, focusedId, prompt, sessionsListSnapshot.byId, tree])
   // restore-layout candidates: named layouts first (workspace-independent),
   // then each workspace's own saved arrangement.
   const layoutRestoreCandidates = useMemo<MinibufferCandidate[]>(() => {
@@ -1729,8 +1869,29 @@ export function WmFrame({
       return
     }
     if (kind === 'workspace') {
-      openWorkspace(id)
+      onOpenWorkspace(id === 'ungrouped' ? undefined : id)
       return
+    }
+    if (kind === 'tab-group') {
+      const source = focusRef.current
+      if (source !== undefined) writeTree(tabInto(treeRef.current, source, id))
+      return
+    }
+    const context = bufferCandidates.find(candidate => candidate.id === id && candidate.sessionId !== undefined)
+    if (context?.sessionId !== undefined) {
+      const sessionId = context.sessionId
+      if (sessionId !== currentSessionId) openSession(sessionId)
+      setBufferDestination({ contextId: id, sessionId })
+      return
+    }
+    if (id.startsWith('buffer:session:')) {
+      const sessionId = id.slice('buffer:session:'.length)
+      const destination = workspaceBySession.get(sessionId)
+      if (destination !== undefined || sessionsListSnapshot.ids.some(id => id === sessionId)) {
+        if (sessionId !== currentSessionId) openSession(sessionId)
+        setBufferDestination({ sessionId })
+        return
+      }
     }
     const t = treeRef.current
     // Emacs C-x b: the CURRENT window switches to the buffer — never a
@@ -1747,7 +1908,8 @@ export function WmFrame({
     }
     writeTree(swapBuffer(t, anchor, id))
     setFocus(anchor)
-  }, [buffers, killBufferById, openFilesBuffer, openWorkspace, setBuffers, setFocus, writeTree])
+  }, [bufferCandidates, buffers, currentSessionId, killBufferById, onOpenWorkspace, openFilesBuffer,
+    openSession, sessionsListSnapshot.ids, setBuffers, setFocus, workspaceBySession, writeTree])
 
   /** Cycle the focused leaf's buffer through the registry order. A singleton
     * shown in another leaf is skipped — swapping it here would duplicate the
@@ -1758,6 +1920,12 @@ export function WmFrame({
     if (anchor === undefined) return
     const leaf = findLeaf(t, anchor)
     if (leaf === undefined) return
+    if (findBuffer(buffers, leaf.buffer)?.kind === 'details' && cycleContextBuffer(step)) return
+    const neighbor = tabNeighborLeaf(t, anchor, step < 0 ? 'left' : 'right')
+    if (neighbor !== undefined) {
+      setFocus(neighbor)
+      return
+    }
     // Same registry expansion the C-x b candidates use — the FULL order:
     // buffers are content, windows are views, so a buffer shown in another
     // window stays in the cycle (cloning, not skipping).
@@ -1767,7 +1935,7 @@ export function WmFrame({
     const nextId = ids[(at + step + ids.length) % ids.length]
     if (nextId === undefined || nextId === leaf.buffer) return
     writeTree(swapBuffer(t, anchor, nextId))
-  }, [buffers, writeTree])
+  }, [buffers, cycleContextBuffer, setFocus, writeTree])
 
   // The chord command tables, acting on the focused leaf.
   const runCommand = useCallback((command: WmCommand) => {
@@ -1972,6 +2140,34 @@ export function WmFrame({
       case 'next-buffer':
         cycleBuffer(1)
         return
+      case 'previous-tab':
+      case 'next-tab': {
+        const id = focusRef.current
+        if (id === undefined) return
+        const step = command === 'previous-tab' ? -1 : 1
+        if (findLeaf(treeRef.current, id)?.buffer === 'details' && cycleContextBuffer(step)) return
+        const next = cycleLeafTab(treeRef.current, id, step)
+        if (next !== undefined) setFocus(next)
+        return
+      }
+      case 'move-to-tab-group':
+      case 'split-out-tab': {
+        const id = focusRef.current
+        if (id === undefined) return
+        const layout = treeRef.current
+        const split = command === 'split-out-tab'
+        if (findLeaf(layout, id)?.buffer === 'details') {
+          if (!groupContextBuffer(split)) notify(workspaceText(split ? 'noSplit' : 'noGroup'))
+          return
+        }
+        if (split) {
+          const next = splitOutLeaf(layout, id)
+          if (next !== layout) writeTree(next)
+          else notify(workspaceText('noSplit'))
+        } else if (leafIds(layout).length > 1) setPrompt('tab-group')
+        else notify(workspaceText('noGroup'))
+        return
+      }
       case 'split-below':
       case 'split-right': {
         const id = focusRef.current
@@ -1995,8 +2191,9 @@ export function WmFrame({
         return
       }
     }
-  }, [buffers, cycleBuffer, listDirectory, loadTheme, notify, onClose, onMove, onSplit, onToggleTabbed,
-    sessionsListSnapshot, setBuffers, setFocus, setTree, writeScratch, writeTree, stashWs, activeWorkspaceId])
+  }, [buffers, cycleBuffer, cycleContextBuffer, groupContextBuffer, listDirectory, loadTheme,
+    notify, onClose, onMove, onSplit, onToggleTabbed,
+    sessionsListSnapshot, setBuffers, setFocus, setTree, writeScratch, writeTree, stashWs, activeWorkspaceId, workspaceText])
   // The minibuffer's execute callback precedes this declaration; the mirror
   // lets it dispatch palette picks without a dependency cycle.
   const runCommandRef = useRef(runCommand)
@@ -2065,8 +2262,22 @@ export function WmFrame({
       runCommand(result.command)
     }
     window.addEventListener('keydown', onKey, true)
-    return () => { window.removeEventListener('keydown', onKey, true) }
-  }, [runCommand])
+    const onGuestShortcut = (event: Event): void => {
+      if (!(event instanceof CustomEvent) || !(event.target instanceof HTMLElement) || promptRef.current !== null
+        || !event.target.hasAttribute('data-native-browser-viewport') || document.querySelector('[data-shortcut-modal]') !== null) return
+      const command: unknown = event.detail
+      if (command === 'previous-tab' || command === 'next-tab') {
+        cycleContextBuffer(command === 'previous-tab' ? -1 : 1)
+      } else if (command === 'switch-buffer' || command === 'switch-workspace') {
+        runCommand(command)
+      }
+    }
+    window.addEventListener('dsh-native-browser-shortcut', onGuestShortcut)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('dsh-native-browser-shortcut', onGuestShortcut)
+    }
+  }, [cycleContextBuffer, runCommand])
 
   // The sidebar leaf's owner props keep the layout store's concession state:
   // a 0 preference renders the collapsed rail at its contract width. The open
@@ -2088,6 +2299,7 @@ export function WmFrame({
           ? shareTarget
           : Math.min(clampWidth(panels.sidebar, SIDEBAR_MIN, SIDEBAR_MAX), shareMax),
     brandInFrame: true,
+    workspaceScopeId: activeWorkspaceId,
     scopeSessionId: (() => {
       const active = focusedId === undefined ? undefined : findLeaf(tree, focusedId)
       const activeBuffer = active === undefined ? undefined : findBuffer(buffers, active.buffer)
@@ -2245,6 +2457,8 @@ export function WmFrame({
           {renderSlot('shell.topbar.right', {})}
         </div>
       </div>
+      <WorkspaceTabs workspaces={openWorkspaceTabs} activeId={activeWorkspaceId} t={workspaceText}
+        onSelect={onOpenWorkspace} onClose={onCloseWorkspace} onOpen={() => { setPrompt('workspace') }} />
       <div className={css.treeArea}>
         {panels.mode === 'agent'
           ? (
@@ -2288,20 +2502,22 @@ export function WmFrame({
           // a kind switch must start the new prompt from an empty filter
           // (a stale query filtered the theme list to nothing).
           key={prompt}
-          prompt={prompt === 'buffer' ? 'Switch buffer'
-            : prompt === 'workspace' ? 'Switch workspace'
-              : prompt === 'commands' ? 'M-x'
-                : prompt === 'themes' ? 'Load theme'
-                  : prompt === 'save-layout' ? 'Save layout as'
-                    : prompt === 'restore-layout' ? 'Restore layout'
-                      : 'Kill buffer'}
+          prompt={prompt === 'buffer' ? workspaceText('switchBuffer')
+            : prompt === 'workspace' ? workspaceText('switchWorkspace')
+              : prompt === 'tab-group' ? workspaceText('moveToGroup')
+                : prompt === 'commands' ? 'M-x'
+                  : prompt === 'themes' ? 'Load theme'
+                    : prompt === 'save-layout' ? 'Save layout as'
+                      : prompt === 'restore-layout' ? 'Restore layout'
+                        : 'Kill buffer'}
           candidates={prompt === 'buffer' ? bufferCandidates
             : prompt === 'workspace' ? workspaceCandidates
-              : prompt === 'commands' ? commandCandidates
-                : prompt === 'themes' ? themeCandidates
-                  : prompt === 'save-layout' ? layoutSaveCandidates
-                    : prompt === 'restore-layout' ? layoutRestoreCandidates
-                      : killCandidates}
+              : prompt === 'tab-group' ? tabGroupCandidates
+                : prompt === 'commands' ? commandCandidates
+                  : prompt === 'themes' ? themeCandidates
+                    : prompt === 'save-layout' ? layoutSaveCandidates
+                      : prompt === 'restore-layout' ? layoutRestoreCandidates
+                        : killCandidates}
           onExecute={onMinibufferExecute}
           onPreview={prompt === 'themes' ? previewTheme : undefined}
           freeEntry={prompt === 'save-layout'}

@@ -145,6 +145,8 @@ export interface SidebarSectionOwnerProps {
  * control.
  */
 export interface SidebarRegionOwnerProps extends SidebarSectionOwnerProps {
+  /** Show sessions from this workspace in the browsing region. */
+  workspaceScopeId?: WorkspaceId | undefined
   /** Monotonic count of shell New Workspace presses; the region consumes each rising edge. */
   newWorkspaceRequests: number
   /** Report the region's add-workspace availability (its directory-flow hole occupancy). */
