@@ -17,7 +17,7 @@
    top so the Anton brand survives closing the workspace leaf. */
 .brandRow {
   flex: none;
-  height: 52px;
+  height: 40px;
   display: flex;
   align-items: center;
   gap: 10px;

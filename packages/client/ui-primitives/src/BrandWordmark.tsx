@@ -10,6 +10,8 @@ import type { IconProps } from './icons/props.ts'
 export interface BrandWordmarkProps extends IconProps {
   /** Whether to include the leading mark tile; defaults to true. */
   includeMark?: boolean | undefined
+  /** Explicit width and height of the mark tile, in pixels. */
+  markSize?: number | undefined
 }
 
 /**
@@ -18,10 +20,10 @@ export interface BrandWordmarkProps extends IconProps {
  * tile renders at twice that so it reads as an app-icon chip beside the name.
  * @param props.className - extra class for layout placement.
  * @param props.includeMark - whether to include the leading mark tile.
+ * @param props.markSize - tile size when the mark and text need independent scaling.
  * @returns the wordmark (aria-hidden decorative brand art).
  */
-export function BrandWordmark({ size = 24, className, includeMark = true }: BrandWordmarkProps) {
-  const mark = size * 2
+export function BrandWordmark({ size = 24, className, includeMark = true, markSize = size * 2 }: BrandWordmarkProps) {
   return (
     <span
       className={className}
@@ -31,10 +33,10 @@ export function BrandWordmark({ size = 24, className, includeMark = true }: Bran
       {includeMark && (
         <img
           src="/anton-header.png"
-          width={mark}
-          height={mark}
+          width={markSize}
+          height={markSize}
           alt=""
-          style={{ display: 'block', borderRadius: mark * 0.26 }}
+          style={{ display: 'block', borderRadius: markSize * 0.26 }}
         />
       )}
       <span style={{ color: 'currentColor', fontSize: size * 0.72, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1 }}>

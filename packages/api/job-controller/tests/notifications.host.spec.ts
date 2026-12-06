@@ -1,8 +1,8 @@
 import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { JobController } from '../src/index.ts'
-import { harness, startJob } from './host-harness.ts'
+import { harness, registerAgent, startJob } from './host-harness.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
@@ -10,7 +10,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-it('offers only the owner a bounded inbox of explicit notices and redacted background settlements', async () => {
+it('offers only the owner a bounded inbox of explicit notices and descriptive background settlements', async () => {
   const ctx = await harness()
   await ctx.plugin(TypertRegistry)
   const controller = ctx.plugin(JobController, {})
@@ -28,9 +28,12 @@ it('offers only the owner a bounded inbox of explicit notices and redacted backg
     const url = 'http://localhost/api/user-notifications'
     const get = () => routes.fetch(new Request(url), connection.browserPeer)
     const post = (body: string) => new Request(url, { method: 'POST', body })
-    const background = startJob(ctx, { label: 'secret command' })
+    const owner = await registerAgent(ctx, 'notice-owner')
+    const delivered = vi.fn()
+    const disposeDeliveries = inbox.subscribeSettlements(delivered)
+    const background = startJob(ctx, { label: 'Run checks', owner: owner.id })
     background.append('secret output')
-    await background.settle({ status: 'failed', detail: 'secret error', result: 'secret result' })
+    await background.settle({ status: 'failed', detail: 'Exit code 1', result: 'secret result' })
     const waited = startJob(ctx)
     const wait = ctx.jobs.wait(waited.id, 1_000)
     await waited.settle({ status: 'completed' })
@@ -43,18 +46,26 @@ it('offers only the owner a bounded inbox of explicit notices and redacted backg
     expect(response.headers.get('cache-control')).toBe('no-store')
     const { notifications } = await response.json() as { notifications: Record<string, unknown>[] }
     expect(JSON.stringify(notifications)).not.toContain('secret')
+    expect(delivered).toHaveBeenCalledExactlyOnceWith({ kind: 'bash', status: 'failed' })
+    disposeDeliveries()
+    await owner.disposeScope()
     expect(notifications.map(({ createdAt, ...notice }) => {
       expect(typeof createdAt).toBe('number')
       return notice
     })).toEqual([
       { id: 'native:n1', delivery: 'native', title: 'Done', body: 'Explicit summary', read: false },
-      { id: `job:${background.id}`, kind: 'job-failed', delivery: 'browser', title: '', body: '', read: false },
+      { id: `job:${background.id}`, kind: 'job-failed', delivery: 'browser', title: 'Run checks', body: 'Exit code 1', sessionId: owner.id, read: false },
     ])
     expect((await routes.fetch(post('{"ids":[42]}'), connection.browserPeer)).status).toBe(400)
     expect((await routes.fetch(post('{'), connection.browserPeer)).status).toBe(400)
     expect(await (await routes.fetch(post('{"ids":["native:n1","absent"]}'), connection.browserPeer)).json()).toEqual({ ok: true })
     const marked = await (await get()).json() as { notifications: { read: boolean }[] }
     expect(marked.notifications[0]?.read).toBe(true)
+    expect((await routes.fetch(post('{"ids":["native:n1"],"action":"unknown"}'), connection.browserPeer)).status).toBe(400)
+    expect((await routes.fetch(post('{"ids":["native:n1"],"action":"dismiss"}'), guest)).status).toBe(403)
+    expect(await (await routes.fetch(post('{"ids":["native:n1"],"action":"dismiss"}'), connection.browserPeer)).json()).toEqual({ ok: true })
+    const remaining = await (await get()).json() as { notifications: { id: string }[] }
+    expect(remaining.notifications.map(notice => notice.id)).toEqual([`job:${background.id}`])
     for (let i = 0; i < 100; i++) inbox.publishNative({ id: `next-${i}`, title: 'Title', body: 'Body' })
     const overflow = await (await get()).json() as { notifications: { id: string }[] }
     expect(overflow.notifications).toHaveLength(100)

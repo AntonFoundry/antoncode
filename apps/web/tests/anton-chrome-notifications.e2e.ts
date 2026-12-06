@@ -1,6 +1,7 @@
 import { chromium } from 'playwright'
 import { expect, it, onTestFinished } from 'vitest'
-import { launchWebScaffold } from './scaffold.ts'
+import { fileURLToPath } from 'node:url'
+import { compareOrRefreshGolden, launchWebScaffold } from './scaffold.ts'
 import { newEnglishPage, openSettings } from './support.ts'
 
 it('composes footer settings and feedback, top-bar account, and the owner notification inbox', async () => {
@@ -29,6 +30,8 @@ it('composes footer settings and feedback, top-bar account, and the owner notifi
   expect(Math.abs(feedbackBox.y + feedbackBox.height / 2 - settingsBox.y - settingsBox.height / 2)).toBeLessThan(5)
   expect(accountBox.x).toBeGreaterThan(bellBox.x)
   expect(accountBox.y).toBeLessThan(settingsBox.y)
+  const mark = page.locator('img[src="/anton-header.png"]').first()
+  expect(await mark.evaluate(image => image.getBoundingClientRect().height)).toBe(24)
 
   await openSettings(page, 'en')
   await page.getByRole('dialog', { name: 'Settings', exact: true }).waitFor()
@@ -40,11 +43,28 @@ it('composes footer settings and feedback, top-bar account, and the owner notifi
   const notices = scaffold.ctx.get('userNotifications')
   if (notices === undefined) throw new Error('The web profile did not mount the owner notification inbox')
   notices.publishNative({ id: 'chrome-e2e-notice', title: 'Build check', body: 'The check has finished.' })
+  notices.publishNative({ id: 'chrome-e2e-review', title: 'Review ready', body: 'Two files need attention.' })
+  await page.setViewportSize({ width: 390, height: 640 })
   await bell.click()
   const inbox = page.getByRole('region', { name: 'Notifications', exact: true })
   await inbox.getByText('Build check', { exact: true }).waitFor()
   await inbox.getByText('The check has finished.', { exact: true }).waitFor()
+  await inbox.getByText('Review ready', { exact: true }).waitFor()
+  const menuBounds = await inbox.locator('..').boundingBox()
+  expect(menuBounds).not.toBeNull()
+  expect(menuBounds!.x).toBeGreaterThanOrEqual(12)
+  expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(378)
+  const expected = fileURLToPath(new URL('./expected/anton-chrome-notifications.expected.md', import.meta.url))
+  await compareOrRefreshGolden(expected, (await inbox.ariaSnapshot()).replace(/time: .+/gu, 'time: <timestamp>'), scaffold.mode)
   const markRead = inbox.getByRole('button', { name: 'Mark all read' })
   await markRead.click()
   await expect.poll(() => markRead.isDisabled()).toBe(true)
+  const build = inbox.getByRole('listitem').filter({ hasText: 'Build check' })
+  await build.getByRole('button', { name: 'Dismiss notification' }).click()
+  await build.waitFor({ state: 'detached' })
+  await inbox.getByText('Review ready', { exact: true }).waitFor()
+  await inbox.getByRole('button', { name: 'Clear all' }).click()
+  await inbox.getByText('No notifications yet.', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await inbox.waitFor({ state: 'hidden' })
 })

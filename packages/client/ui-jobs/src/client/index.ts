@@ -10,10 +10,13 @@ import { NotificationBell } from './NotificationBell.tsx'
 import { JobListAction } from './JobListAction.tsx'
 import type { JobListInjected } from './JobListAction.tsx'
 import type {} from '@deepseek-ai/dsh-api-job-controller/client'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { NotificationBellInjected } from './NotificationBell.tsx'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type JobKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -34,7 +37,22 @@ export const inject = ['jobs', 'slots', 'locale']
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-jobs: dictionaries')
-  ctx.slots.inject('shell.topbar.right', () => ctx.slots.register({ name: 'shell.topbar.right', id: 'notifications', order: 10, locale: NS }, NotificationBell))
+  ctx.slots.inject('shell.topbar.right', () => ctx.slots.register({
+    name: 'shell.topbar.right', id: 'notifications', order: 10, locale: NS,
+    inject: (): NotificationBellInjected => ({
+      describeSession: (id) => {
+        const session = ctx.get('sessions')?.list.getSnapshot().byId[id]
+        if (session === undefined) return undefined
+        const workspaces = ctx.get('workspaces')?.list.getSnapshot().items
+        const workspace = workspaces?.find(item => item.sessionIds.includes(id))
+          ?? workspaces?.find(item => item.sessionIds.some(owner => owner === session.parentId))
+        return { title: session.displayTitle, workspace: workspace?.title }
+      },
+      openSession: (id) => {
+        ctx.get('uiWorkspace')?.openSession(ctx.get('sessions')?.subagentAddress(id) ?? id)
+      },
+    }),
+  }, NotificationBell))
   ctx.slots.inject(
     'conversation.session.header.actions',
     () => ctx.slots.register({

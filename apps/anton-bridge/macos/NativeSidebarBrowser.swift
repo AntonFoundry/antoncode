@@ -8,6 +8,8 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
   private weak var parent: WKWebView?
   private let emit: (String, [String: Any]) -> Void
   private var bufferPrefixTime: TimeInterval?
+  private var placed = false
+  private var occluded = false
 
   init(id: String, parent: WKWebView, emit: @escaping (String, [String: Any]) -> Void) {
     self.id = id
@@ -34,12 +36,21 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
     let layout = parent.convert(window.contentLayoutRect, from: nil)
     let topInset = max(0, layout.minY - parent.bounds.minY)
     webView.frame = NSRect(x: x, y: y + topInset, width: width, height: height)
-    webView.isHidden = width <= 0 || height <= 0
+    placed = width > 0 && height > 0
+    webView.isHidden = !placed || occluded
   }
 
   func hide() {
     bufferPrefixTime = nil
+    placed = false
     webView.isHidden = true
+  }
+
+  /// Hide the guest surface while the root's notification inbox covers it.
+  func setOccluded(_ occluded: Bool) {
+    self.occluded = occluded
+    if occluded { bufferPrefixTime = nil }
+    webView.isHidden = !placed || occluded
   }
 
   /// Give keyboard focus to an already presented guest.

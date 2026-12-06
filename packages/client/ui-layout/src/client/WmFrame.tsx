@@ -2446,7 +2446,7 @@ export function WmFrame({
   return (
     <div ref={frameRef} className={css.frame} data-app-frame="" data-dragging={dragging || undefined}>
       <div className={css.brandRow}>
-        <BrandWordmark size={30} />
+        <BrandWordmark size={22} markSize={24} />
         <button
           type="button"
           className={css.brandToggle}

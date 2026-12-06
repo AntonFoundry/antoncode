@@ -17,13 +17,15 @@ import WebKit
 /// retries it with the Harness launch token and relays the `HttpOnly;
 /// SameSite=Strict` session cookie, which WebKit stores for later requests.
 /// That cookie is not `Secure` over loopback HTTP, so WebKit accepts it.
-final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+  WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   private let origin: URL
   private var window: NSWindow?
   private var webView: WKWebView?
   /// Open sign-in windows, retained until they close.
   private var popups: [PopupWindow] = []
   private var sidebarBrowsers: [String: NativeSidebarBrowser] = [:]
+  private var notificationInboxVisible = false
   /// Hosts whose `window.open` sign-in flows stay in a child window so the
   /// opener page receives their result. Matched exactly or as a subdomain.
   private let signInHosts = [
@@ -32,12 +34,15 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   ]
   /// Called when the window closes so the app can leave Dock presentation.
   var onClose: (() -> Void)?
+  /// Read or update the macOS notification preference for the trusted main frame.
+  var manageNotifications: ((Bool?, @escaping (String) -> Void) -> Void)?
 
   init(origin: URL) {
     self.origin = origin
   }
 
   var isVisible: Bool { window?.isVisible ?? false }
+  var isActive: Bool { NSApp.isActive && window?.isKeyWindow == true }
 
   /// Show the window, creating it and loading the bridge root on first use.
   /// An existing window is brought forward without reloading its page.
@@ -76,6 +81,7 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
     configuration.userContentController.add(self, name: "antonNativeBrowser")
+    configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "antonNotifications")
     let desktopScript = WKUserScript(
       source: Self.nativeBrowserBootstrap,
       injectionTime: .atDocumentStart,
@@ -130,9 +136,41 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
       subscribe: (id, listener) => { listeners.set(id, listener); return () => listeners.delete(id); },
     };
     globalThis.__antonNativeBrowserEvent = (id, event) => listeners.get(id)?.(event);
-    Object.defineProperty(globalThis, 'dshDesktop', { value: { protocolVersion: 1, nativeBrowser: bridge }, writable: false, configurable: false });
+    const notifications = {
+      status: () => webkit.messageHandlers.antonNotifications.postMessage({}),
+      setEnabled: enabled => webkit.messageHandlers.antonNotifications.postMessage({enabled}),
+      setInboxVisible: visible => webkit.messageHandlers.antonNotifications.postMessage({inboxVisible: visible}),
+    };
+    Object.defineProperty(globalThis, 'dshDesktop', {
+      value: { protocolVersion: 1, nativeBrowser: bridge, notifications }, writable: false, configurable: false,
+    });
   })();
   """#
+
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                             replyHandler: @escaping (Any?, String?) -> Void) {
+    guard message.name == "antonNotifications", message.frameInfo.isMainFrame,
+          let url = message.frameInfo.request.url, url.scheme == origin.scheme, isBridgeOrigin(url),
+          let body = message.body as? [String: Any], let manageNotifications else {
+      replyHandler(nil, "Desktop notification settings are unavailable.")
+      return
+    }
+    if let visible = body["inboxVisible"] as? Bool {
+      setNotificationInboxVisible(visible)
+      replyHandler(nil, nil)
+      return
+    }
+    if body["enabled"] != nil && !(body["enabled"] is Bool) {
+      replyHandler(nil, "Invalid desktop notification preference.")
+      return
+    }
+    manageNotifications(body["enabled"] as? Bool) { replyHandler($0, nil) }
+  }
+
+  private func setNotificationInboxVisible(_ visible: Bool) {
+    notificationInboxVisible = visible
+    for browser in sidebarBrowsers.values { browser.setOccluded(visible) }
+  }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.name == "antonNativeBrowser", message.frameInfo.isMainFrame,
@@ -144,6 +182,7 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     if op == "focus" { sidebarBrowsers[id]?.focus(); return }
     let browser = sidebarBrowsers[id] ?? {
       let value = NativeSidebarBrowser(id: id, parent: root, emit: { [weak self] id, event in self?.emitBrowser(id, event) })
+      value.setOccluded(notificationInboxVisible)
       sidebarBrowsers[id] = value
       return value
     }()
@@ -186,6 +225,10 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
   }
 
   // MARK: WKNavigationDelegate
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    setNotificationInboxVisible(false)
+  }
 
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

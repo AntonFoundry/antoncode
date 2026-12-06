@@ -37,6 +37,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let id: String
       let title: String
       let body: String
+      let backgroundOnly: Bool?
     }
   }
 
@@ -83,6 +84,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var windowController: AntonWindowController = {
     let controller = AntonWindowController(origin: bridgeURL)
     controller.onClose = { [weak self] in self?.windowDidClose() }
+    controller.manageNotifications = { [weak self] enabled, reply in
+      guard let self else { return reply("off") }
+      self.manageNotifications(enabled, reply: reply)
+    }
     return controller
   }()
 
@@ -100,6 +105,11 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.setActivationPolicy(.accessory)
     installMainMenu()
     installMenu()
+    UNUserNotificationCenter.current().delegate = notificationDelegate
+    UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+      let authorized = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+      DispatchQueue.main.async { self?.authorizedBySystem = authorized }
+    }
     launchC0ntextEngine()
     launchBridge()
     beginStatusPolling()
@@ -747,14 +757,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  /// Notification delivery: pull what the bridge inbox queued (the agent's
-  /// `notify` tool and any loopback caller), present each through
-  /// UNUserNotificationCenter, and ack by id so the bridge queue drains.
-  /// Delivery is once-per-id: poll cycles overlap (the first one parks on
-  /// the authorization dialog), so ids are claimed on the main queue before
-  /// delivery and an already-claimed id is skipped and acked.
-  /// Notification authorization is requested lazily on the first delivery —
-  /// the macOS permission dialog is the approve-once gate.
+  /// Drain the bridge queue independently of the Harness window.
   private func pollNotifications() {
     guard !recoveryMode else { return }
     let url = bridgeURL.appendingPathComponent("bridge/api/notify/pending")
@@ -768,19 +771,26 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // claimed is just acked off the queue.
         let claim = claimNotifications(pending.notifications.map(\.id), claimed: self.claimedNotificationIds)
         let fresh = pending.notifications.filter { claim.fresh.contains($0.id) }
-        self.ackNotifications(pending.notifications.map(\.id))
-        guard !fresh.isEmpty else { return }
         self.claimedNotificationIds = claim.claimed
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-          guard granted else { return }
-          center.delegate = self.notificationDelegate
-          for note in fresh {
-            let content = UNMutableNotificationContent()
-            content.title = note.title
-            content.body = note.body
-            let request = UNNotificationRequest(identifier: note.id, content: content, trigger: nil)
-            center.add(request) { _ in }
+        // Keep a bounded recent-id window for overlapping fetch and ack calls.
+        self.recentNotificationIds.append(contentsOf: claim.fresh)
+        if self.recentNotificationIds.count > 100 {
+          let excess = self.recentNotificationIds.count - 100
+          self.claimedNotificationIds.subtract(self.recentNotificationIds.prefix(excess))
+          self.recentNotificationIds.removeFirst(excess)
+        }
+        self.ackNotifications(pending.notifications.map(\.id))
+        guard self.notificationsEnabled else { return }
+        let active = self.windowController.isActive
+        for note in fresh where note.backgroundOnly != true || !active {
+          let content = UNMutableNotificationContent()
+          content.title = note.title
+          content.body = note.body
+          content.sound = .default
+          content.userInfo = ["backgroundOnly": note.backgroundOnly == true]
+          let request = UNNotificationRequest(identifier: note.id, content: content, trigger: nil)
+          UNUserNotificationCenter.current().add(request) { error in
+            if let error { NSLog("Anton: macOS notification failed: \(error.localizedDescription)") }
           }
         }
       }
@@ -789,6 +799,36 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Ids already claimed for delivery or ack by a previous poll cycle.
   private var claimedNotificationIds = Set<String>()
+  private var recentNotificationIds: [String] = []
+  private let notificationPreference = "AntonDesktopNotificationsEnabled"
+  private var authorizedBySystem = false
+
+  private var notificationsEnabled: Bool {
+    UserDefaults.standard.object(forKey: notificationPreference) as? Bool ?? authorizedBySystem
+  }
+
+  private func manageNotifications(_ enabled: Bool?, reply: @escaping (String) -> Void) {
+    let center = UNUserNotificationCenter.current()
+    if enabled == false {
+      UserDefaults.standard.set(false, forKey: notificationPreference)
+      center.removeAllPendingNotificationRequests()
+      reply("off")
+    } else if enabled == true {
+      center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+        DispatchQueue.main.async {
+          UserDefaults.standard.set(granted, forKey: self.notificationPreference)
+          reply(error != nil ? "unavailable" : granted ? "on" : "denied")
+        }
+      }
+    } else {
+      center.getNotificationSettings { settings in
+        DispatchQueue.main.async {
+          if settings.authorizationStatus == .denied { reply("denied") }
+          else { reply(self.notificationsEnabled ? "on" : "off") }
+        }
+      }
+    }
+  }
 
   private func ackNotifications(_ ids: [String]) {
     guard !ids.isEmpty, let payload = try? JSONSerialization.data(withJSONObject: ["ids": ids]) else { return }
@@ -799,9 +839,10 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     URLSession.shared.dataTask(with: request).resume()
   }
 
-  /// Foreground presentation: Anton is an accessory app; its notifications
-  /// must be visible even while the user is working elsewhere in it.
-  private lazy var notificationDelegate: NotificationDelegate = NotificationDelegate()
+  private lazy var notificationDelegate = NotificationDelegate(
+    open: { [weak self] in self?.openAnton() },
+    isActive: { [weak self] in self?.windowController.isActive ?? false }
+  )
 
   private func refreshHarnessState() {
     let statusURL = bridgeURL.appendingPathComponent("bridge/api/status")
@@ -1093,11 +1134,26 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 }
 
-/// Presents agent notifications even when the app is frontmost; without this
-/// delegate macOS silently drops banners for accessory apps in the foreground.
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+  private let open: () -> Void
+  private let isActive: () -> Bool
+
+  init(open: @escaping () -> Void, isActive: @escaping () -> Bool) {
+    self.open = open
+    self.isActive = isActive
+  }
+
   func userNotificationCenter(_ center: UNUserNotificationCenter,
                               willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-    [.banner, .sound]
+    let backgroundOnly = notification.request.content.userInfo["backgroundOnly"] as? Bool == true
+    return await MainActor.run { backgroundOnly && isActive() ? [] : [.banner, .sound, .list] }
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                              withCompletionHandler completionHandler: @escaping () -> Void) {
+    DispatchQueue.main.async {
+      if response.actionIdentifier == UNNotificationDefaultActionIdentifier { self.open() }
+      completionHandler()
+    }
   }
 }

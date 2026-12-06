@@ -28,7 +28,7 @@ The Client entry installs `ctx.jobs` (`IJobs`), backed by the package-internal `
 
 ### Notification inbox
 
-When Host Connection is available, the bell reads the owner-only `/api/user-notifications` route. It retains the latest 100 notices for the lifetime of the running harness; owner tabs share the read state. Unawaited background-job settlements contribute a generic completed, failed, or stopped notice without the command, source session, or job output. Anton’s explicit `notify` tool adds a notice after the native bridge accepts it; the browser does not send a second desktop alert for that notice. Agent mail is not an inbox source. Invalid read requests return 400 without changing the inbox; marking an already-read or expired notice is a no-op.
+When Host Connection is available, the owner-only `/api/user-notifications` route retains the latest 100 notices for the lifetime of the running harness. An unawaited job settlement supplies its label, terminal detail, and owning Session when available. Job output remains in the observation stream. Anton also contributes agent notices. Owner tabs share read state and dismissals. A POST accepts an `ids` array and an optional `action` of `read` or `dismiss`; the default is `read`. Invalid requests return 400 without changing the inbox. IDs absent from the inbox have no effect.
 
 ### Config
 

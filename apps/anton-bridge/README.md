@@ -191,8 +191,9 @@ The unwired `withPosixPairingOwner` scopes a coordinator to that lock. Once its 
 
 ## Agent tools: browser and notifications
 
-Every session in the app's `web` profile gets five tools, mounted from one
-plugin the bridge copies into the profile:
+Open the notification bell and select **Enable desktop notifications** to grant macOS permission. The same control disables future banners. Background jobs, completed agent responses, and subagent completions can notify you while the Anton window is unfocused or closed, as long as the menu-bar app and harness are running. Click a banner to bring Anton forward. The [notification bell](../../packages/client/ui-jobs/README.md#use-this-package) shows the available work details.
+
+The bridge copies the agent tools plugin into the app’s `web` profile.
 
 | Tool | What it does |
 | --- | --- |

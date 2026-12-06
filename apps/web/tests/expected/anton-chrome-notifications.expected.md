@@ -1,0 +1,16 @@
+- region "Notifications":
+  - strong: Notifications
+  - button "Mark all read"
+  - button "Clear all"
+  - button "Enable browser notifications"
+  - list:
+    - listitem:
+      - time: <timestamp>
+      - button "Dismiss notification"
+      - strong: Review ready
+      - paragraph: Two files need attention.
+    - listitem:
+      - time: <timestamp>
+      - button "Dismiss notification"
+      - strong: Build check
+      - paragraph: The check has finished.

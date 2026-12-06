@@ -27,7 +27,7 @@ English
 
 Load the plugin through the web-app manifest; it renders nothing until the session can see at least one job, so an ordinary conversation never grows a control for a capability it is not using.
 
-The top-right bell shows notices from unawaited background jobs and explicit agent notifications. Mark all read updates the [owner inbox](../../api/job-controller/README.md#notification-inbox) across tabs. Select Enable browser notifications in the bell to receive new job alerts while the page is hidden or unfocused. The browser must permit notifications and the page must still be running; closed or suspended tabs cannot deliver alerts. Explicit native notices do not also trigger a browser banner. Ordinary agent mail does not enter the inbox.
+The top-right bell shows timestamped cards for unawaited jobs and agent notices. A job card shows its outcome, label, and available detail. Cards linked to a Session identify its Workspace and offer **Open session**. Dismiss a card individually, clear the inbox, or mark it read across tabs. In a browser, the bell can enable or disable alerts while the page is running in the background. The [Anton macOS app](../../../apps/anton-bridge/README.md#agent-tools-browser-and-notifications) offers its own desktop notification preference.
 
 ### One row per job
 

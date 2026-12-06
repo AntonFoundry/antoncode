@@ -35,7 +35,8 @@ export async function deliverBackgroundNotification(notice: BackgroundNotificati
       const claims: string[] = parsed
       if (claims.includes(notice.id)) return false
       localStorage.setItem(CLAIMS_KEY, JSON.stringify([...claims, notice.id].slice(-MAX_CLAIMS)))
-      new Notification(notice.title, { body: notice.body, tag: `dsh-bell-${notice.id}` })
+      const notification = new Notification(notice.title, { body: notice.body, tag: `dsh-bell-${notice.id}` })
+      notification.onclick = () => { window.focus(); notification.close() }
       return true
     })
   } catch (error) {

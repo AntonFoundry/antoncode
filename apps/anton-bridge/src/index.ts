@@ -1159,7 +1159,7 @@ const server = await serveWithPortRetry(() => Bun.serve<BridgeSocketData>({
         if (text === '') return json({ error: 'body_required' }, { status: 400 })
         const title = typeof body.title === 'string' && body.title !== '' ? body.title.slice(0, 200) : 'Anton'
         const id = `notify-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-        pendingNotifications.push({ id, title, body: text })
+        pendingNotifications.push({ id, title, body: text, backgroundOnly: body.backgroundOnly === true })
         if (pendingNotifications.length > 20) pendingNotifications.splice(0, pendingNotifications.length - 20)
         return json({ id, queued: true })
       } catch {
@@ -1324,7 +1324,7 @@ console.info(`Local controls: ${bridgeUrl}/bridge`)
  * polls /bridge/api/notify/pending, delivers through UNUserNotificationCenter,
  * and acks by id. Bounded — see the route handlers above.
  */
-interface PendingNotification { id: string; title: string; body: string }
+interface PendingNotification { id: string; title: string; body: string; backgroundOnly?: boolean }
 const pendingNotifications: PendingNotification[] = []
 
 /**

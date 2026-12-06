@@ -20,7 +20,9 @@ const EXECUTION = { agent: { id: 'agent-a' } }
 function register(publishNative?: (notice: { id: string; title: string; body: string }) => void): Map<string, RegisteredTool> {
   const tools = new Map<string, RegisteredTool>()
   const context: Parameters<typeof apply>[0] = {
-    get: () => publishNative === undefined ? undefined : { publishNative },
+    get: () => publishNative === undefined ? undefined : { publishNative, subscribeSettlements: () => () => {} },
+    inject: () => {},
+    on: () => {},
     tools: {
       register(tool: RegisteredTool) {
         tools.set(tool.name, tool)
@@ -177,6 +179,44 @@ describe('anton desktop tools', () => {
     await expect(tool.execute({ body: 'Not accepted' }, {})).rejects.toThrow('HTTP 403')
     expect(publishNative).toHaveBeenCalledOnce()
     await expect(tool.execute({ body: ' ' }, {})).rejects.toThrow('body is required')
+  })
+
+  it('queues background job and agent completions through the bridge', async () => {
+    const published = vi.fn()
+    const fetchMock = stubBridge({ id: 'queued', queued: true })
+    type DesktopContext = Parameters<typeof apply>[0]
+    type Listener<Event extends string> = Extract<Parameters<DesktopContext['on']>, [Event, unknown]>[1]
+    let sessionEnded: Listener<'session/event'> | undefined
+    let subagentEnded: Listener<'subagent/end'> | undefined
+    const userNotifications = {
+      publishNative: published,
+      subscribeSettlements: (listener: (job: { kind: string; status: 'completed' | 'failed' | 'killed' }) => void) => {
+        listener({ kind: 'bash', status: 'failed' })
+        return () => {}
+      },
+    }
+    const context: DesktopContext = {
+      get: () => userNotifications,
+      inject: (_keys, setup) => setup({ ...context, userNotifications }),
+      on(...[event, listener]) {
+        if (event === 'session/event') sessionEnded = listener
+        else subagentEnded = listener
+      },
+      tools: { register: () => () => {} },
+      effect: (setup) => { setup() },
+    }
+    apply(context)
+    sessionEnded?.({ header: {} }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    sessionEnded?.({ header: { origin: 'subagent' } }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    subagentEnded?.({ id: 'child', runId: 'run', provider: 'Research', stopReason: 'completed',
+      lastAssistantMessage: [{ type: 'text', text: 'The checks passed.' }] })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(bodyOf(fetchMock, 0)).toEqual({ title: 'Background job failed', body: 'Shell job', backgroundOnly: true })
+    expect(bodyOf(fetchMock, 1)).toMatchObject({ title: 'Agent response ready', backgroundOnly: true })
+    expect(bodyOf(fetchMock, 2)).toEqual({ title: 'Subagent completed', body: 'Research', backgroundOnly: true })
+    expect(published).toHaveBeenCalledExactlyOnceWith({
+      id: 'subagent:run', title: 'Subagent completed', body: 'The checks passed.', sessionId: 'child',
+    })
   })
 
   it('reports an unreachable app instead of a transport error', async () => {

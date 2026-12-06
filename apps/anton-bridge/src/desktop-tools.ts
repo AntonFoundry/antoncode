@@ -40,13 +40,43 @@ interface ToolDefinition {
   execute: (args: Record<string, unknown>, execution: ToolExecution) => Promise<string>
 }
 
+interface Notice {
+  id: string
+  title: string
+  body: string
+  sessionId?: string
+}
+
+interface NotificationService {
+  publishNative(notice: Notice): void
+  subscribeSettlements(listener: (job: { kind: string; status: 'completed' | 'failed' | 'killed' }) => void): () => void
+}
+
+type SessionObserver = (session: { header: { origin?: 'subagent' } }, event: { type: string; data: { reason?: { kind: string } } }) => void
+type SubagentObserver = (run: {
+  id: string
+  runId: string
+  provider: string
+  stopReason: string
+  lastAssistantMessage?: readonly { type: string; text?: string }[]
+}) => void
+
 /** The slice of the plugin context this module contributes to. */
 interface DesktopToolsContext {
-  get(key: 'userNotifications'): { publishNative(notice: { id: string; title: string; body: string }): void } | undefined
+  get(key: 'userNotifications'): NotificationService | undefined
+  inject(keys: ['userNotifications'], setup: (scope: DesktopToolsContext & { userNotifications: NotificationService }) => void): void
+  on(...registration: ['session/event', SessionObserver] | ['subagent/end', SubagentObserver]): void
   tools: {
     register: (tool: ToolDefinition, label?: string) => () => void
   }
   effect: (setup: () => () => void, label: string) => void
+}
+
+function queueBackground(title: string, body: string): void {
+  void callBridge('/bridge/api/notify', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title, body, backgroundOnly: true }),
+  }).catch((error) => { console.warn('Anton could not queue a background notification', error) })
 }
 
 export const name = 'anton-desktop-tools'
@@ -113,6 +143,26 @@ async function tabTitle(tabId: string, owner: string, signal?: AbortSignal): Pro
  * @param ctx - plugin context carrying the tools service.
  */
 export function apply(ctx: DesktopToolsContext): void {
+  ctx.inject(['userNotifications'], (scope) => {
+    scope.effect(() => scope.userNotifications.subscribeSettlements(({ kind, status }) => {
+      const outcome = status === 'killed' ? 'stopped' : status
+      queueBackground(`Background job ${outcome}`, kind === 'bash' ? 'Shell job' : kind)
+    }), 'anton.desktop.background-job-notices')
+    scope.on('session/event', (session, event) => {
+      if (session.header.origin !== 'subagent' && event.type === 'turn/end' && event.data.reason?.kind === 'completed') {
+        queueBackground('Agent response ready', 'Open Anton to read the response.')
+      }
+    })
+    scope.on('subagent/end', ({ id, runId, provider, stopReason, lastAssistantMessage }) => {
+      const outcome = stopReason === 'completed' ? 'completed' : stopReason === 'aborted' ? 'stopped' : 'failed'
+      const title = `Subagent ${outcome}`
+      const excerpt = lastAssistantMessage?.find(block => block.type === 'text' && block.text?.trim())?.text?.trim()
+      scope.userNotifications.publishNative({
+        id: `subagent:${runId}`, title, body: excerpt === undefined ? provider : excerpt.slice(0, 360), sessionId: id,
+      })
+      if (stopReason !== 'aborted') queueBackground(title, provider)
+    })
+  })
   ctx.effect(() => ctx.tools.register({
     name: 'browser_open',
     description: 'Open an http(s) URL in a new tab of the visible Anton browser (an isolated profile, not the user\'s own). The tab is owned by this Agent; the result names its tab id for browser_read, browser_fill, browser_click, browser_navigate, and browser_close.',
@@ -309,7 +359,8 @@ export function apply(ctx: DesktopToolsContext): void {
         signal: execution.signal,
       })
       if (typeof receipt.id === 'string' && receipt.queued === true) {
-        ctx.get('userNotifications')?.publishNative({ id: receipt.id, title, body })
+        const sessionId = execution.agent?.id
+        ctx.get('userNotifications')?.publishNative({ id: receipt.id, title, body, ...sessionId === undefined ? {} : { sessionId } })
       }
       return 'Notification queued.'
     },
