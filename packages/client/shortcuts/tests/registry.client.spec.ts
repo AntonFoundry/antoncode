@@ -55,6 +55,18 @@ it.each(['pass', 'blocked'] as const)('does not execute a menu command whose own
   registry.invoke('test.toggle' as ShortcutCommandId, context)
   expect(resolve).toHaveBeenCalledWith({ ...context, source: 'menu' })
 })
+
+it('resolves explicit selections without a key binding and respects open modals', () => {
+  const registry = new ShortcutRegistry('web', 'macos')
+  const run = vi.fn()
+  const entry = command({ defaults: {}, resolve: () => ({ status: 'handled', run }) })
+  registry.register(entry)
+  expect(registry.resolveCommand(entry.id, { ...context, modal: 'other' })).toEqual({ status: 'pass' })
+  expect(registry.resolveCommand(entry.id, context)).toEqual({ status: 'handled', run })
+  expect(run).not.toHaveBeenCalled()
+  registry.invoke(entry.id, context)
+  expect(run).toHaveBeenCalledOnce()
+})
 const gesture: ShortcutGesture = { code: 'KeyB', control: false, alt: false, shift: false, meta: true,
   repeat: false, composing: false, defaultPrevented: false }
 function command(overrides: Partial<ShortcutCommand> = {}): ShortcutCommand {

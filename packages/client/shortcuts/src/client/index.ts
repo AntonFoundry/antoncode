@@ -80,6 +80,10 @@ export default class ShortcutsService extends Service implements Shortcuts {
     return () => { off(); this.syncDefinitions() }
   }
 
+  resolveCommand(...args: Parameters<Shortcuts['resolveCommand']>): ReturnType<Shortcuts['resolveCommand']> {
+    return this.registry.resolveCommand(...args)
+  }
+
   registerFixed(command: Parameters<Shortcuts['registerFixed']>[0]): () => void {
     const off = this.registry.registerFixed(command)
     this.syncDefinitions()

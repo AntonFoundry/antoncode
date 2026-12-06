@@ -93,6 +93,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { WmNavigationCommand } from './keymap.ts'
 import type { PanelInfo } from './service.ts'
 import { en, ja, es, fr, de, ru, pt, zh, workspaceTabsEn } from './shortcut-locales.ts'
 import { WmFrame } from './WmFrame.tsx'
@@ -104,6 +105,12 @@ import { watchHarnessBoot } from './bridge.ts'
 import { LayoutController } from './service.ts'
 import { ThemePresenter } from './theme-presenter.ts'
 import { LAYOUT_THEMES, THEME_STORAGE_KEY } from './themes.ts'
+
+const navigationShortcuts: Record<WmNavigationCommand, ShortcutCommandId> = {
+  'new-workspace': 'workspace.add' as ShortcutCommandId,
+  'new-session': 'session.new' as ShortcutCommandId,
+  'search-sessions': 'session.search' as ShortcutCommandId,
+}
 
 // Contract exports only (export-convergence rule: cross-package consumers
 // keep a symbol exported; test-only/package-internal symbols live off /src).
@@ -466,6 +473,9 @@ export function apply(ctx: ClientContext): void {
       agentBoardText: ctx.locale.bind('layout.agentBoard'),
       promptSession: boardActions.promptSession,
       workspaceText: ctx.locale.bind('layout.workspaces'),
+      resolveNavigationCommand: (command, target, modal) => ctx.shortcuts.resolveCommand(navigationShortcuts[command], {
+        region: 'page', target, modal,
+      }),
       openWorkspace: (workspaceId, preferredSession) => {
         const view = ctx.workspaces.list.getSnapshot().items.find(w => w.workspaceId === workspaceId)
         const archived = ctx.workspaces.list.getSnapshot().archivedSessionIds

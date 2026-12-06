@@ -32,6 +32,7 @@ import type { PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook }
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { SessionStatusSnapshot, UseSessionStatus, UseSessions } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the renderer's SlotMap row for 'root', the slot this frame fills.
@@ -49,7 +50,7 @@ const SIDEBAR_SHARE = 0.18
 /** Sidebar share ceiling for dragged preferences. */
 const SIDEBAR_SHARE_MAX = 0.2
 import type { createLayoutStore, LayoutMode, ScratchState, WmState } from './stores.ts'
-import { COMMANDS, PREFIX_HINTS, parseChord, type ArmedPrefix, type WmCommand } from './keymap.ts'
+import { COMMANDS, PREFIX_HINTS, parseChord, type ArmedPrefix, type WmCommand, type WmNavigationCommand } from './keymap.ts'
 import { Minibuffer, type MinibufferCandidate } from './Minibuffer.tsx'
 import { WorkspaceTabs, readOpenWorkspaceTabs } from './WorkspaceTabs.tsx'
 import { AgentGrid, buildAgentBoard, rootSessionId, type AgentBoardTranslate } from './AgentGrid.tsx'
@@ -62,7 +63,8 @@ import {
   SINGLETON_BUFFERS, SCRATCH_BUFFER_ID, SESSION_BUFFER_ID, WM_LEAF_DETAILS, WM_LEAF_SIDEBAR, bufferRoster, bufferTitle,
   canClose, cycleLeafTab, defaultTree, migrateLegacyConversation,
   isSingletonBuffer,
-  ensureBuffer, ensureSingletons, findBuffer, findLeaf, findSplit, firstLeafId, focusDirection, lastLeafId, moveLeafTabbed, normalizeTree,
+  ensureBuffer, ensureSingletons, findBuffer, findFirstLeaf, findLeaf, findSplit, firstLeafId, focusDirection, lastLeafId,
+  moveLeafTabbed, normalizeTree,
   sessionBuffer,
   splitOutLeaf, tabInto, tabNeighborLeaf,
   SIDEBAR_REATTACH_WEIGHT,
@@ -131,6 +133,9 @@ export interface WmFrameInjected {
    */
   openWorkspace: (workspaceId: string | undefined, preferredSession?: string) => void
   openSession: (sessionId: string) => void
+  /** Resolve the owning plugin's action and availability for an explicit command selection. */
+  resolveNavigationCommand: (command: WmNavigationCommand, target: Element | null, modal: string | null) =>
+  ReturnType<Shortcuts['resolveCommand']>
   /** Localized workspace navigation labels. */
   workspaceText: import('@deepseek-ai/dsh-client-locale/client').TranslateNS<'layout.workspaces'>
   /** Interrupt one session's active turn; reject on failure for the board to report. */
@@ -892,6 +897,7 @@ export function WmFrame({
   writeScratch,
   openWorkspace,
   openSession,
+  resolveNavigationCommand,
   workspaceText,
   interruptSession,
   promptSession,
@@ -1987,6 +1993,34 @@ export function WmFrame({
       case 'switch-workspace':
         setPrompt('workspace')
         return
+      case 'new-workspace':
+      case 'new-session':
+      case 'search-sessions': {
+        const modal = Array.from(document.querySelectorAll<HTMLElement>(modalSelector)).at(-1)
+        const result = resolveNavigationCommand(command, document.activeElement,
+          modal === undefined ? null : modal.dataset.shortcutModal ?? 'other')
+        if (result.status === 'blocked') notify(result.reason)
+        if (result.status !== 'handled') return
+        setMode('chat')
+        if (command !== 'new-session') {
+          const layout = treeRef.current
+          const sidebar = findFirstLeaf(layout, bufferId => bufferId === 'sidebar')
+          if (sidebar !== undefined) setFocus(sidebar.id)
+          else {
+            const anchor = firstLeafId(layout)
+            if (anchor !== undefined) {
+              const id = findLeaf(layout, WM_LEAF_SIDEBAR) === undefined ? WM_LEAF_SIDEBAR : freshId('sidebar')
+              writeTree(splitLeaf(layout, anchor, 'row', 'sidebar', id, 'before', [SIDEBAR_REATTACH_WEIGHT, 1 - SIDEBAR_REATTACH_WEIGHT]))
+              setSidebarBootDropped(false)
+              setFocus(id)
+            }
+          }
+          if (panels.sidebar === 0) setSidebarWidth(SIDEBAR_DEFAULT)
+          if (panels.narrow && !panels.narrowExpanded) actions.toggleSidebar()
+        }
+        result.run()
+        return
+      }
       case 'find-file':
         setPrompt('find-file')
         return
@@ -2193,7 +2227,8 @@ export function WmFrame({
     }
   }, [buffers, cycleBuffer, cycleContextBuffer, groupContextBuffer, listDirectory, loadTheme,
     notify, onClose, onMove, onSplit, onToggleTabbed,
-    sessionsListSnapshot, setBuffers, setFocus, setTree, writeScratch, writeTree, stashWs, activeWorkspaceId, workspaceText])
+    actions, panels.narrow, panels.narrowExpanded, panels.sidebar, resolveNavigationCommand, sessionsListSnapshot, setBuffers,
+    setFocus, setMode, setSidebarBootDropped, setSidebarWidth, setTree, writeScratch, writeTree, stashWs, activeWorkspaceId, workspaceText])
   // The minibuffer's execute callback precedes this declaration; the mirror
   // lets it dispatch palette picks without a dependency cycle.
   const runCommandRef = useRef(runCommand)
@@ -2268,7 +2303,7 @@ export function WmFrame({
       const command: unknown = event.detail
       if (command === 'previous-tab' || command === 'next-tab') {
         cycleContextBuffer(command === 'previous-tab' ? -1 : 1)
-      } else if (command === 'switch-buffer' || command === 'switch-workspace') {
+      } else if (command === 'm-x' || command === 'switch-buffer' || command === 'switch-workspace') {
         runCommand(command)
       }
     }

@@ -3,7 +3,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindingIssue, bindingKey, effectiveShortcuts, initialShortcutConfig, isWebBindingAllowed, normalizeBinding, overlappingBindings, presentBinding, resolveShortcutDefault } from '../protocol.ts'
 import type { ShortcutCommandId, ShortcutConfigSnapshot, ShortcutDefinition, ShortcutPlatform, ShortcutRuntime } from '../protocol.ts'
 import type { ShortcutCatalogEntry, ShortcutCommand, ShortcutContext, ShortcutGesture,
-  ShortcutFixedCommand, ShortcutFixedCatalogEntry } from './types.ts'
+  ShortcutFixedCommand, ShortcutFixedCatalogEntry, ShortcutResolution } from './types.ts'
 
 /** Dispatch consumption is independent of later business-operation success. */
 type ShortcutDispatch = { status: 'handled'; commandId: ShortcutCommandId }
@@ -138,10 +138,20 @@ export class ShortcutRegistry {
    * @param context - live input owner and modal state.
    */
   invoke(id: ShortcutCommandId, context: ShortcutContext): void {
-    const command = this.commands.get(id)
-    if (command === undefined || (context.modal !== null && !command.modals.includes(context.modal))) return
-    const result = command.resolve({ ...context, source: 'menu' })
+    const result = this.resolveCommand(id, context)
     if (result.status === 'handled') result.run()
+  }
+
+  /**
+   * Resolve a command selected from a menu or palette.
+   * @param id - registered command identity.
+   * @param context - live input owner and modal state.
+   * @returns the captured resolution, or pass when the selection is unavailable.
+   */
+  resolveCommand(id: ShortcutCommandId, context: ShortcutContext): ShortcutResolution {
+    const command = this.commands.get(id)
+    if (command === undefined || (context.modal !== null && !command.modals.includes(context.modal))) return { status: 'pass' }
+    return command.resolve({ ...context, source: 'menu' })
   }
 
   /**

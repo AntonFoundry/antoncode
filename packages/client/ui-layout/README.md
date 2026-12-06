@@ -29,6 +29,8 @@ Desktop Mod+B toggles the left sidebar through the same layout action used by it
 
 The workspace strip shows open projects. Choose **Open workspace** or press Ctrl+X W to switch to any project. Its split layout, selected conversation, and focused pane are saved per workspace. Closing a workspace tab removes it from the strip while preserving its saved layout, sessions, and running work. The sidebar starts with the selected project's sessions.
 
+Press Option+X to open the command palette. `new-workspace` opens the folder picker, `switch-workspace` lists existing projects, `new-session` opens a fresh chat, and `search-sessions` focuses the session search.
+
 Ctrl+X B searches sessions and Browser tabs grouped by workspace, alongside the current layout's file, terminal, and other buffers. Selecting a Browser page switches to its owning workspace and Session, then reveals the existing tab in Context. Ctrl+Tab and Ctrl+Shift+Tab cycle the focused tab group. Use the Option+X command palette for `move-to-tab-group` and `split-out-tab` to move the focused view between tabs and splits.
 
 The root slot renders one window tree. Each leaf is a pane showing one buffer: the `sidebar` occupant, a chat pane, the details pane, or a file, terminal, scratch, webcam, or settings buffer. Splits divide space by weight; the sidebar and details panes keep pixel widths. Emacs-style key chords split, close, move, and switch panes, and the brand row carries the sidebar toggle and the chat/agent mode switch. Narrow viewports drop the sidebar pane and restore it on widening. An explicitly expanded pane stays mounted across viewport changes; restoring its layout resumes automatic sidebar behavior.

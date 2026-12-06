@@ -13,6 +13,7 @@
 
 /** One window command the chord tables bind. */
 export type WmCommand =
+  | WmNavigationCommand
   /** Open the switch-buffer minibuffer (C-x b). */
   | 'switch-buffer'
   /** Find-file minibuffer: type a path; Enter opens the file (directories land dired) (C-x C-f). */
@@ -95,6 +96,9 @@ export type WmCommand =
   | 'save-layout'
   /** Load a named theme from the frame's palette (compos load-theme). */
   | 'load-theme'
+
+/** Palette names for application commands owned by the shortcut registry. */
+export type WmNavigationCommand = 'new-workspace' | 'new-session' | 'search-sessions'
 
 /** One parse outcome: arm a prefix, run a command, or nothing. */
 export type ChordResult = { prefix: 'x' | 'c' } | { command: WmCommand } | null
@@ -207,6 +211,9 @@ export const COMMANDS: readonly CommandEntry[] = [
   { name: 'execute-extended-command', command: 'm-x', keys: 'M-x' },
   { name: 'switch-buffer', command: 'switch-buffer', keys: 'C-x b' },
   { name: 'switch-workspace', command: 'switch-workspace', keys: 'C-x w' },
+  { name: 'new-workspace', command: 'new-workspace', keys: 'M-x' },
+  { name: 'new-session', command: 'new-session', keys: 'M-x' },
+  { name: 'search-sessions', command: 'search-sessions', keys: 'M-x' },
   { name: 'find-file', command: 'find-file', keys: 'C-x C-f' },
   { name: 'search-chat-buffer', command: 'search-chat', keys: 'C-s / ⌘F' },
   { name: 'dired', command: 'dired', keys: 'C-x d' },

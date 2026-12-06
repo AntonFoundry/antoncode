@@ -130,6 +130,13 @@ export interface Shortcuts {
    */
   closeWindow(): Promise<void>
   /**
+   * Resolve an explicit command selection using the menu's modal rules.
+   * @param id - registered command identity, independent of its binding.
+   * @param context - current target and modal state.
+   * @returns the captured action or its availability, without running it.
+   */
+  resolveCommand(id: ShortcutCommandId, context: ShortcutContext): ShortcutResolution
+  /**
    * Register a command; duplicate ids and overlapping default bindings throw.
    * @param command - feature-owned labels, defaults, and target resolver.
    * @returns disposer removing the binding and catalog entry.

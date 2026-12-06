@@ -19,7 +19,7 @@ export interface DesktopBrowserOpenRequest {
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
 export type NativeBrowserEvent = { readonly kind: 'activated' } | {
   readonly kind: 'shortcut'
-  readonly command: 'switch-buffer' | 'switch-workspace' | 'next-tab' | 'previous-tab'
+  readonly command: 'm-x' | 'switch-buffer' | 'switch-workspace' | 'next-tab' | 'previous-tab'
 } | {
   readonly kind: 'state' | 'failed'
   readonly url?: string

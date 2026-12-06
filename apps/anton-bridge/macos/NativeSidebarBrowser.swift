@@ -65,6 +65,8 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
     let command: String
     if event.keyCode == 48 && (modifiers == .control || modifiers == [.control, .shift]) {
       command = modifiers.contains(.shift) ? "previous-tab" : "next-tab"
+    } else if event.keyCode == 7 && modifiers == .option {
+      command = "m-x"
     } else if modifiers == .control && key == "x" {
       bufferPrefixTime = event.timestamp
       return true

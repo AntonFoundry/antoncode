@@ -550,6 +550,7 @@ function mountFrame(
       readTextFile={path => Promise.resolve({ content: `text of ${path}`, truncated: false })}
       openWorkspace={openWorkspaceStub}
       openSession={vi.fn()}
+      resolveNavigationCommand={() => ({ status: 'pass' })}
       workspaceText={key => workspaceTabsEn[key as keyof typeof workspaceTabsEn] ?? key}
       interruptSession={vi.fn(async () => {})}
       promptSession={vi.fn(async () => {})}

@@ -50,8 +50,15 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
    * the path-edit affordance. Adding is the header button's only action, so
    * the click lands in the dialog with no menu in between.
    */
-  async function browseTo(path: string): Promise<Locator> {
-    await page.getByRole('button', { name: 'Add workspace' }).click()
+  async function browseTo(path: string, viaPalette = false): Promise<Locator> {
+    if (viaPalette) {
+      await page.keyboard.press('Alt+x')
+      const palette = page.getByRole('textbox', { name: 'M-x' })
+      await palette.pressSequentially('new-workspace')
+      await palette.press('Enter')
+    } else {
+      await page.getByRole('button', { name: 'Add workspace' }).click()
+    }
     const dialog = page.getByRole('dialog', { name: 'Select Workspace Directory' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByRole('button', { name: 'Edit path' }).click()
@@ -68,8 +75,8 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
    * Create a folder inside `parent` through the dialog and adopt it — the
    * product's only route to a brand-new workspace directory.
    */
-  async function addNewFolderWorkspace(parent: string, name: string): Promise<void> {
-    const dialog = await browseTo(parent)
+  async function addNewFolderWorkspace(parent: string, name: string, viaPalette = false): Promise<void> {
+    const dialog = await browseTo(parent, viaPalette)
     await dialog.getByRole('button', { name: 'New folder' }).click()
     await page.getByLabel('Folder name').fill(name)
     await page.getByRole('button', { name: 'Create', exact: true }).click()
@@ -174,12 +181,14 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
 
   it('adds two workspaces through the dialog, each on a folder it created', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-ws-create'))
-    const add = async (name: string): Promise<void> => {
-      await addNewFolderWorkspace(scaffold.workspaceCwd, name)
+    const add = async (name: string, viaPalette = false): Promise<void> => {
+      await addNewFolderWorkspace(scaffold.workspaceCwd, name, viaPalette)
       // The real workspace materializes in the tree as a group row.
       await expect.poll(() => page.getByText(name, { exact: true }).count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
     }
-    await add('alpha-ws')
+    await page.getByRole('button', { name: 'Toggle workspace sidebar', exact: true }).click()
+    await page.locator('[data-buffer="sidebar"]').waitFor({ state: 'hidden' })
+    await add('alpha-ws', true)
     await add('beta-ws')
     // Durable on the host: both registered, newest first (create prepends),
     // each titled after the folder the dialog made.
@@ -441,6 +450,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
   }, 90_000)
 
   it('matches the directory-browser dialog aria golden at a staged directory', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-workspace-palette-picker'))
     // A staged subtree under the scaffold cwd keeps the listing deterministic
     // (normalizeAria scrubs the cwd), and pointing the in-process host's HOME
     // at the cwd collapses the breadcrumb ancestry into the Home crumb — no
@@ -455,7 +465,7 @@ describe('web e2e: workspace management (create / rename / grouping / hover affo
     process.env.HOME = scaffold.workspaceCwd
     process.env.USERPROFILE = scaffold.workspaceCwd
     try {
-      const dialog = await browseTo(staged)
+      const dialog = await browseTo(staged, true)
       await expect.poll(() => dialog.getByText('alpha', { exact: true }).count(), { timeout: 10_000 }).toBe(1)
       const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
       await compareOrRefreshGolden(BROWSER_EXPECTED, snapshot, MODE)
