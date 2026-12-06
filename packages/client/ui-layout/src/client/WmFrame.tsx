@@ -863,13 +863,6 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
 }
 
 /**
- * Agent mode body: every session of the active workspace as a launcher card
- * (title, recency, current marker). Clicking a card opens that session —
- * the frame's conversation windows then show it. A true N-conversation
- * tiled arrangement needs per-card session contexts (a framework seam that
- * does not exist yet); this grid is the honest first cut.
- */
-/**
  * The window-manager frame (see module doc).
  * @param props - the four shares plus the injected wm face.
  * @returns the frame element tree.
@@ -916,6 +909,13 @@ export function WmFrame({
   groupContextBuffer,
 }: WmFrameProps) {
   const panels = useStore(s => s)
+  const agentsVisible = panels.mode === 'agent'
+  const [chatVisited, setChatVisited] = useState(!agentsVisible)
+  if (!agentsVisible && !chatVisited) setChatVisited(true)
+  const chatModeRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (chatModeRef.current !== null) chatModeRef.current.inert = agentsVisible
+  }, [agentsVisible, chatVisited])
   const wmSnapshot = useWm(s => s)
   const tree = wmSnapshot.tree
   // Pre-registry persisted snapshots carry no buffers array: normalize reads
@@ -2495,25 +2495,28 @@ export function WmFrame({
       <WorkspaceTabs workspaces={openWorkspaceTabs} activeId={activeWorkspaceId} t={workspaceText}
         onSelect={onOpenWorkspace} onClose={onCloseWorkspace} onOpen={() => { setPrompt('workspace') }} />
       <div className={css.treeArea}>
-        {panels.mode === 'agent'
-          ? (
-            <AgentGrid
-              key={activeWorkspaceId ?? ''}
-              workspace={activeWorkspace}
-              loading={workspaceSnapshot.phase === 'pending' || sessionsListSnapshot.phase === 'pending'}
-              tiles={agentBoard}
-              paneWidth={boardPrefs.paneWidth}
-              zoomed={boardPrefs.zoomed}
-              onZoom={zoomBoard}
-              onResize={(paneWidth) => { setBoardPrefs(current => ({ ...current, paneWidth })) }}
-              currentSessionId={currentSessionId}
-              onOpen={(sessionId) => { openSession(sessionId); setMode('chat') }}
-              onInterrupt={interruptSession}
-              onPrompt={promptSession}
-              t={agentBoardText}
-            />
-          )
-          : <NodeView {...renderProps} node={tree} />}
+        {chatVisited && (
+          <div ref={chatModeRef} className={css.chatMode} aria-hidden={agentsVisible || undefined}>
+            <NodeView {...renderProps} node={tree} />
+          </div>
+        )}
+        {agentsVisible && (
+          <AgentGrid
+            key={activeWorkspaceId ?? ''}
+            workspace={activeWorkspace}
+            loading={workspaceSnapshot.phase === 'pending' || sessionsListSnapshot.phase === 'pending'}
+            tiles={agentBoard}
+            paneWidth={boardPrefs.paneWidth}
+            zoomed={boardPrefs.zoomed}
+            onZoom={zoomBoard}
+            onResize={(paneWidth) => { setBoardPrefs(current => ({ ...current, paneWidth })) }}
+            currentSessionId={currentSessionId}
+            onOpen={(sessionId) => { openSession(sessionId); setMode('chat') }}
+            onInterrupt={interruptSession}
+            onPrompt={promptSession}
+            t={agentBoardText}
+          />
+        )}
       </div>
       {prompt === 'find-file' && (() => {
         // Emacs C-x C-f over the workspace: the ido prompt seeds at the

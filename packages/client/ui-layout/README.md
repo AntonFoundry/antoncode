@@ -41,6 +41,8 @@ Global panels occupy the root-scoped `main` keyed slot; `conversation` is the re
 
 **Agents** shows live activity for the selected Session's workspace. Running agents and subagents from every Session in that workspace have separate tiles and counts. Waiting work remains visible; an idle parent stays visible if its descendant is active. Children follow their root Session's workspace, even after the root moves. Choose **Show idle sessions** to see other Sessions in that workspace. A tile opens its own Session in Chat; **Zoom** reveals its prompt input and **Stop** addresses its active turn. The board reads status and available model labels from the Session catalog without opening conversations.
 
+After the first visit to Chat, switching to Agents hides the pane tree and removes it from keyboard navigation. Switching back retains the conversation, editor, and scroll position.
+
 Closing a terminal view preserves its PTY while another view still shows that terminal. The final view close or a global buffer kill waits for the Host disposal receipt before changing the window tree or buffer registry. A refused disposal keeps the existing view and reports the failure; concurrent close requests share one pending disposal.
 
 The single root-scoped `shell.bottom` slot spans the full width below the window tree. Its occupant controls its own height and visibility; the panes shrink by that height, and empty content reserves no space. Main-panel navigation preserves the bottom component, while `shell.overlay` covers the whole frame. The default composition leaves this slot empty.

@@ -646,6 +646,21 @@ afterEach(() => {
 })
 
 describe('WmFrame render', () => {
+  it('retains Chat panes while Agents is visible and restores their interaction on return', () => {
+    const { getByRole, getByTestId } = mountFrame()
+    const chatPane = getByTestId('center-content')
+    const agents = getByRole('tab', { name: 'Agents' })
+    act(() => { agents.click() })
+    const hidden = chatPane.closest<HTMLElement>('[aria-hidden="true"]')
+    expect(hidden?.inert).toBe(true)
+    expect(getByTestId('center-content')).toBe(chatPane)
+
+    act(() => { getByRole('tab', { name: 'Chat' }).click() })
+    expect(chatPane.closest('[aria-hidden="true"]')).toBeNull()
+    expect(hidden?.inert).toBe(false)
+    expect(getByTestId('center-content')).toBe(chatPane)
+  })
+
   it('renders a mode line per leaf with the buffer titles and slot contents', () => {
     const { getByText, getByTestId, getAllByLabelText, queryByText, container } = mountFrame()
     const modeLineText = (text: string): Element[] =>

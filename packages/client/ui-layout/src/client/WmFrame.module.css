@@ -57,6 +57,18 @@
   overflow: hidden;
 }
 
+.chatMode {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.chatMode[aria-hidden="true"] {
+  /* Keep the transcript's scroll geometry while hiding the retained tree. */
+  opacity: 0;
+  pointer-events: none;
+}
+
 .split {
   display: flex;
   min-width: 0;
