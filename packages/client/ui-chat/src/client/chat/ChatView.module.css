@@ -98,6 +98,19 @@
   min-width: 0;
 }
 
+@supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 1lh) {
+  /* Keep mounted anchors and text available while the browser skips offscreen
+     layout. Wide tables need to paint beyond the seat's inline edges. */
+  .column > :global([data-slot="conversation.chat.flow"]) > [data-chat-offscreen-layout]:not([hidden], [data-chat-motion], :empty, :has(:global(.md-table-wide), > [data-slot="conversation.chat.node"]:empty)) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 6lh;
+  }
+
+  .column > :global([data-slot="conversation.chat.flow"]) > [data-chat-group-key][data-chat-offscreen-layout] {
+    contain-intrinsic-block-size: auto 1lh;
+  }
+}
+
 /* Bottom room: sized by the viewport owner while rows above the reader close,
    given back only as later content grows into it. */
 .turnSpacer {

@@ -1373,6 +1373,20 @@ describe('web e2e: long Chat scroll contract', () => {
       expect(await world.page.locator('[data-conversation-scroll]')
         .getByText(HISTORY_FIXTURE.markers.user(1), { exact: false }).count()).toBe(1)
       expect(await world.page.getByRole('button', { name: 'Load earlier', exact: true }).count()).toBe(0)
+
+      await world.page.getByRole('button', { name: 'Back to bottom', exact: true }).click()
+      await expectBottom(world.page)
+      const earliest = world.page.locator('[data-conversation-scroll] [data-chat-flow-kind="user"][data-chat-turn="1"]')
+      expect(await earliest.evaluate(row => getComputedStyle(row).contentVisibility)).toBe('auto')
+      await world.page.locator('[data-composer-input][contenteditable="true"]').last().focus()
+      await world.page.keyboard.press('Meta+f')
+      await world.page.getByRole('textbox', { name: 'Search chat', exact: true }).fill(HISTORY_FIXTURE.markers.user(1))
+      await expect.poll(() => earliest.getAttribute('data-chat-search-current')).toBe('')
+      await expect.poll(() => earliest.evaluate((row) => {
+        const bounds = row.getBoundingClientRect()
+        const scrollport = row.closest('[data-conversation-scroll]')!.getBoundingClientRect()
+        return bounds.bottom > scrollport.top && bounds.top < scrollport.bottom
+      })).toBe(true)
       assertClean(world)
     })
   }, 180_000)
