@@ -1,5 +1,5 @@
-/** Stable process container with searchable folded content. */
-import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
+/** Stable process container; display policy changes visibility, never member parents. */
+import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import {
   IconAgentPresetOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular,
@@ -89,35 +89,6 @@ const GroupMembers = memo(function GroupMembers({ members, ...props }: SeatProps
     {...member.groupPart === undefined ? {} : { groupPart: member.groupPart }} />)
 })
 
-function useCollapsedText(
-  bodyRef: RefObject<HTMLDivElement>, contentRef: RefObject<HTMLDivElement>,
-  members: readonly NodeReference[] | undefined, t: SeatProps['t'], collapsed: boolean,
-): string | undefined {
-  const [snapshot, setSnapshot] = useState<{ members: readonly NodeReference[]; t: SeatProps['t']; text: string }>()
-  useEffect(() => {
-    if (!collapsed) {
-      setSnapshot(undefined)
-      return
-    }
-    const body = bodyRef.current
-    const content = contentRef.current
-    if (body === null || content === null || members === undefined || typeof MutationObserver === 'undefined'
-      || typeof CSS === 'undefined' || !CSS.supports('content-visibility', 'auto')) return
-
-    const capture = (): void => {
-      if (body.getAttribute('hidden') !== 'until-found') return
-      observer.disconnect()
-      setSnapshot({ members, t, text: content.textContent ?? '' })
-    }
-    // Keep the real contents through the closing animation. The hidden body keeps its native find text.
-    const observer = new MutationObserver(capture)
-    observer.observe(body, { attributes: true, attributeFilter: ['hidden'] })
-    capture()
-    return () => { observer.disconnect() }
-  }, [bodyRef, collapsed, contentRef, members, t])
-  return collapsed && snapshot?.members === members && snapshot?.t === t ? snapshot.text : undefined
-}
-
 const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatGroup, usePresentation, t, open, bodyId, toggle }: {
   readonly groupKey: GroupKey
   readonly useChatGroup: ChatFlowSlotProps['useChatGroup']
@@ -196,24 +167,15 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   useEffect(() => {
     if (outerHidden && rootRef.current !== null && hiddenOrCollapsing(rootRef.current)) setOpen(false)
   }, [outerHidden, rootRef, setOpen])
-  const opened = useRef(false)
-  const reveal = useCallback(() => {
-    opened.current = true
-    setOpen(true)
-  }, [setOpen])
+  const reveal = useCallback(() => { setOpen(true) }, [setOpen])
   const bodyRef = props.useGroupAction(grouped && !open, reveal)
   const contentRef = useRef<HTMLDivElement>(null)
-  const compactText = useCollapsedText(bodyRef, contentRef, members, props.t,
-    grouped && !opened.current && !open && bottom === false && closed === true && turnLocation?.status === 'closed')
   const bodyId = useId()
   const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped)
   const toggle = useCallback(() => {
-    if (open) setOpen(false)
-    else {
-      initialize(closed === false ? 'bottom' : 'top')
-      reveal()
-    }
-  }, [closed, initialize, open, reveal, setOpen])
+    if (!open) initialize(closed === false ? 'bottom' : 'top')
+    setOpen(!open)
+  }, [closed, initialize, open, setOpen])
   // With next-input timing the height cap applies only to a group the reader opened. A closing body keeps
   // the cap it was last shown with, so the transition starts from what is on screen: a reader-opened group
   // closes from its cap, and a flat latest Turn becoming historical closes from its flat height.
@@ -236,10 +198,9 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
       </div>
       <div ref={bodyRef} id={bodyId} className={classes.join(' ')} data-step-process-body
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
-        onFocus={() => { opened.current = true }}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">
-          {compactText ?? <GroupMembers {...props} members={members} />}
+          <GroupMembers {...props} members={members} />
         </div>
       </div>
     </div>

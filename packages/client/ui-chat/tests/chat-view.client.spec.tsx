@@ -932,29 +932,6 @@ describe('ChatView', () => {
     },
   )
 
-  it('keeps find text for closed historical process groups and restores their controls on reveal', () => {
-    vi.stubGlobal('CSS', { supports: () => true })
-    const h = makeCompletionHarness('compact')
-    const view = render(<h.ChatView {...h.props} />)
-    const group = view.container.querySelector<HTMLElement>('[data-chat-group-key][data-chat-turn="1"]')!
-    const body = group.querySelector<HTMLElement>('[data-step-process-body]')!
-    const content = body.querySelector<HTMLElement>('[data-step-process-content]')!
-    expect(body.getAttribute('hidden')).toBe('until-found')
-    expect(content.textContent?.trim()).toBeTruthy()
-    expect(content.childElementCount).toBe(0)
-
-    fireEvent(group, new Event('beforematch'))
-    fireEvent(body, new Event('beforematch'))
-    expect(body.hasAttribute('hidden')).toBe(false)
-    expect(content.querySelector('[data-chat-node-key]')).not.toBeNull()
-
-    const header = group.querySelector<HTMLButtonElement>('[data-process-activity]')!
-    const restored = content.firstElementChild
-    fireEvent.click(header)
-    fireEvent.click(header)
-    expect(content.firstElementChild).toBe(restored)
-  })
-
   it.each(['compact', 'standard', 'detailed', 'verbose'] as const)(
     'keeps only the latest completed Turn expanded with next-input timing in %s', (mode) => {
       const h = makeCompletionHarness(mode, 'next-input')
