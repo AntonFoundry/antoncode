@@ -6,13 +6,13 @@ import { pathToFileURL } from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore, { Session } from '@deepseek-ai/dsh-session'
 import * as commandBtw from '@deepseek-ai/dsh-command-btw'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type { CommandResult } from '@deepseek-ai/dsh-commands/types'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import { apply, Config } from '../src/index.ts'
@@ -42,11 +42,13 @@ function deferred<T>() {
 }
 
 function agent(id = 'parent', messages: readonly string[] = [], model: { provider: string; model: string } | undefined = { provider: 'parent', model: 'parent-model' }): Agent {
-  const userMessages = messages.map(text => ({ role: 'user' as const, content: [{ type: 'text' as const, text }] }))
+  const userMessages = messages.map(text => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  const session = Session.create(SessionId(id))
+  vi.spyOn(session, 'deriveMessages').mockReturnValue(userMessages)
   return {
-    id: SessionId(id),
+    id: session.id,
     options: {},
-    session: { deriveMessages: () => userMessages } as Agent['session'],
+    session,
     model: { current: () => model } as Agent['model'],
     inbox: {} as Agent['inbox'],
     ctx: new Context(),
@@ -56,7 +58,7 @@ function agent(id = 'parent', messages: readonly string[] = [], model: { provide
     steer: () => {},
     inject: () => {},
     cancel: () => {},
-    runMaintenance: () => Promise.resolve(),
+    runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
 }
@@ -247,11 +249,11 @@ describe('/btw Loader composition', () => {
     const ctx = new Context()
     try {
       await writeFile(configPath, [
-        "- name: '@deepseek-ai/dsh-session'",
-        "- name: '@deepseek-ai/dsh-commands'",
-        "- name: '@fixture/llm'",
-        "- name: '@fixture/subagents'",
-        "- name: '@deepseek-ai/dsh-command-btw'",
+        '- name: cordis:fixture-session',
+        '- name: cordis:fixture-commands',
+        '- name: cordis:fixture-llm',
+        '- name: cordis:fixture-subagents',
+        '- name: cordis:fixture-command-btw',
         '  config:',
         '    routes: []',
         '    fallback: inherit-parent',
@@ -264,21 +266,13 @@ describe('/btw Loader composition', () => {
       ctx.baseUrl = pathToFileURL(root).href + '/'
       await ctx.plugin(Loader)
       ctx.loader.builtins.include = Include
-      const modules = new Map<string, unknown>([
-        ['@deepseek-ai/dsh-session', SessionStore],
-        ['@deepseek-ai/dsh-commands', CommandRuntime],
-        ['@fixture/llm', fakeLlm],
-        ['@fixture/subagents', fakeSubagents],
-        ['@deepseek-ai/dsh-command-btw', commandBtw],
-      ])
-      ctx.loader.internal = {
-        version: 'v2',
-        async import(specifier: string): Promise<unknown> {
-          const module = modules.get(specifier)
-          if (module === undefined) throw new Error(`unexpected Loader import: ${specifier}`)
-          return module
-        },
-      } as NonNullable<typeof ctx.loader.internal>
+      Object.assign(ctx.loader.builtins, {
+        'fixture-session': SessionStore,
+        'fixture-commands': CommandRuntime,
+        'fixture-llm': fakeLlm,
+        'fixture-subagents': fakeSubagents,
+        'fixture-command-btw': commandBtw,
+      })
       await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
       await ctx.loader.await()
       expect(ctx.commands.find(agent('loader'), 'btw')).toMatchObject({

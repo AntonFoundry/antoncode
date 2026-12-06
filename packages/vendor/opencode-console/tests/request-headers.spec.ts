@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+// @ts-expect-error The vendored JavaScript bundle ships without declarations.
 import { install } from '../index.js'
 
 function requestHeaders() {

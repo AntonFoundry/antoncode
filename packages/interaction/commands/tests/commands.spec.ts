@@ -707,6 +707,7 @@ describe('CommandResult metadata', () => {
     ctx.commands.register({
       name: `metadata-${_kind}`,
       description: 'Return invalid metadata',
+      // @ts-expect-error Exercise validation of results from untyped plugins.
       handler: () => ({ kind: 'success', meta }),
     })
 
