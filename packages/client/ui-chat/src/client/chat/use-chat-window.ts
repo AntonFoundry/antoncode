@@ -9,8 +9,8 @@ export interface ChatWindowTurn {
   readonly entries: number
 }
 
-const WINDOW_THRESHOLD = 32
-const INITIAL_RECENT_TURNS = WINDOW_THRESHOLD + 1
+const WINDOW_THRESHOLD = 12
+const INITIAL_RECENT_TURNS = 4
 const OVERSCAN_FRACTION = 0.25
 
 interface WindowRange {

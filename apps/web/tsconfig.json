@@ -227,6 +227,7 @@
     "tests/agents-board-live.e2e.ts",
     "tests/agent-chat-switch.perf.ts",
     "tests/window-layout.perf.ts",
+    "tests/workspace-switch.perf.ts",
     "tests/background-job-list.e2e.ts",
     "tests/live-job-stream.e2e.ts",
     "tests/auto-review-approval.e2e.ts",
