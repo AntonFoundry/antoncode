@@ -3,8 +3,8 @@
  * (the web shell renders only 'root'). Renders the persisted window tree
  * (wm.ts) as nested flex splits: each leaf shows one REGISTRY buffer (mode
  * line title: Workspace / Chat / Context / *scratch* / `Dired: <path>`);
- * sibling pairs carry draggable sashes whose pointer drag rewrites the parent
- * split's weights. Chords (keymap.ts) and pane pointerdowns drive the focused
+ * sibling pairs carry draggable sashes that save the split's weights on release.
+ * Chords (keymap.ts) and pane pointerdowns drive the focused
  * leaf; the minibuffer (Minibuffer.tsx) serves switch-buffer, kill-buffer,
  * switch-workspace, and the M-x palette, docked in the flow directly above the
  * echo area (StatusLine.tsx) — the frame's persistent last row carrying the
@@ -25,7 +25,7 @@
  * narrow-viewport sidebar auto-remove, and the 'shell.overlay' layer. Pure
  * component: everything arrives through the four shares.
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
@@ -63,7 +63,7 @@ import {
   SINGLETON_BUFFERS, SCRATCH_BUFFER_ID, SESSION_BUFFER_ID, WM_LEAF_DETAILS, WM_LEAF_SIDEBAR, bufferRoster, bufferTitle,
   canClose, cycleLeafTab, defaultTree, migrateLegacyConversation,
   isSingletonBuffer,
-  ensureBuffer, ensureSingletons, findBuffer, findFirstLeaf, findLeaf, findSplit, firstLeafId, focusDirection, lastLeafId,
+  ensureBuffer, ensureSingletons, findBuffer, findFirstLeaf, findLeaf, firstLeafId, focusDirection, lastLeafId,
   moveLeafTabbed, normalizeTree,
   sessionBuffer,
   splitOutLeaf, tabInto, tabNeighborLeaf,
@@ -72,7 +72,7 @@ import {
   WEBCAM_BUFFER_ID, webcamBuffer,
   type WmDir,
   flipWithSibling, keepOnlyLeaf, killBuffer, leafIds, removeLeaf, scratchBuffer, setWeights, splitLeaf, swapBuffer, tidyTree,
-  type WmBuffer, type WmBufferKind, type WmDirection, type WmNode,
+  type WmBuffer, type WmBufferKind, type WmDirection, type WmNode, type WmSplit,
 } from './wm.ts'
 import { requestHarnessRestart, waitAndReload } from './bridge.ts'
 import css from './WmFrame.module.css'
@@ -373,38 +373,57 @@ function SplitRightIcon() {
 function Sash(props: {
   dir: WmDirection
   onDragging: (dragging: boolean) => void
-  onStart: () => void
-  onDelta: (delta: number) => void
+  onStart: () => SashDragBase
+  onDelta: (base: SashDragBase, delta: number, commit: boolean) => void
+  onCancel: () => void
 }) {
   const [dragging, setDragging] = useState(false)
   const origin = useRef(0)
   const latest = useRef(0)
   const frame = useRef<number | null>(null)
+  const gesture = useRef<{ pointerId: number; base: SashDragBase } | null>(null)
   const callbacks = useRef(props)
   callbacks.current = props
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+    if (gesture.current !== null) callbacks.current.onDragging(false)
+  }, [])
 
   const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (gesture.current !== null || e.button !== 0) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
+    gesture.current = { pointerId: e.pointerId, base: callbacks.current.onStart() }
     origin.current = props.dir === 'row' ? e.clientX : e.clientY
     latest.current = origin.current
-    callbacks.current.onStart()
     callbacks.current.onDragging(true)
     setDragging(true)
   }, [props.dir])
   const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const active = gesture.current
+    if (active?.pointerId !== e.pointerId) return
     latest.current = props.dir === 'row' ? e.clientX : e.clientY
     frame.current ??= requestAnimationFrame(() => {
       frame.current = null
-      callbacks.current.onDelta(latest.current - origin.current)
+      callbacks.current.onDelta(active.base, latest.current - origin.current, false)
     })
   }, [props.dir])
   const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const active = gesture.current
+    if (active?.pointerId !== e.pointerId) return
+    gesture.current = null
     e.currentTarget.releasePointerCapture(e.pointerId)
     if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
-    callbacks.current.onDelta(latest.current - origin.current)
+    const position = props.dir === 'row' ? e.clientX : e.clientY
+    callbacks.current.onDelta(active.base, position - origin.current, true)
+    setDragging(false)
+    callbacks.current.onDragging(false)
+  }, [props.dir])
+  const onLostPointerCapture = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (gesture.current?.pointerId !== e.pointerId) return
+    gesture.current = null
+    if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
+    callbacks.current.onCancel()
     setDragging(false)
     callbacks.current.onDragging(false)
   }, [])
@@ -416,6 +435,8 @@ function Sash(props: {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onLostPointerCapture}
+      onLostPointerCapture={onLostPointerCapture}
     />
   )
 }
@@ -460,8 +481,8 @@ interface NodeRenderProps {
   contextWidth: number
   /** The right panel's always-mounted surface host, adopted by the window showing its buffer. */
   rightbarDock: RightbarDockShare
-  /** Root-scoped main panel selection (which `main` entry chat panes render). */
-  usePanelInfo: WmFrameProps['usePanelInfo']
+  /** Register the current body element for a visible Chat leaf. */
+  dockMain: (leafId: string, target: HTMLDivElement | null) => void
   /** The leaf the moving leaf tabbed onto (the drop-shade flash target). */
   tabShade?: string | undefined
   scratch: ScratchBufferShared
@@ -477,7 +498,8 @@ interface NodeRenderProps {
   onToggleExpand: () => void
   expanded: boolean
   onTidy: () => void
-  onSash: (splitId: string, base: SashDragBase) => void
+  onSplitWeights: (splitId: string, weights: number[]) => void
+  onColumnWidth: (kind: 'sidebar' | 'context', width: number) => void
   onDragging: (dragging: boolean) => void
   workspacePath?: string | undefined
   /** Display titles keyed by session id (pinned session-buffer mode lines). */
@@ -491,11 +513,9 @@ interface NodeRenderProps {
 
 /** Frozen gesture base for one sash drag (adjacent weights + split size). */
 interface SashDragBase {
+  split: WmSplit
   size: number
   index: number
-  w0: number
-  w1: number
-  delta: number
   /** When the boundary touches a pinned home pane (sidebar or context): its
    *  side (index), px width, and which preference the drag writes. */
   sidebar: { index: number; width: number; kind: 'sidebar' | 'context' } | null
@@ -548,9 +568,38 @@ function RightbarDock({ host, park, onWidth, onShown }: RightbarDockShare) {
  * @param props - the panel-selection hook and the frame's slot renderer.
  * @returns the main entry occurrence.
  */
-function MainPane({ usePanelInfo, renderSlot }: Pick<NodeRenderProps, 'usePanelInfo' | 'renderSlot'>) {
+const MainPane = memo(function MainPane({ usePanelInfo, renderSlot }: Pick<WmFrameProps, 'usePanelInfo' | 'renderSlot'>) {
   const panelId = usePanelInfo(info => info.activePanelId)
   return renderSlot('main', {}, { entryKey: panelId ?? 'conversation' })
+})
+
+/**
+ * Match connected pane bodies to portals keyed by leaf. A split can replace
+ * a pane's DOM ancestors in one commit while its Conversation stays mounted.
+ */
+function useMainPaneHosts(tree: WmNode, buffers: readonly WmBuffer[], focusedId: string | undefined, chatVisited: boolean) {
+  const targets = useRef(new Map<string, HTMLDivElement>())
+  const [hosts, setHosts] = useState<ReadonlyMap<string, HTMLDivElement>>(() => new Map())
+  const dockMain = useCallback((leafId: string, target: HTMLDivElement | null) => {
+    if (target === null) targets.current.delete(leafId)
+    else targets.current.set(leafId, target)
+  }, [])
+  useLayoutEffect(() => {
+    const next = new Map<string, HTMLDivElement>()
+    let changed = hosts.size !== targets.current.size
+    for (const [leafId, target] of targets.current) {
+      const current = hosts.get(leafId)
+      const host = current ?? target.ownerDocument.createElement('div')
+      if (current === undefined) {
+        host.style.display = 'contents'
+        changed = true
+      }
+      if (host.parentNode !== target) target.append(host)
+      next.set(leafId, host)
+    }
+    if (changed) setHosts(next)
+  }, [tree, buffers, focusedId, chatVisited, hosts])
+  return { hosts, dockMain }
 }
 
 /**
@@ -564,7 +613,7 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   const {
     node, tree, focusedId, buffers, renderSlot, sidebarOwner, scratch, files, readTextFile, mediaUrl,
     onFocus, onSplit, onClose, onMove, onToggleExpand, expanded, onTidy, workspacePath, onTerminalSessionCreated,
-    sessionsById, rightbarDock, usePanelInfo,
+    sessionsById, rightbarDock, dockMain,
   } = props
   const buffer = findBuffer(buffers, node.buffer)
   // A leaf referencing a registry gap falls back by id so a hand-edited or
@@ -572,6 +621,8 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   const bufferKind: WmBufferKind = buffer?.kind ?? (isSingletonBuffer(node.buffer) ? node.buffer as WmBufferKind : 'scratch')
   const closeable = canClose(tree, node.id)
   const focused = focusedId === node.id
+  const isMain = bufferKind === 'session' || bufferKind === 'conversation'
+  const mainDockRef = useCallback((target: HTMLDivElement | null) => { dockMain(node.id, target) }, [dockMain, node.id])
   // The file buffer's dispatch: the owner share is plain data plus the two
   // faces (read + OS-open escape hatch), and the key comes from the pure
   // extension map; an unclaimed key renders the built-in text FileViewer.
@@ -610,8 +661,8 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
             ? renderSlot('webcam.view', {})
             : bufferKind === 'settings'
               ? renderSlot('settings.view', {})
-              : bufferKind === 'session' || bufferKind === 'conversation'
-                ? <MainPane usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
+              : isMain
+                ? null
                 : bufferKind === 'sidebar'
                   ? renderSlot('sidebar', sidebarOwner)
                   : <RightbarDock {...rightbarDock} />
@@ -640,7 +691,6 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   return (
     <div
       ref={paneRef} className={css.pane} tabIndex={-1} data-wm-leaf={node.id} data-buffer={bufferKind} data-focused={focused || undefined}
-      onPointerDown={() => { onFocus(node.id) }}
     >
       <div className={css.modeLine}>
         <span className={css.bufferName}>{title}</span>
@@ -707,7 +757,7 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
           )}
         </span>
       </div>
-      <div className={css.paneBody}>{body}</div>
+      <div ref={isMain ? mainDockRef : undefined} className={css.paneBody}>{body}</div>
     </div>
   )
 }
@@ -721,7 +771,7 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
   const { node, focusedId, buffers, onFocus } = props
   const splitRef = useRef<HTMLDivElement | null>(null)
   const selectedTab = useRef<string | undefined>(undefined)
-  const dragBase = useRef<SashDragBase>({ size: 0, index: 0, w0: 0, w1: 0, delta: 0, sidebar: null })
+  const [preview, setPreview] = useState<{ split: WmSplit; weights: number[] }>()
   if (node.kind === 'leaf') return <LeafPane {...props} node={node} />
   // Tabbed container (i3): a tab strip above exactly one visible child — the
   // focused leaf when it belongs to the group, else the first child. Clicking
@@ -797,12 +847,13 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
     const kind = pinned[index]
     return kind === undefined ? undefined : { index, width: pinnedWidth(kind), kind }
   }
-  const unpinnedTotal = node.weights.reduce((sum, w, i) => sum + (pinned[i] !== undefined ? 0 : w), 0)
+  const weights = preview?.split === node ? preview.weights : node.weights
+  const unpinnedTotal = weights.reduce((sum, w, i) => sum + (pinned[i] !== undefined ? 0 : w), 0)
   const unpinnedCount = pinned.filter(isPinned => isPinned === undefined).length
   const growOf = (i: number): number => {
     if (pinned[i] !== undefined) return 0
     if (unpinnedTotal <= 0) return 1 / Math.max(unpinnedCount, 1)
-    return (node.weights[i] ?? 0) / unpinnedTotal
+    return (weights[i] ?? 0) / unpinnedTotal
   }
   return (
     <div
@@ -817,29 +868,43 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
               dir={node.dir}
               onDragging={props.onDragging}
               onStart={() => {
-                // Freeze the gesture base: split size and the two adjacent
-                // weights at drag start, so deltas never compound (the
-                // DragHandle base-width pattern). A boundary touching a
-                // PINNED home pane (sidebar or context) resizes that pane's
-                // width preference; a workspace buffer shown in any other
-                // window resizes ordinary split weights like every other pane.
                 const el = splitRef.current
-                const prev = node.children[i - 1]
-                const side = pinAt(i)
-                const sidePrev = prev !== undefined ? pinAt(i - 1) : undefined
-                dragBase.current = {
+                return {
+                  split: node,
                   size: el === null ? 0 : node.dir === 'row' ? el.clientWidth : el.clientHeight,
                   index: i - 1,
-                  w0: node.weights[i - 1] ?? 0,
-                  w1: node.weights[i] ?? 0,
-                  delta: 0,
-                  sidebar: node.dir === 'row' ? (side ?? sidePrev ?? null) : null,
+                  sidebar: pinAt(i) ?? pinAt(i - 1) ?? null,
                 }
               }}
-              onDelta={(delta) => {
-                dragBase.current.delta = delta
-                props.onSash(node.id, dragBase.current)
+              onDelta={(base, delta, commit) => {
+                if (commit) setPreview(undefined)
+                if (base.split !== node || base.size <= 0) return
+                if (base.sidebar !== null) {
+                  const sign = base.sidebar.index === base.index ? 1 : -1
+                  props.onColumnWidth(base.sidebar.kind, base.sidebar.width + sign * delta)
+                  return
+                }
+                if (delta === 0) {
+                  setPreview(undefined)
+                  return
+                }
+                const left = node.children[i - 1]
+                const right = node.children[i]
+                if (left === undefined || right === undefined) return
+                const w0 = node.weights[i - 1] ?? 0
+                const w1 = node.weights[i] ?? 0
+                const total = w0 + w1
+                const next0 = Math.min(Math.max(w0 + delta / base.size, minPxOf(left) / base.size), total - minPxOf(right) / base.size)
+                const next = node.weights.slice()
+                next[i - 1] = next0
+                next[i] = total - next0
+                if (commit) {
+                  if (next0 !== w0) props.onSplitWeights(node.id, next)
+                } else {
+                  setPreview({ split: node, weights: next })
+                }
               }}
+              onCancel={() => { setPreview(undefined) }}
             />
           )}
           <div
@@ -1001,6 +1066,7 @@ export function WmFrame({
     if (focusedLeafId !== undefined && findLeaf(tree, focusedLeafId) !== undefined) return focusedLeafId
     return firstLeafId(tree)
   }, [tree, focusedLeafId])
+  const { hosts: mainPaneHosts, dockMain } = useMainPaneHosts(tree, buffers, focusedId, chatVisited)
   const focusRef = useRef(focusedId)
   focusRef.current = focusedId
 
@@ -1116,9 +1182,6 @@ export function WmFrame({
     if (b !== undefined) return bufferDisplayTitle(b, sessionsListSnapshot.byId)
     return isSingletonBuffer(leaf.buffer) ? leaf.buffer : 'scratch'
   }, [tree, buffers, focusedId, sessionsListSnapshot.byId])
-
-  /** Weight-only write (sash drag): no winner-history entry. */
-  const writeWeights = useCallback((next: WmNode) => { setTree(next) }, [setTree])
 
   const detailsSession = useSessions((s) => {
     const current = mainSessionIdOf(s)
@@ -1392,36 +1455,12 @@ export function WmFrame({
     notify('Expanded pane — the button restores the layout')
   }, [notify, setFocus, writeTree])
 
-  const onSash = useCallback((splitId: string, base: SashDragBase) => {
-    // A boundary touching a pinned home pane (sidebar or context) resizes
-    // that pane's width preference (the pane is pinned to it), not the
-    // split weights.
-    if (base.sidebar !== null && base.size > 0) {
-      const grown = base.sidebar.index === base.index
-      const next = base.sidebar.width + (grown ? base.delta : -base.delta)
-      if (base.sidebar.kind === 'context') {
-        actions.setDetails(clampWidth(Math.round(next), CONTEXT_MIN, CONTEXT_MAX))
-        return
-      }
-      setSidebarWidth(clampWidth(Math.round(next), SIDEBAR_MIN, SIDEBAR_MAX))
-      return
-    }
-    const t = treeRef.current
-    const split = findSplit(t, splitId)
-    if (split === undefined || base.size <= 0) return
-    const left = split.children[base.index]
-    const right = split.children[base.index + 1]
-    if (left === undefined || right === undefined) return
-    const total = base.w0 + base.w1
-    const min0 = minPxOf(left) / base.size
-    const min1 = minPxOf(right) / base.size
-    // Absolute from the frozen base: the pointerup flush re-derives the same
-    // weights instead of compounding the delta.
-    const next0 = Math.min(Math.max(base.w0 + base.delta / base.size, min0), total - min1)
-    const next = split.weights.slice()
-    next[base.index] = next0
-    next[base.index + 1] = total - next0
-    writeWeights(setWeights(t, splitId, next))
+  const onSplitWeights = useCallback((splitId: string, weights: number[]) => {
+    setTree(setWeights(treeRef.current, splitId, weights))
+  }, [setTree])
+  const onColumnWidth = useCallback((kind: 'sidebar' | 'context', width: number) => {
+    if (kind === 'context') actions.setDetails(clampWidth(Math.round(width), CONTEXT_MIN, CONTEXT_MAX))
+    else setSidebarWidth(clampWidth(Math.round(width), SIDEBAR_MIN, SIDEBAR_MAX))
   }, [actions, setSidebarWidth])
 
   // Context toggle: the header's right-hand control pops Context into the
@@ -2420,7 +2459,7 @@ export function WmFrame({
     sidebarOwner,
     contextWidth,
     rightbarDock,
-    usePanelInfo,
+    dockMain,
     tabShade,
     scratch: scratchShared,
     files: filesShared,
@@ -2434,7 +2473,8 @@ export function WmFrame({
     onToggleExpand,
     expanded,
     onTidy,
-    onSash,
+    onSplitWeights,
+    onColumnWidth,
     onDragging: setDragging,
     workspacePath: activeWorkspacePath,
     sessionsById: sessionsListSnapshot.byId,
@@ -2444,7 +2484,11 @@ export function WmFrame({
   }
 
   return (
-    <div ref={frameRef} className={css.frame} data-app-frame="" data-dragging={dragging || undefined}>
+    <div ref={frameRef} className={css.frame} data-app-frame="" data-dragging={dragging || undefined}
+      onPointerDown={(event) => {
+        const leaf = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-wm-leaf]') : null
+        if (leaf?.dataset.wmLeaf !== undefined && event.currentTarget.contains(leaf)) setFocus(leaf.dataset.wmLeaf)
+      }}>
       <div className={css.brandRow}>
         <BrandWordmark size={22} markSize={24} />
         <button
@@ -2500,6 +2544,9 @@ export function WmFrame({
             <NodeView {...renderProps} node={tree} />
           </div>
         )}
+        {Array.from(mainPaneHosts, ([leafId, host]) => createPortal(
+          <MainPane usePanelInfo={usePanelInfo} renderSlot={renderSlot} />, host, leafId,
+        ))}
         {agentsVisible && (
           <AgentGrid
             key={activeWorkspaceId ?? ''}

@@ -211,6 +211,7 @@
     "apps/web/tests/sidebar-subagent-activity.e2e.ts",
     "apps/web/tests/agents-board-live.e2e.ts",
     "apps/web/tests/agent-chat-switch.perf.ts",
+    "apps/web/tests/window-layout.perf.ts",
     "apps/web/tests/background-job-list.e2e.ts",
     "apps/web/tests/jobs-menu-layering.e2e.ts",
     "apps/web/tests/live-job-stream.e2e.ts",

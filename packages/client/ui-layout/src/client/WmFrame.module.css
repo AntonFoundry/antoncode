@@ -327,7 +327,8 @@
 .sash {
   flex: none;
   position: relative;
-  z-index: 2;
+  /* Keep the hit strip above a conversation composer at a horizontal split. */
+  z-index: 10;
   touch-action: none;
   /* A pane boundary must read as a full-length line at rest, not fade into
      the panes it divides. */

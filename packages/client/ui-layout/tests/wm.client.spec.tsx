@@ -678,6 +678,29 @@ describe('WmFrame render', () => {
     expect(getAllByLabelText('Close').length).toBe(2)
   })
 
+  it('keeps the existing Chat view while splitting, moving, and closing a neighboring pane', () => {
+    const { container, getByLabelText, getByTestId, wm } = mountFrame()
+    const chat = getByTestId('center-content')
+    const chatPane = () => container.querySelector(`[data-wm-leaf="${WM_LEAF_CONVERSATION}"]`)
+
+    fireEvent.click(getByLabelText('Toggle context panel'))
+    expect(getByTestId('center-content')).toBe(chat)
+
+    const move = container.querySelector('[data-buffer="details"] button[aria-label="Move pane left"]')
+    if (move === null) throw new Error('Context move control is missing')
+    fireEvent.click(move)
+    expect(getByTestId('center-content')).toBe(chat)
+
+    const close = container.querySelector('[data-buffer="details"] button[aria-label="Close"]')
+    if (close === null) throw new Error('Context close control is missing')
+    fireEvent.click(close)
+    expect(getByTestId('center-content')).toBe(chat)
+
+    fireEvent.pointerDown(chat)
+    expect(wm.getSnapshot().focusedLeafId).toBe(WM_LEAF_CONVERSATION)
+    expect(chatPane()?.hasAttribute('data-focused')).toBe(true)
+  })
+
   it('sidebar slot receives the layout-store concession owner props + brandInFrame', () => {
     const { slotCalls } = mountFrame()
     const sidebar = slotCalls.filter(c => c.key === 'sidebar').at(-1)!
@@ -1002,6 +1025,14 @@ describe('WmFrame render', () => {
     const up = new PointerEvent('pointerup', { pointerId: 1, clientX: 900, clientY: 500, bubbles: true })
     act(() => { detachedSash.dispatchEvent(down) })
     act(() => { detachedSash.dispatchEvent(move); vi.advanceTimersByTime(20) })
+    expect(findSplit(wm.getSnapshot().tree, 'wm:split:sb2')?.weights[0]).toBe(0.5)
+    const pane = container.querySelector<HTMLElement>('[data-buffer="session"]')
+    expect(Number(pane?.parentElement?.style.flexGrow)).toBeCloseTo(0.5 + 200 / 1080, 5)
+    const cancel = new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })
+    act(() => { detachedSash.dispatchEvent(cancel) })
+    expect(findSplit(wm.getSnapshot().tree, 'wm:split:sb2')?.weights[0]).toBe(0.5)
+    expect(pane?.parentElement?.style.flexGrow).toBe('0.5')
+    act(() => { detachedSash.dispatchEvent(down) })
     act(() => { detachedSash.dispatchEvent(up) })
     const split = findSplit(wm.getSnapshot().tree, 'wm:split:sb2')
     expect(split).toBeDefined()

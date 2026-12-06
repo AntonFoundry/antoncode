@@ -226,6 +226,7 @@
     "tests/sidebar-subagent-activity.e2e.ts",
     "tests/agents-board-live.e2e.ts",
     "tests/agent-chat-switch.perf.ts",
+    "tests/window-layout.perf.ts",
     "tests/background-job-list.e2e.ts",
     "tests/live-job-stream.e2e.ts",
     "tests/auto-review-approval.e2e.ts",
