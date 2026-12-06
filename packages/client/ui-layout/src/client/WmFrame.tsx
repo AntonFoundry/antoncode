@@ -42,7 +42,7 @@ import type { SidebarOwnerProps, FileViewOwnerProps, RightbarOwnerProps } from '
 import { viewerKeyFor } from './file-view.ts'
 import {
   clampWidth, CONTEXT_DEFAULT, CONTEXT_MAX, CONTEXT_MIN,
-  DETAILS_DEFAULT, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
+  DETAILS_DEFAULT, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
 } from './columns.ts'
 
 /** Untouched-preference sidebar share of the frame width (committed baseline). */
@@ -365,38 +365,33 @@ function SplitRightIcon() {
 }
 
 /**
- * One sash between sibling panes: pointer capture + rAF-throttled axis delta
- * against the drag-start origin (the DragHandle pattern, axis-generalized).
- * `dir` keys the resize cursor; the delta sign always means "the earlier
- * sibling grows".
+ * Translate the divider without reflowing pane contents until release.
+ * Pointer capture keeps the drag attached while the divider previews the new edge.
  */
 function Sash(props: {
   dir: WmDirection
-  onDragging: (dragging: boolean) => void
-  onStart: () => SashDragBase
-  onDelta: (base: SashDragBase, delta: number, commit: boolean) => void
-  onCancel: () => void
+  onStart: (sash: HTMLDivElement) => SashDragBase
+  onDelta: (base: SashDragBase, delta: number, commit: boolean) => number
 }) {
   const [dragging, setDragging] = useState(false)
   const origin = useRef(0)
   const latest = useRef(0)
   const frame = useRef<number | null>(null)
-  const gesture = useRef<{ pointerId: number; base: SashDragBase } | null>(null)
+  const gesture = useRef<{ pointerId: number; sash: HTMLDivElement; base: SashDragBase } | null>(null)
   const callbacks = useRef(props)
   callbacks.current = props
   useEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current)
-    if (gesture.current !== null) callbacks.current.onDragging(false)
+    gesture.current?.sash.style.removeProperty('transform')
   }, [])
 
   const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (gesture.current !== null || e.button !== 0) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    gesture.current = { pointerId: e.pointerId, base: callbacks.current.onStart() }
+    gesture.current = { pointerId: e.pointerId, sash: e.currentTarget, base: callbacks.current.onStart(e.currentTarget) }
     origin.current = props.dir === 'row' ? e.clientX : e.clientY
     latest.current = origin.current
-    callbacks.current.onDragging(true)
     setDragging(true)
   }, [props.dir])
   const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
@@ -405,7 +400,9 @@ function Sash(props: {
     latest.current = props.dir === 'row' ? e.clientX : e.clientY
     frame.current ??= requestAnimationFrame(() => {
       frame.current = null
-      callbacks.current.onDelta(active.base, latest.current - origin.current, false)
+      const offset = callbacks.current.onDelta(active.base, latest.current - origin.current, false)
+      const axis = props.dir === 'row' ? 'X' : 'Y'
+      active.sash.style.transform = `translate${axis}(${offset}px)`
     })
   }, [props.dir])
   const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
@@ -415,17 +412,17 @@ function Sash(props: {
     e.currentTarget.releasePointerCapture(e.pointerId)
     if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
     const position = props.dir === 'row' ? e.clientX : e.clientY
+    active.sash.style.removeProperty('transform')
     callbacks.current.onDelta(active.base, position - origin.current, true)
     setDragging(false)
-    callbacks.current.onDragging(false)
   }, [props.dir])
   const onLostPointerCapture = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (gesture.current?.pointerId !== e.pointerId) return
+    const active = gesture.current
+    if (active?.pointerId !== e.pointerId) return
     gesture.current = null
     if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
-    callbacks.current.onCancel()
+    active.sash.style.removeProperty('transform')
     setDragging(false)
-    callbacks.current.onDragging(false)
   }, [])
 
   return (
@@ -500,7 +497,7 @@ interface NodeRenderProps {
   onTidy: () => void
   onSplitWeights: (splitId: string, weights: number[]) => void
   onColumnWidth: (kind: 'sidebar' | 'context', width: number) => void
-  onDragging: (dragging: boolean) => void
+  resolveColumnWidth: (kind: 'sidebar' | 'context', width: number) => number
   workspacePath?: string | undefined
   /** Display titles keyed by session id (pinned session-buffer mode lines). */
   sessionsById: Record<string, { displayTitle: string } | undefined>
@@ -514,11 +511,21 @@ interface NodeRenderProps {
 /** Frozen gesture base for one sash drag (adjacent weights + split size). */
 interface SashDragBase {
   split: WmSplit
-  size: number
-  index: number
+  extent: number
+  scale: number
   /** When the boundary touches a pinned home pane (sidebar or context): its
    *  side (index), px width, and which preference the drag writes. */
   sidebar: { index: number; width: number; kind: 'sidebar' | 'context' } | null
+}
+
+function columnPreference(kind: 'sidebar' | 'context', width: number): number {
+  return kind === 'sidebar' ? clampWidth(width, SIDEBAR_MIN, SIDEBAR_MAX) : clampWidth(width, CONTEXT_MIN, CONTEXT_MAX)
+}
+
+function contextPaneWidth(preference: number): number {
+  return [0, DETAILS_DEFAULT, SIDEBAR_DEFAULT, SIDEBAR_MIN, 384, 460].includes(preference)
+    ? CONTEXT_DEFAULT
+    : columnPreference('context', preference)
 }
 
 /** The frame's right panel host and the window-side callbacks that adopt it. */
@@ -527,8 +534,6 @@ interface RightbarDockShare {
   host: HTMLElement
   /** Return the host to the frame's hidden parking element when no window shows it. */
   park: () => void
-  /** Report the adopting window's body width in px. */
-  onWidth: (px: number) => void
   /** Ask the surface to expand once a window shows its buffer. */
   onShown: () => void
 }
@@ -541,23 +546,36 @@ interface RightbarDockShare {
  * @param props - the frame's dock share.
  * @returns the adopting container.
  */
-function RightbarDock({ host, park, onWidth, onShown }: RightbarDockShare) {
+function RightbarDock({ host, park, onShown }: RightbarDockShare) {
   const ref = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
     /* v8 ignore next -- the ref is attached by layout-effect time. */
     if (el === null) return
     el.append(host)
-    onWidth(el.clientWidth)
-    const observer = new ResizeObserver(() => { onWidth(el.clientWidth) })
-    observer.observe(el)
     onShown()
-    return () => {
-      observer.disconnect()
-      park()
-    }
-  }, [host, park, onWidth, onShown])
+    return park
+  }, [host, park, onShown])
   return <div ref={ref} className={css.rightbarDock} data-rightbar-dock />
+}
+
+function RightbarSurface({ host, initialWidth, viewportWidth, renderSlot }: Pick<WmFrameProps, 'renderSlot'> & {
+  host: HTMLElement
+  initialWidth: number
+  viewportWidth: number
+}) {
+  const [width, setWidth] = useState(initialWidth)
+  useLayoutEffect(() => {
+    const measure = (): void => {
+      const px = host.clientWidth
+      if (px > 0) setWidth(px)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(host)
+    return () => { observer.disconnect() }
+  }, [host])
+  return renderSlot('rightbar', { width, viewportWidth, canShow: true } satisfies RightbarOwnerProps)
 }
 
 /**
@@ -764,14 +782,13 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
 
 /**
  * Recursive node renderer: splits lay their children out along `dir` with
- * flex-grow weights, sashes between siblings; the split element's own size
- * converts the pointer delta into a weight fraction at drag time.
+ * flex-grow weights and sashes between siblings. A drag uses the neighboring
+ * items' combined extent to convert pointer travel into their new weights.
  */
 function NodeView(props: NodeRenderProps & { node: WmNode }) {
   const { node, focusedId, buffers, onFocus } = props
   const splitRef = useRef<HTMLDivElement | null>(null)
   const selectedTab = useRef<string | undefined>(undefined)
-  const [preview, setPreview] = useState<{ split: WmSplit; weights: number[] }>()
   if (node.kind === 'leaf') return <LeafPane {...props} node={node} />
   // Tabbed container (i3): a tab strip above exactly one visible child — the
   // focused leaf when it belongs to the group, else the first child. Clicking
@@ -825,9 +842,9 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
   // restricted to fixed sidebar sizes when content windows (conversation,
   // terminal, etc.) exist, allowing content windows to expand.
   // When no content windows exist, panes can expand fully to fill the frame.
-  const hasContentWindows = node.children.some(child => paneSidebarKind(child, node.dir) === undefined)
-  const pinned: ('sidebar' | 'context' | undefined)[] = node.children.map((child) => {
-    const kind = paneSidebarKind(child, node.dir)
+  const paneKinds = node.children.map(child => paneSidebarKind(child, node.dir))
+  const hasContentWindows = paneKinds.includes(undefined)
+  const pinned = paneKinds.map((kind) => {
     if (kind === undefined) return undefined
     // When content windows exist (chat, etc.), sidebars restrict to their fixed size so content can expand.
     if (hasContentWindows) return kind
@@ -836,7 +853,7 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
     if (node.children.length === 1) return undefined
     // When both workspace sidebar and context sidebar exist with no content:
     // the workspace sidebar stays at its fixed rail, while context expands fully.
-    if (kind === 'sidebar' && node.children.some(c => paneSidebarKind(c, node.dir) === 'context')) {
+    if (kind === 'sidebar' && paneKinds.includes('context')) {
       return 'sidebar'
     }
     return undefined
@@ -847,13 +864,11 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
     const kind = pinned[index]
     return kind === undefined ? undefined : { index, width: pinnedWidth(kind), kind }
   }
-  const weights = preview?.split === node ? preview.weights : node.weights
-  const unpinnedTotal = weights.reduce((sum, w, i) => sum + (pinned[i] !== undefined ? 0 : w), 0)
+  const unpinnedTotal = node.weights.reduce((sum, w, i) => sum + (pinned[i] !== undefined ? 0 : w), 0)
   const unpinnedCount = pinned.filter(isPinned => isPinned === undefined).length
-  const growOf = (i: number): number => {
-    if (pinned[i] !== undefined) return 0
+  const grow = (weight: number): number => {
     if (unpinnedTotal <= 0) return 1 / Math.max(unpinnedCount, 1)
-    return (weights[i] ?? 0) / unpinnedTotal
+    return weight / unpinnedTotal
   }
   return (
     <div
@@ -861,68 +876,72 @@ function NodeView(props: NodeRenderProps & { node: WmNode }) {
       className={css.split}
       style={{ flexDirection: node.dir === 'row' ? 'row' : 'column' }}
     >
-      {node.children.map((child, i) => (
-        <Fragment key={child.id}>
-          {i > 0 && (
-            <Sash
-              dir={node.dir}
-              onDragging={props.onDragging}
-              onStart={() => {
-                const el = splitRef.current
-                return {
-                  split: node,
-                  size: el === null ? 0 : node.dir === 'row' ? el.clientWidth : el.clientHeight,
-                  index: i - 1,
-                  sidebar: pinAt(i) ?? pinAt(i - 1) ?? null,
-                }
-              }}
-              onDelta={(base, delta, commit) => {
-                if (commit) setPreview(undefined)
-                if (base.split !== node || base.size <= 0) return
-                if (base.sidebar !== null) {
-                  const sign = base.sidebar.index === base.index ? 1 : -1
-                  props.onColumnWidth(base.sidebar.kind, base.sidebar.width + sign * delta)
-                  return
-                }
-                if (delta === 0) {
-                  setPreview(undefined)
-                  return
-                }
-                const left = node.children[i - 1]
-                const right = node.children[i]
-                if (left === undefined || right === undefined) return
-                const w0 = node.weights[i - 1] ?? 0
-                const w1 = node.weights[i] ?? 0
-                const total = w0 + w1
-                const next0 = Math.min(Math.max(w0 + delta / base.size, minPxOf(left) / base.size), total - minPxOf(right) / base.size)
-                const next = node.weights.slice()
-                next[i - 1] = next0
-                next[i] = total - next0
-                if (commit) {
-                  if (next0 !== w0) props.onSplitWeights(node.id, next)
-                } else {
-                  setPreview({ split: node, weights: next })
-                }
-              }}
-              onCancel={() => { setPreview(undefined) }}
-            />
-          )}
-          <div
-            className={css.paneWrapper}
-            data-pane={pinAt(i)?.kind ?? 'content'}
-            style={pinAt(i) !== undefined
-              ? // A pinned home pane IS its column: pinned to the width
-              // preference, so the divider sits exactly on its edge.
-              // Every other window (including one switched to the same
-              // buffer) carries the renormalized split weight — a fill
-              // guarantee for the buffer it shows.
-              { display: 'flex', flexDirection: 'column', flex: `0 0 ${pinAt(i)?.width ?? 0}px` }
-              : { display: 'flex', flexDirection: 'column', flex: `${growOf(i)} 1 0%` }}
-          >
-            <NodeView {...props} node={child} />
-          </div>
-        </Fragment>
-      ))}
+      {node.children.map((child, i) => {
+        const pin = pinAt(i)
+        return (
+          <Fragment key={child.id}>
+            {i > 0 && (
+              <Sash
+                dir={node.dir}
+                onStart={(sash) => {
+                  const el = splitRef.current
+                  const before = sash.previousElementSibling
+                  const after = sash.nextElementSibling
+                  const size = (element: Element | null): number => {
+                    const rect = element?.getBoundingClientRect()
+                    return (node.dir === 'row' ? rect?.width : rect?.height) ?? 0
+                  }
+                  const logicalSize = (node.dir === 'row' ? el?.clientWidth : el?.clientHeight) ?? 0
+                  const visualSize = size(el)
+                  return {
+                    split: node,
+                    extent: size(before) + size(after),
+                    scale: logicalSize > 0 && visualSize > 0 ? visualSize / logicalSize : 1,
+                    sidebar: pin ?? pinAt(i - 1) ?? null,
+                  }
+                }}
+                onDelta={(base, delta, commit) => {
+                  if (base.split !== node || delta === 0) return 0
+                  const logicalDelta = delta / base.scale
+                  if (base.sidebar !== null) {
+                    const sign = base.sidebar.index === i - 1 ? 1 : -1
+                    const width = base.sidebar.width + sign * logicalDelta
+                    if (commit) props.onColumnWidth(base.sidebar.kind, width)
+                    return sign * (props.resolveColumnWidth(base.sidebar.kind, width) - base.sidebar.width)
+                  }
+                  const left = node.children[i - 1]
+                  const right = node.children[i]
+                  if (left === undefined || right === undefined || base.extent <= 0) return 0
+                  const w0 = node.weights[i - 1] ?? 0
+                  const w1 = node.weights[i] ?? 0
+                  const total = w0 + w1
+                  if (total <= 0) return 0
+                  const weightPerPx = total / base.extent
+                  // A pane squeezed by the window can still grow from its current size.
+                  const min0 = Math.min(w0, minPxOf(left) * base.scale * weightPerPx)
+                  const min1 = Math.min(w1, minPxOf(right) * base.scale * weightPerPx)
+                  const next0 = Math.min(Math.max(w0 + delta * weightPerPx, min0), total - min1)
+                  if (commit && next0 !== w0) {
+                    const next = node.weights.slice()
+                    next[i - 1] = next0
+                    next[i] = total - next0
+                    props.onSplitWeights(node.id, next)
+                  }
+                  return (next0 - w0) / weightPerPx / base.scale
+                }}
+              />
+            )}
+            <div
+              className={css.paneWrapper}
+              data-pane={pin?.kind ?? 'content'}
+              style={{ display: 'flex', flexDirection: 'column',
+                flex: pin === undefined ? `${grow(node.weights[i] ?? 0)} 1 0%` : `0 0 ${pin.width}px` }}
+            >
+              <NodeView {...props} node={child} />
+            </div>
+          </Fragment>
+        )
+      })}
     </div>
   )
 }
@@ -996,7 +1015,6 @@ export function WmFrame({
   focusedIdRef.current = focusedLeafId
   const frameRef = useRef<HTMLDivElement | null>(null)
   const [viewport, setViewport] = useState(() => window.innerWidth)
-  const [dragging, setDragging] = useState(false)
   // Chord prefix + minibuffer prompt are frame-local runtime state (keymap.ts
   // owns the pure parsing; the armed prefix is the cross-keypress state).
   const [prefixArmed, setPrefixArmed] = useState<ArmedPrefix>(undefined)
@@ -1459,8 +1477,9 @@ export function WmFrame({
     setTree(setWeights(treeRef.current, splitId, weights))
   }, [setTree])
   const onColumnWidth = useCallback((kind: 'sidebar' | 'context', width: number) => {
-    if (kind === 'context') actions.setDetails(clampWidth(Math.round(width), CONTEXT_MIN, CONTEXT_MAX))
-    else setSidebarWidth(clampWidth(Math.round(width), SIDEBAR_MIN, SIDEBAR_MAX))
+    const preference = columnPreference(kind, width)
+    if (kind === 'context') actions.setDetails(preference)
+    else setSidebarWidth(preference)
   }, [actions, setSidebarWidth])
 
   // Context toggle: the header's right-hand control pops Context into the
@@ -2361,17 +2380,14 @@ export function WmFrame({
   // exceeds a fifth of the window and the buffer area keeps the rest.
   const shareMax = Math.max(SIDEBAR_MIN, Math.round(viewport * SIDEBAR_SHARE_MAX))
   const shareTarget = clampWidth(Math.round(viewport * SIDEBAR_SHARE), SIDEBAR_MIN, shareMax)
+  const sidebarPaneWidth = (preference: number): number =>
+    preference === 0 ? SIDEBAR_COLLAPSED : preference === SIDEBAR_DEFAULT ? shareTarget : Math.min(columnPreference('sidebar', preference), shareMax)
   const sidebarOwner: SidebarOwnerProps & { brandInFrame: true } = {
     // Narrow viewport auto-collapses to the rail (the store's documented
     // setNarrow/narrowExpanded contract); the manual override re-expands over
     // the squeezed center without rewriting the width preference.
     collapsed: panels.sidebar === 0 || (panels.narrow && !panels.narrowExpanded),
-    width:
-      panels.sidebar === 0
-        ? 56
-        : panels.sidebar === SIDEBAR_DEFAULT
-          ? shareTarget
-          : Math.min(clampWidth(panels.sidebar, SIDEBAR_MIN, SIDEBAR_MAX), shareMax),
+    width: sidebarPaneWidth(panels.sidebar),
     brandInFrame: true,
     workspaceScopeId: activeWorkspaceId,
     scopeSessionId: (() => {
@@ -2390,16 +2406,7 @@ export function WmFrame({
   // The c0ntext sidebar column's px width: starts at CONTEXT_DEFAULT (natural content width 552px)
   // so internal elements fit comfortably with extra breathing room and no horizontal scrollbar.
   // A manually dragged preference is honored in px and clamped into [CONTEXT_MIN, CONTEXT_MAX].
-  const contextWidth =
-    panels.details === 0 ||
-    panels.details === DETAILS_DEFAULT ||
-    panels.details === SIDEBAR_DEFAULT ||
-    panels.details === SIDEBAR_MIN ||
-    panels.details === 384 ||
-    panels.details === 460 ||
-    panels.details === CONTEXT_DEFAULT
-      ? CONTEXT_DEFAULT
-      : clampWidth(panels.details, CONTEXT_MIN, CONTEXT_MAX)
+  const contextWidth = contextPaneWidth(panels.details)
 
   // The right panel is a buffer like any other: its surface stays mounted in
   // one host for the frame's lifetime and fills whichever window shows it, at
@@ -2414,7 +2421,6 @@ export function WmFrame({
     el.className = css.rightbarHost ?? ''
     return el
   })
-  const [rightbarWidth, setRightbarWidth] = useState(contextWidth)
   const parkRightbar = useCallback(() => { rightbarParkRef.current?.append(rightbarHost) }, [rightbarHost])
   useLayoutEffect(() => {
     if (!rightbarHost.isConnected) parkRightbar()
@@ -2423,7 +2429,6 @@ export function WmFrame({
   const rightbarDock = useMemo<RightbarDockShare>(() => ({
     host: rightbarHost,
     park: parkRightbar,
-    onWidth: (px) => { if (px > 0) setRightbarWidth(px) },
     onShown: expandRightPanel,
   }), [rightbarHost, parkRightbar, expandRightPanel])
 
@@ -2475,7 +2480,7 @@ export function WmFrame({
     onTidy,
     onSplitWeights,
     onColumnWidth,
-    onDragging: setDragging,
+    resolveColumnWidth: (kind, width) => kind === 'context' ? contextPaneWidth(columnPreference(kind, width)) : sidebarPaneWidth(columnPreference(kind, width)),
     workspacePath: activeWorkspacePath,
     sessionsById: sessionsListSnapshot.byId,
     layoutSpan,
@@ -2484,7 +2489,7 @@ export function WmFrame({
   }
 
   return (
-    <div ref={frameRef} className={css.frame} data-app-frame="" data-dragging={dragging || undefined}
+    <div ref={frameRef} className={css.frame} data-app-frame=""
       onPointerDown={(event) => {
         const leaf = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-wm-leaf]') : null
         if (leaf?.dataset.wmLeaf !== undefined && event.currentTarget.contains(leaf)) setFocus(leaf.dataset.wmLeaf)
@@ -2642,9 +2647,10 @@ export function WmFrame({
         {renderSlot('shell.overlay', {})}
       </div>
       <div ref={rightbarParkRef} className={css.rightbarPark} aria-hidden data-rightbar-park />
-      {rightbarParked && createPortal(renderSlot('rightbar', {
-        width: rightbarWidth, viewportWidth: viewport, canShow: true,
-      } satisfies RightbarOwnerProps), rightbarHost)}
+      {rightbarParked && createPortal(
+        <RightbarSurface host={rightbarHost} initialWidth={contextWidth} viewportWidth={viewport} renderSlot={renderSlot} />,
+        rightbarHost,
+      )}
     </div>
   )
 }

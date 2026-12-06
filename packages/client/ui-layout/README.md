@@ -35,7 +35,7 @@ Ctrl+X B searches sessions and Browser tabs grouped by workspace, alongside the 
 
 The root slot renders one window tree. Each leaf is a pane showing one buffer: the `sidebar` occupant, a chat pane, the details pane, or a file, terminal, scratch, webcam, or settings buffer. Splits divide space by weight; the sidebar and details panes keep pixel widths. Emacs-style key chords split, close, move, and switch panes, and the brand row carries the sidebar toggle and the chat/agent mode switch. Narrow viewports drop the sidebar pane and restore it on widening. An explicitly expanded pane stays mounted across viewport changes; restoring its layout resumes automatic sidebar behavior.
 
-Moving a visible Chat pane or changing its surrounding splits keeps its conversation mounted. Closing the pane releases its view. Dragging an ordinary split resizes it live and saves the new proportions on release.
+Moving a visible Chat pane or changing its surrounding splits keeps its conversation mounted. Closing the pane releases its view. The divider previews its new position during a drag. Releasing it resizes the panes and saves the new proportions or column width. Cancelling the drag leaves pane sizes unchanged.
 
 Command+F and Ctrl+S open [Chat search](../ui-chat/README.md) in the visible Chat under keyboard focus. When keyboard focus is outside a pane, the command uses the focused pane. Option+X → `search-chat-buffer` uses the focused pane; a pane without a Chat does not consume the find keys.
 

@@ -411,14 +411,19 @@ const selectedSessionBlank = { current: false }
 const extraSessions: { id: string; displayTitle: string }[] = []
 let frameWidth = 1920
 
-/** Observer stub: captures the callback so tests can fire resizes manually. */
+/** Observer stub: fire viewport changes on the frame under test. */
 let fireResize: (() => void) | null = null
 class ResizeObserverStub {
   #cb: ResizeObserverCallback
+  #resize: (() => void) | null = null
   constructor(cb: ResizeObserverCallback) { this.#cb = cb }
-  observe(): void { fireResize = () => { this.#cb([], this) } }
+  observe(target: Element): void {
+    if (!target.hasAttribute('data-app-frame')) return
+    this.#resize = () => { this.#cb([], this) }
+    fireResize = this.#resize
+  }
   unobserve(): void {}
-  disconnect(): void { fireResize = null }
+  disconnect(): void { if (fireResize === this.#resize) fireResize = null }
 }
 
 /** Standard props the frame receives but never reads; each fails loudly if called. */
@@ -788,10 +793,10 @@ describe('WmFrame render', () => {
   })
 
   it('sash drag on the context boundary writes the details width preference', () => {
-    const { getByLabelText, container, layout } = mountFrame()
+    const { getByLabelText, container, layout, wm } = mountFrame()
     act(() => { getByLabelText('Toggle context panel').click() })
     // The context sash is the one directly before the details pane wrapper.
-    const detailsWrapper = container.querySelector('[data-buffer="details"]')?.parentElement
+    const detailsWrapper = container.querySelector<HTMLElement>('[data-buffer="details"]')?.parentElement
     if (detailsWrapper === null || detailsWrapper === undefined) throw new Error('details wrapper missing')
     const contextSash = detailsWrapper.previousElementSibling as HTMLElement
     expect(contextSash.className).toContain('sash')
@@ -799,8 +804,19 @@ describe('WmFrame render', () => {
     const move = new PointerEvent('pointermove', { pointerId: 1, clientX: 1180, bubbles: true })
     const up = new PointerEvent('pointerup', { pointerId: 1, clientX: 1180, bubbles: true })
     act(() => { contextSash.dispatchEvent(down) })
-    act(() => { contextSash.dispatchEvent(move) })
+    act(() => { contextSash.dispatchEvent(move); vi.advanceTimersByTime(20) })
+    expect(contextSash.style.transform).toBe('translateX(-100px)')
+    expect(detailsWrapper.style.flex).toBe('0 0 552px')
+    expect(layout.getSnapshot().details).toBe(0)
+    act(() => { wm.actions.setFocus(WM_LEAF_CONVERSATION) })
+    expect(contextSash.style.transform).toBe('translateX(-100px)')
+    expect(detailsWrapper.style.flex).toBe('0 0 552px')
+    act(() => { contextSash.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })) })
+    expect(contextSash.style.transform).toBe('')
+    expect(layout.getSnapshot().details).toBe(0)
+    act(() => { contextSash.dispatchEvent(down) })
     act(() => { contextSash.dispatchEvent(up) })
+    expect(contextSash.style.transform).toBe('')
     // Dragging left widens the right-hand context column: 552 + 100 = 652.
     expect(layout.getSnapshot().details).toBe(652)
     // Tidy panes restores the original context width (CONTEXT_DEFAULT = 552).
@@ -1027,19 +1043,21 @@ describe('WmFrame render', () => {
     act(() => { detachedSash.dispatchEvent(move); vi.advanceTimersByTime(20) })
     expect(findSplit(wm.getSnapshot().tree, 'wm:split:sb2')?.weights[0]).toBe(0.5)
     const pane = container.querySelector<HTMLElement>('[data-buffer="session"]')
-    expect(Number(pane?.parentElement?.style.flexGrow)).toBeCloseTo(0.5 + 200 / 1080, 5)
+    const offset = Number.parseFloat(detachedSash.style.transform.slice('translateY('.length))
+    expect(offset).toBeCloseTo(200, 5)
+    expect(pane?.parentElement?.style.flexGrow).toBe('0.5')
     const cancel = new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })
     act(() => { detachedSash.dispatchEvent(cancel) })
     expect(findSplit(wm.getSnapshot().tree, 'wm:split:sb2')?.weights[0]).toBe(0.5)
+    expect(detachedSash.style.transform).toBe('')
     expect(pane?.parentElement?.style.flexGrow).toBe('0.5')
     act(() => { detachedSash.dispatchEvent(down) })
     act(() => { detachedSash.dispatchEvent(up) })
     const split = findSplit(wm.getSnapshot().tree, 'wm:split:sb2')
     expect(split).toBeDefined()
     if (split === undefined) return
-    // +200px of the 1080px column grows the conversation's share; the
-    // sidebar width preference is untouched (it sizes only the home pane).
-    expect(split.weights[0]).toBeCloseTo(0.5 + 200 / 1080, 5)
+    // The fixture gives both neighbors 1080px, so the pair covers 2160px.
+    expect(split.weights[0]).toBeCloseTo(0.5 + 200 / 2160, 5)
     expect(layout.getSnapshot().sidebar).toBe(SIDEBAR_DEFAULT)
   })
 

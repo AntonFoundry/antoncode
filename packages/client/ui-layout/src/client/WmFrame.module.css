@@ -322,42 +322,53 @@
   box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
 }
 
-/* Sash between sibling panes: a 1px border line with a 7px pointer hit
-   strip centered on it (negative margins keep layout at 1px). */
+/* Keep the hit area between the pane bodies, including native guests. */
 .sash {
   flex: none;
   position: relative;
   /* Keep the hit strip above a conversation composer at a horizontal split. */
   z-index: 10;
   touch-action: none;
-  /* A pane boundary must read as a full-length line at rest, not fade into
-     the panes it divides. */
-  background: var(--dsw-alias-border-l3);
 }
 
 .sash.row {
-  width: 2px;
-  margin: 0 -4px;
+  width: 6px;
   cursor: col-resize;
 }
 
 .sash.column {
-  height: 2px;
-  margin: -4px 0;
+  height: 6px;
   cursor: row-resize;
 }
 
 .sash::after {
   content: '';
   position: absolute;
-  inset: -3px;
+  pointer-events: none;
+  background: var(--dsw-alias-border-l3);
+}
+
+.sash.row::after {
+  inset: 0 2px;
+}
+
+.sash.column::after {
+  inset: 2px 0;
 }
 
 @media (hover: hover) {
-  .sash:hover,
-  .sash[data-dragging] {
-    background: var(--dsw-alias-border-l3);
+  .sash:hover::after {
+    background: var(--dsw-alias-label-tertiary);
   }
+}
+
+.sash[data-dragging] {
+  z-index: 19;
+  will-change: transform;
+}
+
+.sash[data-dragging]::after {
+  background: var(--dsw-alias-brand-primary);
 }
 
 .overlayLayer {

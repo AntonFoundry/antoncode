@@ -22,9 +22,12 @@ async function measureClick(page: Page, button: Locator, ready: () => Promise<un
   })
 }
 
-async function measureDrag(page: Page, divider: Locator, dx: number, dy: number) {
+async function measureDrag(page: Page, divider: Locator, axis: 'x' | 'y', delta: number) {
   const bounds = await divider.boundingBox()
   if (bounds === null) throw new Error('Split has no divider')
+  const neighbor = divider.locator('xpath=following-sibling::*[1]')
+  const size = axis === 'x' ? 'width' : 'height'
+  const startingSize = (await neighbor.boundingBox())?.[size]
   const x = Math.round(bounds.x + bounds.width / 2)
   const y = Math.round(bounds.y + bounds.height / 2)
   expect(await divider.evaluate((element, point) => element === document.elementFromPoint(point.x, point.y), { x, y })).toBe(true)
@@ -55,11 +58,17 @@ async function measureDrag(page: Page, divider: Locator, dx: number, dy: number)
   })
   try {
     for (let step = 1; step <= 8; step++) {
-      await page.mouse.move(x + dx * step / 8, y + dy * step / 8)
+      const offset = delta * step / 8
+      await page.mouse.move(x + (axis === 'x' ? offset : 0), y + (axis === 'y' ? offset : 0))
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
     }
+    const preview = async (): Promise<number> => (await divider.boundingBox())?.[axis] ?? NaN
+    await expect.poll(preview).toBeCloseTo(bounds[axis] + delta, 0)
+    expect((await neighbor.boundingBox())?.[size]).toBe(startingSize)
     await page.mouse.up()
-    await expect.poll(async () => (await divider.boundingBox())?.y).toBeGreaterThan(bounds.y)
+    await expect.poll(() => divider.getAttribute('data-dragging')).toBeNull()
+    await expect.poll(preview).toBeCloseTo(bounds[axis] + delta, 0)
+    expect((await neighbor.boundingBox())?.[size]).not.toBe(startingSize)
     return await observation.evaluate(async ({ finish }) => {
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
       return finish()
@@ -70,7 +79,7 @@ async function measureDrag(page: Page, divider: Locator, dx: number, dy: number)
 }
 
 it('measures window changes with a populated conversation', async () => {
-  const scaffold = await launchWebScaffold({})
+  const scaffold = await launchWebScaffold({ extraOverlayPath: 'apps/web/tests/pin-browse-picker.overlay.yml' })
   try {
     await seedSession(scaffold, syntheticHistory(), SESSION_ID)
     const browser = await webkit.launch()
@@ -89,14 +98,17 @@ it('measures window changes with a populated conversation', async () => {
       for (let cycle = 0; cycle < 5; cycle++) {
         await chat.locator(COMPOSER).evaluate(element => element.setAttribute('data-layout-witness', ''))
         const open = await measureClick(page, context, () => details.waitFor())
+        const contextDivider = details.locator('xpath=../preceding-sibling::*[1]')
+        const widen = await measureDrag(page, contextDivider, 'x', -80)
+        const narrow = await measureDrag(page, contextDivider, 'x', 80)
         const move = await measureClick(page, details.getByRole('button', { name: 'Move pane left' }), () => chat.locator(COMPOSER).waitFor())
         const close = await measureClick(page, details.getByRole('button', { name: 'Close', exact: true }), () => details.waitFor({ state: 'detached' }))
         const preserved = await chat.locator(COMPOSER).getAttribute('data-layout-witness') === ''
         const split = await measureClick(page, chat.getByRole('button', { name: 'Split below' }), () => expect.poll(() => chats.count()).toBe(2))
         const splitPreserved = await chat.locator(COMPOSER).getAttribute('data-layout-witness') === ''
-        const drag = await measureDrag(page, chats.last().locator('xpath=../preceding-sibling::*[1]'), 0, 80)
+        const drag = await measureDrag(page, chats.last().locator('xpath=../preceding-sibling::*[1]'), 'y', 80)
         const merge = await measureClick(page, chats.last().getByRole('button', { name: 'Close', exact: true }), () => expect.poll(() => chats.count()).toBe(1))
-        samples.push({ open, move, close, split, merge, preserved, splitPreserved, drag })
+        samples.push({ open, move, close, split, merge, preserved, splitPreserved, drag, widen, narrow })
       }
       console.log(JSON.stringify({ benchmark: 'window-layout', browser: browser.version(), samples }))
       for (const sample of samples) {
