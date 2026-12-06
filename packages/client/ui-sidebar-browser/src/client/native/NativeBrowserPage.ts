@@ -9,6 +9,8 @@ import type { BrowserPresentation } from '../view/BrowserPresentation.ts'
 import type { BrowserTarget } from '../browser/url.ts'
 import type { NativeBrowserBridge, NativeBrowserEvent } from '../../types.ts'
 
+const HIDDEN = '[hidden], [aria-hidden="true"], [inert]'
+
 class NativePresentation implements BrowserPresentation {
   private animationFrame: ReturnType<typeof requestAnimationFrame> | undefined
   private placement: string | undefined
@@ -19,18 +21,20 @@ class NativePresentation implements BrowserPresentation {
     const host = document.getElementById(viewportId)
     if (host === null) throw new Error('native browser presentation: viewport is not mounted')
     this.host = host
-    this.sync()
+    const visibility = new MutationObserver(() => { this.trackPosition() })
+    for (let ancestor: HTMLElement | null = host; ancestor !== null; ancestor = ancestor.parentElement) {
+      visibility.observe(ancestor, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'inert'] })
+    }
     this.trackPosition()
     return () => {
-      if (this.animationFrame !== undefined) cancelAnimationFrame(this.animationFrame)
-      this.animationFrame = undefined
+      visibility.disconnect()
       this.host = undefined
-      this.hide()
+      this.trackPosition()
     }
   }
   setLoaded(loaded: boolean): void {
     this.loaded = loaded
-    this.sync()
+    this.trackPosition()
   }
   private hide(): void {
     if (this.placement === undefined) return
@@ -38,19 +42,20 @@ class NativePresentation implements BrowserPresentation {
     this.bridge.hide(this.id)
   }
   private trackPosition(): void {
-    this.animationFrame = requestAnimationFrame(() => {
-      this.animationFrame = undefined
-      this.sync()
-      if (this.host !== undefined) this.trackPosition()
-    })
-  }
-  private sync(): void {
     const host = this.host
-    if (!this.loaded || host === undefined || !host.isConnected
-      || host.closest('[hidden], [aria-hidden="true"], [inert]') !== null) {
+    if (!this.loaded || host === undefined || !host.isConnected || host.closest(HIDDEN) !== null) {
+      if (this.animationFrame !== undefined) cancelAnimationFrame(this.animationFrame)
+      this.animationFrame = undefined
       this.hide()
       return
     }
+    this.sync(host)
+    this.animationFrame ??= requestAnimationFrame(() => {
+      this.animationFrame = undefined
+      this.trackPosition()
+    })
+  }
+  private sync(host: HTMLElement): void {
     const { x, y, width, height } = host.getBoundingClientRect()
     if (width <= 0 || height <= 0) { this.hide(); return }
     const placement = `${x},${y},${width},${height}`

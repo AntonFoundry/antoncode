@@ -23,14 +23,16 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
   }
 
   func place(_ value: [String: Any]) {
-    guard parent != nil,
+    guard let parent, let window = parent.window,
           let x = (value["x"] as? NSNumber)?.doubleValue,
           let y = (value["y"] as? NSNumber)?.doubleValue,
           let width = (value["width"] as? NSNumber)?.doubleValue,
           let height = (value["height"] as? NSNumber)?.doubleValue else { return }
-    // DOM client rectangles and WKWebView bounds use logical points, and
-    // WKWebView's AppKit coordinate system is already flipped like the DOM.
-    webView.frame = NSRect(x: x, y: y, width: width, height: height)
+    // WebKit puts the DOM viewport below the opaque title bar in a full-size
+    // content view. The native guest's frame starts at the parent view's top.
+    let layout = parent.convert(window.contentLayoutRect, from: nil)
+    let topInset = max(0, layout.minY - parent.bounds.minY)
+    webView.frame = NSRect(x: x, y: y + topInset, width: width, height: height)
     webView.isHidden = width <= 0 || height <= 0
   }
 
