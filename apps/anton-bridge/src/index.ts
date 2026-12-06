@@ -52,7 +52,7 @@ type BridgeSocketData = {
 }
 
 /**
- * The running Harness's launch token, read from its `dsh web:` ready line.
+ * The running Harness's launch token, read from its Web readiness URL.
  * Harness requires it once per browser to mint its session cookie; the
  * value changes with every Harness process.
  */
@@ -562,7 +562,7 @@ async function harnessRunning(): Promise<boolean> {
 
 /**
  * Pass Harness output through to the bridge log, recording the launch token
- * from its `dsh web:` ready line.
+ * from its Web readiness URL.
  * @param stream - the Harness child's stdout.
  */
 async function relayHarnessOutput(stream: ReadableStream<Uint8Array>): Promise<void> {
@@ -574,7 +574,7 @@ async function relayHarnessOutput(stream: ReadableStream<Uint8Array>): Promise<v
     const lines = pending.split('\n')
     pending = lines.pop() ?? ''
     for (const line of lines) {
-      const readyUrl = /dsh web: (\S+)/.exec(line)?.[1]
+      const readyUrl = /^(?:anton|dsh) web: (https?:\/\/\S+)\s*$/.exec(line)?.[1]
       if (readyUrl === undefined) continue
       try {
         harnessLaunchToken = new URL(readyUrl).searchParams.get('token') ?? undefined

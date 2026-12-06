@@ -376,7 +376,7 @@ assertNoSecretsInBundle()
  * the app will load, including profile-linked dev plugins — so a broken
  * entry fails the build instead of shipping a bundle that dies on launch.
  * The bridge keeps running once ready, so the spawnSync timeout is the
- * ordinary stop for a passing run; readiness prints `dsh web:` long before.
+ * ordinary stop for a passing run; the Web profile prints its readiness URL first.
  */
 function smokeBootStaging(): void {
   const tempHome = mkdtempSync(join(tmpdir(), 'anton-smoke-'))
@@ -403,17 +403,6 @@ function smokeBootStaging(): void {
   }
   let output = ''
   try {
-    // Ensure the port is free before starting
-    const checkPort = (port: number) => {
-      const r = spawnSync('lsof', ['-ti', `:${port}`], { encoding: 'utf8' })
-      if (r.status === 0 && r.stdout.trim()) {
-        spawnSync('kill', ['-9', ...r.stdout.trim().split('\n')], { stdio: 'ignore' })
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
-      }
-    }
-    checkPort(bridgePort)
-    checkPort(harnessPort)
-
     const result = spawnSync(join(resources, 'bin', 'anton-bridge'), [], {
       env: bridgeEnv, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGTERM',
     })
