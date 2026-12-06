@@ -8,7 +8,10 @@ final class SidebarBrowserFixture: NSObject, WKNavigationDelegate {
     contentRect: NSRect(x: 0, y: 0, width: 480, height: 380),
     styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false
   )
-  private lazy var browser = NativeSidebarBrowser(id: "fixture", parent: root) { _, _ in }
+  private var activations = 0
+  private lazy var browser = NativeSidebarBrowser(id: "fixture", parent: root) { [weak self] _, event in
+    if event["kind"] as? String == "activated" { self?.activations += 1 }
+  }
 
   func start() {
     window.contentView = root
@@ -40,6 +43,15 @@ final class SidebarBrowserFixture: NSObject, WKNavigationDelegate {
                    "The guest must begin below the address bar, including the title-bar inset")
       precondition(guest.frame.height == bounds["height"], "Placement must retain page height")
 
+      let point = NSPoint(x: guest.frame.midX, y: guest.frame.midY)
+      guard let hit = self.root.hitTest(self.root.convert(point, to: self.root.superview)) else {
+        fatalError("The placed guest must receive pointer input")
+      }
+      precondition(!self.browser.activate(ifHit: self.root), "Host chrome must not activate a guest")
+      precondition(self.browser.activate(ifHit: hit), "A guest click must activate the Context pane")
+      self.browser.hide()
+      precondition(!self.browser.activate(ifHit: hit), "A hidden guest cannot activate its pane")
+      precondition(self.activations == 1, "Only the guest click should notify the host")
       self.browser.close()
       print("Native sidebar guest starts below the address bar")
       exit(0)

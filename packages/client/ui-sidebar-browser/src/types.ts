@@ -17,7 +17,7 @@ export interface DesktopBrowserOpenRequest {
 }
 
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
-export interface NativeBrowserEvent {
+export type NativeBrowserEvent = { readonly kind: 'activated' } | {
   readonly kind: 'state' | 'failed'
   readonly url?: string
   readonly title?: string

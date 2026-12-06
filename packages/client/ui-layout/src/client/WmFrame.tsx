@@ -608,6 +608,15 @@ function LeafPane(props: NodeRenderProps & { node: Extract<WmNode, { kind: 'leaf
   // xterm capture textarea inside the slot occupant takes DOM focus.
   const paneRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
+    const pane = paneRef.current
+    if (pane === null) return
+    const onGuestFocus = (event: FocusEvent): void => {
+      if (event.target instanceof Element && event.target.hasAttribute('data-native-browser-viewport')) onFocus(node.id)
+    }
+    pane.addEventListener('focus', onGuestFocus, true)
+    return () => { pane.removeEventListener('focus', onGuestFocus, true) }
+  }, [node.id, onFocus])
+  useEffect(() => {
     if (!focused || bufferKind !== 'terminal') return
     const el = paneRef.current?.querySelector('.xterm-helper-textarea') ?? null
     if (el !== null) (el as HTMLElement).focus()

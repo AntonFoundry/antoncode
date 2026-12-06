@@ -704,6 +704,23 @@ describe('WmFrame render', () => {
     expect(leafIds(wm.getSnapshot().tree)).toEqual([WM_LEAF_SIDEBAR, WM_LEAF_CONVERSATION])
   })
 
+  it('highlights Context when its native browser receives focus', () => {
+    const { getByLabelText, getByTestId, container, wm } = mountFrame()
+    act(() => { getByLabelText('Toggle context panel').click() })
+    act(() => { wm.actions.setFocus(WM_LEAF_CONVERSATION) })
+    const viewport = document.createElement('div')
+    getByTestId('details-content').append(viewport)
+
+    act(() => { viewport.dispatchEvent(new FocusEvent('focus')) })
+    expect(wm.getSnapshot().focusedLeafId).toBe(WM_LEAF_CONVERSATION)
+
+    viewport.setAttribute('data-native-browser-viewport', '')
+    act(() => { viewport.dispatchEvent(new FocusEvent('focus')) })
+    expect(wm.getSnapshot().focusedLeafId).toBe(WM_LEAF_DETAILS)
+    expect(container.querySelector('[data-buffer="details"]')?.hasAttribute('data-focused')).toBe(true)
+    expect(container.querySelector('[data-buffer="session"]')?.hasAttribute('data-focused')).toBe(false)
+  })
+
   it("the right panel's buffer adopts its always-mounted surface without remounting it", () => {
     const { getByLabelText, container } = mountFrame()
     expandRightPanelStub.mockClear()

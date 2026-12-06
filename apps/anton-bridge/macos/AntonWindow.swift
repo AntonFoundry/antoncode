@@ -90,13 +90,20 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
       view.isInspectable = true
     }
     let frame = NSRect(x: 0, y: 0, width: 1280, height: 820)
-    let window = NSWindow(contentRect: frame,
+    let window = AntonMainWindow(contentRect: frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     window.title = "Anton"
     window.minSize = NSSize(width: 640, height: 420)
     window.isReleasedWhenClosed = false
     window.contentView = view
+    window.onGuestPointerDown = { [weak self, weak view] event in
+      guard let self, let view, let container = view.superview,
+            let hit = view.hitTest(container.convert(event.locationInWindow, from: nil)) else { return }
+      for browser in self.sidebarBrowsers.values {
+        if browser.activate(ifHit: hit) { return }
+      }
+    }
     window.delegate = self
     window.tabbingMode = .disallowed
     // A saved frame wins; otherwise the window opens centred.
@@ -362,6 +369,20 @@ final class AntonWindowController: NSObject, NSWindowDelegate, WKNavigationDeleg
     } else {
       completionHandler(panel.runModal() == .OK ? panel.urls : nil)
     }
+  }
+}
+
+private final class AntonMainWindow: NSWindow {
+  var onGuestPointerDown: ((NSEvent) -> Void)?
+
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      onGuestPointerDown?(event)
+    default:
+      break
+    }
+    super.sendEvent(event)
   }
 }
 

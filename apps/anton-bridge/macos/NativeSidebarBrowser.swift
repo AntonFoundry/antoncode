@@ -38,6 +38,13 @@ final class NativeSidebarBrowser: NSObject, WKNavigationDelegate {
 
   func hide() { webView.isHidden = true }
 
+  /// Report a click in this guest without changing AppKit's first responder.
+  func activate(ifHit hit: NSView) -> Bool {
+    guard !webView.isHidden, hit === webView || hit.isDescendant(of: webView) else { return false }
+    emit(id, ["kind": "activated"])
+    return true
+  }
+
   func navigate(_ raw: String) {
     guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           url.user == nil, url.password == nil else {

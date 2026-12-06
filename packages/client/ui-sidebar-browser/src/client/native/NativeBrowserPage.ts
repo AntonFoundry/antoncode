@@ -20,6 +20,7 @@ class NativePresentation implements BrowserPresentation {
   mount(viewportId: string): () => void {
     const host = document.getElementById(viewportId)
     if (host === null) throw new Error('native browser presentation: viewport is not mounted')
+    host.setAttribute('data-native-browser-viewport', '')
     this.host = host
     const visibility = new MutationObserver(() => { this.trackPosition() })
     for (let ancestor: HTMLElement | null = host; ancestor !== null; ancestor = ancestor.parentElement) {
@@ -28,6 +29,7 @@ class NativePresentation implements BrowserPresentation {
     this.trackPosition()
     return () => {
       visibility.disconnect()
+      host.removeAttribute('data-native-browser-viewport')
       this.host = undefined
       this.trackPosition()
     }
@@ -35,6 +37,13 @@ class NativePresentation implements BrowserPresentation {
   setLoaded(loaded: boolean): void {
     this.loaded = loaded
     this.trackPosition()
+  }
+  activate(): void {
+    const host = this.host
+    if (this.placement === undefined || host === undefined || !host.isConnected || host.closest(HIDDEN) !== null) return
+    // Notify the dock and frame ancestors without transferring keyboard input
+    // away from the native guest.
+    host.dispatchEvent(new FocusEvent('focus'))
   }
   private hide(): void {
     if (this.placement === undefined) return
@@ -70,7 +79,7 @@ class NativeFrame implements BrowserFrame {
   private target: BrowserTarget | undefined
   private stop: (() => void) | undefined
   constructor(private readonly id: string, private readonly options: BrowserPageOptions,
-    private readonly bridge: NativeBrowserBridge, private readonly setLoaded: (value: boolean) => void) {
+    private readonly bridge: NativeBrowserBridge, private readonly presentation: NativePresentation) {
     this.stop = bridge.subscribe(id, (event) => { this.observe(event) })
   }
   getSnapshot = (): BrowserFrameState => this.store.getSnapshot()
@@ -89,9 +98,13 @@ class NativeFrame implements BrowserFrame {
     await this.bridge.release(this.id)
   }
   private observe(event: NativeBrowserEvent): void {
+    if (event.kind === 'activated') {
+      this.presentation.activate()
+      return
+    }
     const current = this.store.getSnapshot()
     if (event.kind === 'failed') {
-      this.setLoaded(false)
+      this.presentation.setLoaded(false)
       this.store.set({ ...current, loading: false, canGoBack: event.canGoBack, canGoForward: event.canGoForward,
         error: { code: event.code, description: event.description } })
       return
@@ -102,7 +115,7 @@ class NativeFrame implements BrowserFrame {
     this.store.set({ ...current, target, address: target === undefined ? 'empty' : 'observed', loading: event.loading,
       canGoBack: event.canGoBack, canGoForward: event.canGoForward, error: undefined })
     if (!event.loading && event.url !== undefined && target !== undefined) {
-      this.setLoaded(true)
+      this.presentation.setLoaded(true)
       this.options.persist(browserAddressCheckpoint(target, 1))
     }
   }
@@ -112,6 +125,6 @@ class NativeFrame implements BrowserFrame {
 export function createNativePage(options: BrowserPageOptions, bridge: NativeBrowserBridge): BrowserPage {
   const id = randomUUID()
   const presentation = new NativePresentation(id, bridge)
-  const frame = new NativeFrame(id, options, bridge, (loaded) => { presentation.setLoaded(loaded) })
+  const frame = new NativeFrame(id, options, bridge, presentation)
   return { frame, presentation }
 }
