@@ -7,6 +7,8 @@ import css from './ChatSearch.module.css'
 interface ChatSearchProps {
   /** The rendered Chat column searched by this occurrence. */
   readonly columnRef: RefObject<HTMLDivElement | null>
+  /** Allow the flow to render loaded history while Find is active. */
+  readonly onOpenChange: (open: boolean) => void
   /** Localized Chat strings. */
   readonly t: ChatViewSlotProps['t']
 }
@@ -30,7 +32,7 @@ function matchingRows(root: HTMLElement, needle: string): HTMLElement[] {
  * @param props - viewport root and localized copy.
  * @returns the in-viewport incremental-search bar.
  */
-export function ChatSearch({ columnRef, t }: ChatSearchProps) {
+export function ChatSearch({ columnRef, onOpenChange, t }: ChatSearchProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<HTMLElement[]>([])
@@ -43,6 +45,7 @@ export function ChatSearch({ columnRef, t }: ChatSearchProps) {
     if (restoreFocus && previousFocus.current?.isConnected === true) previousFocus.current.focus({ preventScroll: true })
     previousFocus.current = null
     setOpen(false)
+    onOpenChange(false)
     setQuery('')
     setMatches([])
     setSelected(0)
@@ -63,10 +66,11 @@ export function ChatSearch({ columnRef, t }: ChatSearchProps) {
       const active = root.ownerDocument.activeElement
       previousFocus.current = active instanceof HTMLElement ? active : null
       setOpen(true)
+      onOpenChange(true)
     }
     root.addEventListener('chat-search:open', onOpen)
     return () => { root.removeEventListener('chat-search:open', onOpen) }
-  }, [])
+  }, [onOpenChange])
 
   useEffect(() => {
     if (open) inputRef.current?.focus({ preventScroll: true })

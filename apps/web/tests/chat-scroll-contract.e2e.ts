@@ -219,7 +219,7 @@ async function launchScrollWorld(options: ScrollWorldOptions): Promise<ScrollWor
     // for the seeded baseline before openSeed starts the lazy content query
     // (the compact layout dropped group session counts; the Ungrouped bucket
     // row is the barrier).
-    await page.getByText('Ungrouped', { exact: true }).waitFor({ timeout: 30_000 })
+    await page.getByLabel('Sessions', { exact: true }).getByText('Ungrouped', { exact: true }).waitFor({ timeout: 30_000 })
     return {
       assistantFrames,
       events,
@@ -300,15 +300,12 @@ function scrollGeometry(page: Page): Promise<ScrollGeometry> {
 }
 
 /**
- * Rendered transcript rows in the loaded window. The stats strip cannot serve
- * as this probe: its turn/step counts ride the whole-log sessionStats
- * projection and stay fixed across paging by design, while the row count is
- * exactly what grows when an older page prepends or a live turn streams in.
+ * Count the loaded completed Turns represented by either a tail or its marker.
  * @param page - the scenario page.
- * @returns the number of mounted chat flow rows.
+ * @returns the number of loaded completed Turns.
  */
-async function loadedFlowRows(page: Page): Promise<number> {
-  return page.locator('[data-chat-flow-key]').count()
+async function loadedCompletedTurns(page: Page): Promise<number> {
+  return page.locator('[data-chat-flow-key^="9:turn-tail"]').count()
 }
 
 async function openSeed(page: Page, fixture: ChatScrollFixture, tailMarker?: string): Promise<void> {
@@ -490,10 +487,10 @@ async function loadEarlierWithAnchor(page: Page): Promise<void> {
   const loading = page.getByRole('button', { name: 'Loading…', exact: true })
   await older.waitFor({ timeout: 10_000 })
   const anchor = await visibleFlowAnchor(page)
-  const before = await loadedFlowRows(page)
+  const before = await loadedCompletedTurns(page)
   await older.click()
   await expect.poll(async () => (
-    await loadedFlowRows(page) > before && await loading.count() === 0
+    await loadedCompletedTurns(page) > before && await loading.count() === 0
   ), { timeout: 30_000 }).toBe(true)
   await nextPaint(page)
   if (await page.getByRole('button', { name: 'Load earlier', exact: true }).count() === 0) {
@@ -1332,7 +1329,7 @@ describe('web e2e: long Chat scroll contract', () => {
         await world.page.getByRole('button', { name: 'Send message', exact: true }).click()
         await world.page.getByText(LIVE_TEXT_FIRST, { exact: false }).last().waitFor({ timeout: 15_000 })
         await wheelToHistoryStart(world.page)
-        const beforeRows = await loadedFlowRows(world.page)
+        const beforeRows = await loadedCompletedTurns(world.page)
         await world.page.getByRole('button', { name: 'Load earlier', exact: true }).click()
         await expect.poll(() => held, { timeout: 10_000 }).toBe(true)
 
@@ -1346,7 +1343,7 @@ describe('web e2e: long Chat scroll contract', () => {
         ).toBeGreaterThan(chunksAfterAnchor + 5)
 
         releaseHistory()
-        await expect.poll(() => loadedFlowRows(world.page), { timeout: 30_000 }).toBeGreaterThan(beforeRows)
+        await expect.poll(() => loadedCompletedTurns(world.page), { timeout: 30_000 }).toBeGreaterThan(beforeRows)
         await nextPaint(world.page)
         await expectSameFlowTop(world.page, readerAnchor)
       } finally {
@@ -1377,7 +1374,8 @@ describe('web e2e: long Chat scroll contract', () => {
       await world.page.getByRole('button', { name: 'Back to bottom', exact: true }).click()
       await expectBottom(world.page)
       const earliest = world.page.locator('[data-conversation-scroll] [data-chat-flow-kind="user"][data-chat-turn="1"]')
-      expect(await earliest.evaluate(row => getComputedStyle(row).contentVisibility)).toBe('auto')
+      await world.page.locator('[data-chat-window-turn="1"][data-chat-window-placeholder]').waitFor()
+      expect(await earliest.count()).toBe(0)
       await world.page.locator('[data-composer-input][contenteditable="true"]').last().focus()
       await world.page.keyboard.press('Meta+f')
       await world.page.getByRole('textbox', { name: 'Search chat', exact: true }).fill(HISTORY_FIXTURE.markers.user(1))
@@ -1548,7 +1546,7 @@ describe('web e2e: long Chat scroll contract', () => {
       await firstUnloaded.waitFor({ state: 'visible' })
       expect((await scrollGeometry(world.page)).scrollTop).toBe(bodyBeforeRailScroll.scrollTop)
 
-      const beforeRows = await loadedFlowRows(world.page)
+      const beforeRows = await loadedCompletedTurns(world.page)
       await firstUnloaded.focus()
       const tooltip = world.page.getByRole('tooltip')
       await expect.poll(() => tooltip.count(), { timeout: 15_000 }).toBe(1)
@@ -1587,7 +1585,7 @@ describe('web e2e: long Chat scroll contract', () => {
       const firstLoaded = rail.getByRole('button', { name: 'Jump to turn 1', exact: true })
       await expect.poll(() => firstLoaded.count(), { timeout: 60_000 }).toBe(1)
       await expect.poll(() => firstLoaded.getAttribute('aria-current'), { timeout: 15_000 }).toBe('true')
-      expect(await loadedFlowRows(world.page)).toBeGreaterThan(beforeRows)
+      expect(await loadedCompletedTurns(world.page)).toBeGreaterThan(beforeRows)
       // Drop mark focus so its hover/focus preview (which echoes the prompt
       // marker) leaves the DOM before the transcript count below.
       await firstLoaded.evaluate((el) => { (el as HTMLElement).blur() })

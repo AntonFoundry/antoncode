@@ -98,6 +98,11 @@
   min-width: 0;
 }
 
+.windowMarker {
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
 @supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 1lh) {
   /* Keep mounted anchors and text available while the browser skips offscreen
      layout. Wide tables need to paint beyond the seat's inline edges. */

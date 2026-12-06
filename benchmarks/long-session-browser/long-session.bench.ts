@@ -376,6 +376,7 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
           const initialTurns = await page.locator(TAIL).count()
           expect(initialTurns).toBeGreaterThan(0)
           expect(initialTurns).toBeLessThan(HISTORY_TURNS)
+          const initialNodes = await page.locator('*').count()
           let count = initialTurns
           while (count < HISTORY_TURNS) {
             pages.push(await measureOlderPage(page, count))
@@ -422,7 +423,9 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
           const metrics = (await cdp.send('Performance.getMetrics')).metrics
           const heap = metrics.find(metric => metric.name === 'JSHeapUsedSize')
           if (heap === undefined) throw new Error('Chromium heap metric missing')
-          samples.push({ open, page: Math.max(...pages), trajectory, first, streamTask, streamWall, input, inputOverlapped, heapMb: heap.value / 1048576, nodes: await page.locator('*').count() })
+          const nodes = await page.locator('*').count()
+          expect(nodes).toBeLessThan(initialNodes * 2)
+          samples.push({ open, page: Math.max(...pages), trajectory, first, streamTask, streamWall, input, inputOverlapped, heapMb: heap.value / 1048576, nodes })
           console.log(JSON.stringify({ benchmark: 'long-session-browser/sample', sample, initialTurns, pages, ...samples.at(-1) }))
           await watchInputOverlap(composer)
           await composer.click()

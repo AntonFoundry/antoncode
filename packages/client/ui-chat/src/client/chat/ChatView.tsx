@@ -199,13 +199,17 @@ export function ChatView({
     transcriptView,
   })
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)
+  const [findOpen, setFindOpen] = useState(false)
+  const restoreKey = chatScroll.read()?.anchorKey
+  const historyWindow = useMemo(() => ({ columnRef: scroll.columnRef, restoreKey, findOpen }),
+    [scroll.columnRef, restoreKey, findOpen])
   const interactionIds = useInteractionIds(ids => ids)
   const textInteraction = useTextInteraction(scroll.columnRef, interactionSurfaceRef, dispatchInteraction, interactionIds)
   const flowContext = useMemo<ChatFlowHookContext>(() => ({ motion: scroll.motion }), [scroll.motion])
 
   return (
     <div className={css.frame}>
-      <ChatSearch columnRef={scroll.columnRef} t={t} />
+      <ChatSearch columnRef={scroll.columnRef} onOpenChange={setFindOpen} t={t} />
       {scroll.initialized && (
         <TurnNavigator
           items={railItems}
@@ -235,7 +239,7 @@ export function ChatView({
             )}
             <MarkdownDelegateProvider openFile={requestOpenFile} openExternalLink={openExternalLink} fileImages={fileImages}>
               {renderSlot('conversation.chat.flow', {
-                entries, pendingInputs, lastInputTurn, deferCollapse,
+                entries, pendingInputs, lastInputTurn, deferCollapse, historyWindow,
                 cwd, openFile: requestOpenFile, inspectCall, forkAt, loadImage, fileMentions,
               }, { hookContext: flowContext })}
             </MarkdownDelegateProvider>

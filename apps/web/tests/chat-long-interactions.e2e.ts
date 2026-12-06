@@ -79,7 +79,7 @@ async function nextPaint(page: Page): Promise<void> {
 async function openSeed(page: Page): Promise<void> {
   // The compact layout dropped group session counts; the seeded baseline is
   // the Ungrouped bucket once cold summaries load.
-  await page.getByText('Ungrouped', { exact: true }).waitFor({ timeout: 30_000 })
+  await page.getByLabel('Sessions', { exact: true }).getByText('Ungrouped', { exact: true }).waitFor({ timeout: 30_000 })
   // Search collapsed into a header action; expand it before filling.
   const searchButton = page.getByRole('button', { name: 'Search sessions' })
   if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
@@ -241,6 +241,7 @@ describe('web e2e: long Chat interaction contract', () => {
       () => page.locator('[data-chat-turn="1"][data-chat-flow-kind="user"]').count(),
       { timeout: 5_000 },
     ).toBe(1)
+    expect(await page.locator('[data-chat-window-placeholder]').count()).toBeGreaterThan(0)
 
     // Desktop-only affordance: a narrow Chat container hides the rail outright.
     await page.setViewportSize({ width: 800, height: 900 })

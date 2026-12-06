@@ -17,7 +17,7 @@ it('finds and cycles matches only within its Chat viewport', () => {
   const second = column.querySelector<HTMLElement>('[data-chat-anchor-key="two"]')!
   first.scrollIntoView = vi.fn()
   second.scrollIntoView = vi.fn()
-  render(<ChatSearch columnRef={ref} t={t as never} />)
+  render(<ChatSearch columnRef={ref} onOpenChange={() => {}} t={t as never} />)
 
   const searchRoot = document.querySelector<HTMLElement>('[data-chat-search]')!
   fireEvent(searchRoot, new Event('chat-search:open'))

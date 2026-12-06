@@ -362,6 +362,12 @@ export interface ChatFlowOwnerProps extends Pick<ChatNodeOwnerProps,
   readonly pendingInputs: readonly (PendingSubmission | InboxState['next-step'][number])[]
   readonly lastInputTurn: number | undefined
   readonly deferCollapse: boolean
+  /** View-local viewport and the semantic position being restored. */
+  readonly historyWindow?: {
+    readonly columnRef: RefObject<HTMLDivElement>
+    readonly restoreKey: string | undefined
+    readonly findOpen: boolean
+  }
 }
 
 /** Full props of the Chat-owned flow renderer. */
