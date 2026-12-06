@@ -425,6 +425,7 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
           if (heap === undefined) throw new Error('Chromium heap metric missing')
           const nodes = await page.locator('*').count()
           expect(nodes).toBeLessThan(initialNodes * 2)
+          expect(await page.locator('[data-chat-window-turn]:not([data-chat-window-placeholder])').count()).toBeLessThanOrEqual(4)
           samples.push({ open, page: Math.max(...pages), trajectory, first, streamTask, streamWall, input, inputOverlapped, heapMb: heap.value / 1048576, nodes })
           console.log(JSON.stringify({ benchmark: 'long-session-browser/sample', sample, initialTurns, pages, ...samples.at(-1) }))
           await watchInputOverlap(composer)

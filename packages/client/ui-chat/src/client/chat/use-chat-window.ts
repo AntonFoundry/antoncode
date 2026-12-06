@@ -9,9 +9,9 @@ export interface ChatWindowTurn {
   readonly entries: number
 }
 
-const RECENT_TURNS = 12
 const WINDOW_THRESHOLD = 32
 const INITIAL_RECENT_TURNS = WINDOW_THRESHOLD + 1
+const OVERSCAN_FRACTION = 0.25
 
 interface WindowRange {
   readonly first: number
@@ -27,7 +27,7 @@ interface ReadingAnchor {
 const MARKER = '[data-chat-window-turn]'
 
 /**
- * Keep recent turns and a viewport-sized buffer on either side of the reader mounted.
+ * Keep the latest turn and a small buffer on either side of the reader mounted.
  * @param columnRef - transcript column owned by the Chat viewport.
  * @param turns - stable markers in transcript order.
  * @param initialTurn - turn containing the restored reading anchor, if any.
@@ -43,9 +43,9 @@ export function useChatWindow(
   const touched = useRef(new Set<number>())
   const correction = useRef<ReadingAnchor | null>(null)
   const enabled = columnRef !== undefined && turns.length > WINDOW_THRESHOLD && typeof ResizeObserver !== 'undefined'
-  const recentStart = turns[Math.max(0, turns.length - RECENT_TURNS)]?.turn ?? Infinity
+  const latestTurn = turns.at(-1)?.turn
   const initialStart = turns[Math.max(0, turns.length - INITIAL_RECENT_TURNS)]?.turn ?? Infinity
-  const keep = (turn: number): boolean => !enabled || findOpen || turn >= recentStart || touched.current.has(turn)
+  const keep = (turn: number): boolean => !enabled || findOpen || turn === latestTurn || touched.current.has(turn)
     || (range === null ? turn >= initialStart || turn === initialTurn : turn >= range.first && turn <= range.last)
 
   useLayoutEffect(() => {
@@ -89,14 +89,15 @@ export function useChatWindow(
       const height = scroller.clientHeight
       if (height === 0) return
       const top = scroller.getBoundingClientRect().top
-      const first = atOffset(top - height)
-      const last = atOffset(top + height * 2)
+      const overscan = height * OVERSCAN_FRACTION
+      const first = atOffset(top - overscan)
+      const last = atOffset(top + height + overscan)
       const next = { first: Number(markers[first]?.dataset.chatWindowTurn), last: Number(markers[last]?.dataset.chatWindowTurn) }
       if (range?.first === next.first && range.last === next.last) return
 
       for (const [index, marker] of markers.entries()) {
         const turn = Number(marker.dataset.chatWindowTurn)
-        if (marker.hasAttribute('data-chat-window-placeholder') || turn >= recentStart || touched.current.has(turn)
+        if (marker.hasAttribute('data-chat-window-placeholder') || turn === latestTurn || touched.current.has(turn)
           || (index >= first && index <= last)) continue
         heights.current.set(turn, Math.max(0, boxTop(index + 1) - boxTop(index)))
       }
@@ -122,7 +123,7 @@ export function useChatWindow(
       resize.disconnect()
       scroller.removeEventListener('scroll', schedule)
     }
-  }, [columnRef, enabled, findOpen, range, recentStart, turns])
+  }, [columnRef, enabled, findOpen, latestTurn, range, turns])
 
   return {
     enabled,

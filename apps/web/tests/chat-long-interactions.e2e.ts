@@ -221,10 +221,10 @@ describe('web e2e: long Chat interaction contract', () => {
     expect(await markPitch()).toBe(10)
 
     const loadEarlier = page.getByRole('button', { name: 'Load earlier', exact: true })
-    const loadedRows = page.locator('[data-chat-flow-key]')
-    const loadedBefore = await loadedRows.count()
+    const loadedTurns = page.locator('[data-chat-flow-key^="9:turn-tail"]')
+    const loadedBefore = await loadedTurns.count()
     await loadEarlier.click()
-    await expect.poll(() => loadedRows.count(), { timeout: 15_000 }).toBeGreaterThan(loadedBefore)
+    await expect.poll(() => loadedTurns.count(), { timeout: 15_000 }).toBeGreaterThan(loadedBefore)
     await railScroller.hover()
     await page.mouse.wheel(0, -FIXTURE_TURNS * 10)
     await expect.poll(() => railScroller.evaluate(element => element.scrollTop)).toBe(0)
