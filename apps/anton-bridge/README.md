@@ -114,21 +114,15 @@ package will install and supervise.
 
 ## macOS app bundle
 
+Download the Apple silicon DMG from the [latest Anton release](https://github.com/AntonFoundry/antoncode/releases/latest).
+
 Build a local, Apple-silicon/native-architecture Anton menu-bar app with:
 
 ```sh
 pnpm run anton:build:macos
-open dist/Anton.app
 ```
 
-The bundle contains the compiled Bridge, a Node runtime, the built local
-DeepSeek Harness runtime, the memory-service client plugin, and the desktop
-tools plugin. On first launch it creates an app-owned Harness profile at
-`~/Library/Application Support/Anton/dsh`, with the bundled plugin enabled and
-the desktop tools mounted. Harness sessions in this app are therefore isolated
-from an existing developer `~/.dsh` installation. First launch also installs
-the `anton` CLI launcher into `~/.local/bin` (shared `~/.anton/dsh` home) so a
-terminal — or a repairing agent — reaches the same runtime the app runs.
+The bundle contains the compiled Bridge, a Node runtime, the built Harness runtime, the memory-service client and engine, and the desktop tools plugin. The packager copies runtime directories and dependencies and checks the candidate for developer credentials, local state, and links outside the app. First launch installs the `anton` CLI into `~/.local/bin`. The app and CLI share the app-owned Harness home at `~/.anton/dsh`.
 
 Open Anton shows the Bridge Web UI in a native window (a `WKWebView` in [AntonWindow.swift](macos/AntonWindow.swift)). While the window is open, Anton has a Dock icon and an app menu with Cmd+W, Cmd+Q, editing shortcuts, and reload; the window keeps its size and position across launches, and clicking the Dock icon reopens it. Closing the window leaves the Bridge, menu-bar item, and recovery watchdog running and returns Anton to menu-bar-only presentation. Pages from any origin other than the Bridge open in the default browser, and Open in Browser shows the current page there. A popup to the Bridge, a blank popup, or a popup to a listed sign-in host (Google, GitHub, Microsoft, Apple, OpenAI, Anthropic) opens in a child sign-in window that keeps `window.opener`; other popups open in the default browser. Downloads ask for a save location, `prompt()` and file pickers use native dialogs, Cmd+P prints, and files can be dropped onto page drop targets. Camera and microphone requests are allowed only from the Bridge origin and only after the user confirms. The window keeps its own persistent cookies, separate from Safari: the first visit signs in through the Bridge's launch-token retry, as in a browser. JavaScript `window.print()` is not supported; use Cmd+P.
 
@@ -136,10 +130,7 @@ The Context Browser places its native guest inside the page viewport using WebKi
 
 When the main Harness stays down, Anton starts the recovery profile and launches one automatic repair task through its app-owned `repair` profile. That profile uses the bundled headless runner and the saved default model. The bridge refreshes the repair profile manifest at startup and reports `running`, `done`, or `failed` through `/bridge/api/recovery/state`; Anton returns to the main profile only after `done`.
 
-The app is ad-hoc signed for local development only; it is **not** notarized or
-ready for public distribution. It reaches the memory service at the configured
-endpoint (`ANTON_CONTEXT_ENDPOINT` or the control-page field) and ships no
-service implementation of its own.
+The download is ad-hoc signed and has no Apple notarization. macOS may require approval in Privacy & Security on first launch. The bridge connects to the memory service at the configured endpoint (`ANTON_CONTEXT_ENDPOINT` or the control-page field).
 
 ## Security boundary
 

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { desktopTargetBuildPaths } from '../apps/desktop/scripts/desktop-build-paths.mjs'
@@ -52,9 +52,13 @@ async function bundledNode(destination: string): Promise<void> {
   await downloadNodeRuntime(target, destination, desktopTargetBuildPaths(target).downloads)
 }
 
-function syncDirectory(source: string, destination: string, excludes: string[] = []): void {
-  const args = ['rsync', '-a', '--delete', ...excludes.flatMap(pattern => ['--exclude', pattern]), `${source}/`, `${destination}/`]
-  run(args)
+function syncDirectory(source: string, destination: string, excludes: string[], includeRoots?: string[]): void {
+  const filters = ['.git', '.env', '.env.*', '.anton', '.dsh', ...excludes].flatMap(pattern => ['--exclude', pattern])
+  if (includeRoots !== undefined) {
+    for (const pattern of includeRoots) filters.push('--include', `/${pattern}`)
+    filters.push('--exclude', '/*')
+  }
+  run(['rsync', '-a', '--delete', ...filters, `${source}/`, `${destination}/`])
 }
 
 /** Return the first source TypeScript path in a packaged first-party tree, if any. */
@@ -145,7 +149,7 @@ function assertLibOnlyHarnessBundle(): void {
  * strings such as `-----BEGIN PRIVATE KEY-----`.
  */
 function assertNoSecretsInBundle(): void {
-  const forbidden = /(^|\/)\.env(\.|$)|(^|\/)\.credentials\.yaml$|(^|\/)id_rsa|\.pem$|(^|\/)\.git$/
+  const forbidden = /^(?:\.git|\.env(?:\..*)?|\.anton|\.dsh|\.?credentials\.ya?ml|id_rsa(?:\..*)?|session(?:\.[\w-]+)*\.jsonl)$/u
   const secret = new RegExp([
     'sk-[A-Za-z0-9]{20,}', 'sk_[A-Za-z0-9]{20,}', 'ghp_[A-Za-z0-9]{20,}',
     // A real access key ID stands alone; inside base64 data (pdf.js's wasm) the
@@ -158,29 +162,36 @@ function assertNoSecretsInBundle(): void {
   // prebuilt frontend). Exempt by exact value, never by pattern.
   const publicKeys = ['AIzaSyCCSOx25vrb5z0tbedCB3_JRzzbVW6Uwgw']
   const home = homedir()
-  const walk = (dir: string, visit: (path: string) => void): void => {
+  const leaks: string[] = []
+  const canonicalApp = realpathSync(appRoot)
+  const walk = (dir: string, scanText: boolean): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === '.git') continue
-        walk(join(dir, entry.name), visit)
+      const path = join(dir, entry.name)
+      const shippedPath = path.slice(appRoot.length + 1)
+      if (forbidden.test(entry.name)) {
+        leaks.push(shippedPath)
         continue
       }
-      if (entry.isFile()) visit(join(dir, entry.name))
+      if (entry.isSymbolicLink()) {
+        const target = realpathSync(path)
+        if (!target.startsWith(`${canonicalApp}${sep}`)) leaks.push(shippedPath)
+        continue
+      }
+      if (entry.isDirectory()) {
+        walk(path, scanText && entry.name !== 'node_modules')
+        continue
+      }
+      if (!scanText || !entry.isFile()) continue
+      if (entry.name.endsWith('.pem')) {
+        leaks.push(shippedPath)
+        continue
+      }
+      if (!/\.(m?js|json|ya?ml|md|sh|py|txt|plist)$/.test(path)) continue
+      const contents = publicKeys.reduce((scanned, key) => scanned.replaceAll(key, ''), readFileSync(path, 'utf8'))
+      if (secret.test(contents) || contents.includes(home)) leaks.push(shippedPath)
     }
   }
-  const leaks: string[] = []
-  for (const root of [resources, join(resources, 'deepseek-harness')]) {
-    walk(root, (path) => {
-      const relative = path.slice(resources.length + 1)
-      if (forbidden.test(relative)) {
-        leaks.push(relative)
-        return
-      }
-      if (!/\.(m?js|json|ya?ml|md|sh|py|txt|plist)$/.test(path)) return
-      const text = publicKeys.reduce((scanned, key) => scanned.replaceAll(key, ''), readFileSync(path, 'utf8'))
-      if (secret.test(text) || text.includes(home)) leaks.push(relative)
-    })
-  }
+  walk(appRoot, true)
   if (leaks.length > 0) {
     throw new Error(`Anton bundle would ship credentials or secret files:\n${[...new Set(leaks)].sort().join('\n')}`)
   }
@@ -297,7 +308,10 @@ syncDirectory(harnessRoot, join(resources, 'deepseek-harness'), ['/.git', '/.git
   // tsc emits tests alongside declarations; the compiled specs embed the
   // build machine's absolute import paths.
   'apps/*/lib/types/tests', 'packages/*/*/lib/types/tests',
-  'node_modules/.vitest-cache', 'node_modules/.vite'])
+  'node_modules/.vitest-cache', 'node_modules/.vite'], [
+  'LICENSE', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/***', 'native/***',
+  'node_modules/***', 'packages/***', 'patches/***', 'python/***', 'vendor/***',
+])
 // Anton bundles the memory-service client plugin only. The service itself is
 // a separate product reached over its configured endpoint — no service
 // implementation, configuration, or infrastructure files enter the bundle.
