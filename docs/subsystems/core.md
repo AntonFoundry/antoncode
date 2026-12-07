@@ -84,6 +84,7 @@ type AgentRequestRouteGuard = (
 ```ts type-equiv
 /** A policy rejected one candidate route; authorization failures use other errors. */
 class AgentRouteDeniedError extends Error {
+  /** Stable code for a policy rejection of one candidate route. */
   readonly code = 'AGENT_ROUTE_DENIED'
 
   /**

@@ -6,7 +6,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 export class ManagedSubjects {
   private readonly parents = new WeakMap<Agent, { readonly parent: Agent; active: boolean }>()
 
-  /** Install managed-child identity before publication for the lifetime of the child scope. */
+  /**
+   * Install managed-child identity before publication.
+   * @param owner - child scope that owns the registration.
+   * @param child - managed Agent being published.
+   * @param parent - Agent that owns the child.
+   */
   register(owner: Context, child: Agent, parent: Agent): void {
     owner.effect(() => {
       if (this.parents.has(child)) throw new Error('managed child identity already exists')
@@ -16,7 +21,12 @@ export class ManagedSubjects {
     }, 'subagents.managedSubject()')
   }
 
-  /** Resolve managed-child identity without inferring it from durable navigation metadata. */
+  /**
+   * Resolve managed-child identity from the live registration.
+   * @param child - Agent whose parent is requested.
+   * @returns the registered parent, or undefined for an unmanaged Agent.
+   * @throws if the managed child scope has ended.
+   */
   parent(child: Agent): Agent | undefined {
     const marker = this.parents.get(child)
     if (marker === undefined) return undefined

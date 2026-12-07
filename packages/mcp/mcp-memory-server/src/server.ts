@@ -19,9 +19,10 @@ export interface ServerHandle {
 }
 
 /**
- * Build the MCP server, verifying least privilege against the live engine.
- * @param env - environment snapshot (injectable).
- * @param transport - injectable engine HTTP transport (tests).
+ * Build the MCP server after verifying least privilege against the engine.
+ * @param env - environment snapshot, injectable for tests.
+ * @param transport - engine HTTP transport, injectable for tests.
+ * @returns the server handle after configuration and scope validation.
  */
 export async function createServer(
   env: Readonly<Record<string, string | undefined>> = process.env,

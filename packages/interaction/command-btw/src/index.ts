@@ -16,18 +16,27 @@ export const inject = ['commands', 'subagents', 'llm']
 
 /** Routing candidate ordered from least to greatest configured cost. */
 export interface BtwRoute {
+  /** LLM provider that admits the candidate model. */
   readonly provider: string
+  /** Model identifier on the configured provider. */
   readonly model: string
+  /** Optional reasoning effort to request for this candidate. */
   readonly reasoningEffort?: string
 }
 
 /** Command configuration. Route order is the deployment's cost policy. */
 export interface Config {
+  /** Candidate routes in ascending deployment-defined cost order. */
   readonly routes: BtwRoute[]
+  /** Policy when no configured route can admit the question. */
   readonly fallback: 'inherit-parent' | 'error'
+  /** Subagent provider for a child with a fresh Session. */
   readonly spawnProvider: string
+  /** Subagent provider that inherits completed parent turns. */
   readonly forkProvider: string
+  /** Maximum managed sidecar nesting depth. */
   readonly maxDepth: number
+  /** Display and catalog label for the sidecar child. */
   readonly label: string
 }
 

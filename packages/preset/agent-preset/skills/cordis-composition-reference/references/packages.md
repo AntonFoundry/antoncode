@@ -93,7 +93,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-message-feedback` | no | The Web feedback surface: per-message Like/Dislike in the assistant-message action strip and the feedback dialog behind both ratings and /feedback, backed by the messageFeedback and sessionFeedback Host Remotes |
 | `@deepseek-ai/dsh-client-ui-model-selection` | no | Model selection over the shared model catalog, Session projection, and session.selectModel |
 | `@deepseek-ai/dsh-client-ui-open-in-app` | no | Web "Open In..." controls: the Session-header split button opening the workspace directory in an installed application, and the document preview's default-application controls for one file |
-| `@deepseek-ai/dsh-client-ui-orchestrator` | no | Orchestrator board and Dag Flow tabs over the orchestrator.board RPC: pure-consumer plugin registering into the conversation ViewMap (no service) |
+| `@deepseek-ai/dsh-client-ui-orchestrator` | no | Reactive Session run board in the Orchestrator conversation tab |
 | `@deepseek-ai/dsh-client-ui-permission-presets` | no | Permission surfaces: a new-session default in General settings and a current-session /permission popup over the permissions projection |
 | `@deepseek-ai/dsh-client-ui-plan` | no | Plan mode controls, persistent transcript plan cards, and sidebar Markdown previews |
 | `@deepseek-ai/dsh-client-ui-plugin-manager` | yes | Plugin management for the dsh web client: the sidebar Plugins panel installs, enables, disables, retries, and composes installed plugin packages |
@@ -316,6 +316,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | Package | Config | Description |
 |---|---|---|
 | `@deepseek-ai/dsh-agent-queue` | no | Durable workspace-scoped inter-agent message queue service |
+| `@deepseek-ai/dsh-command-btw` | yes | Human-facing /btw sidecar question command |
 | `@deepseek-ai/dsh-commands` | no | Plugin-owned human command registry for DeepSeek Harness UIs |
 | `@deepseek-ai/dsh-permission-presets` | yes | User-facing permission presets (ctx.permissionPresets) for the DeepSeek Harness: one product-level Permissions select bundling the sandbox-mode and approval-policy knobs, written through to their own session events |
 | `@deepseek-ai/dsh-tool-agent-queue` | no | Model-facing addressed workspace queue tools over the host agentQueue service |
@@ -341,7 +342,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | Package | Config | Description |
 |---|---|---|
 | `@deepseek-ai/dsh-deepseek-llm-api-extensions` | no | Additive request-field registry for the official DeepSeek LLM API adapter |
-| `@deepseek-ai/dsh-llm` | no | Provider-neutral LLM service interface for the DeepSeek Harness |
+| `@deepseek-ai/dsh-llm` | yes | Provider-neutral LLM service interface for the DeepSeek Harness |
 | `@deepseek-ai/dsh-llm-antigravity` | yes | Google Antigravity (OAuth) adapter for the DeepSeek Harness LLM seam — no API key, reuses the shared Antigravity/OAuth login |
 | `@deepseek-ai/dsh-llm-claude` | yes | Claude Code subscription route for the DeepSeek Harness LLM seam: Claude models over the Anthropic Messages API authenticated with the operator's workspace OAuth session |
 | `@deepseek-ai/dsh-llm-codex` | yes | OpenAI Codex subscription (OAuth) adapter for the DeepSeek Harness LLM seam — no API key, reuses the Codex CLI/editor login |
@@ -496,7 +497,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 
 | Package | Config | Description |
 |---|---|---|
-| `@deepseek-ai/dsh-model-intel` | yes | Weekly-researched model strength datasheet plus the auto child-model resolver |
+| `@deepseek-ai/dsh-model-intel` | yes | Advisory model strength datasheet and approved child-model resolver |
 | `@deepseek-ai/dsh-subagent` | yes | Abstract subagent seam (ctx.subagents): named-provider registry for delegating to child agents |
 | `@deepseek-ai/dsh-subagent-acp` | yes | Out-of-process ACP subagent backend: drives a child agent in a spawned subprocess over the Agent Client Protocol |
 | `@deepseek-ai/dsh-subagent-claude-code` | yes | One-shot Claude Code subagent provider over the official Agent SDK |
@@ -543,6 +544,12 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | Package | Config | Description |
 |---|---|---|
 | `@deepseek-ai/dsh-typert-loader` | yes | Loader integration for generated Typert package contributions |
+
+## vendor
+
+| Package | Config | Description |
+|---|---|---|
+| `@opencode-console/dsh-plugin` | no | Vendored @opencode-console dsh plugin: the official DeepSeek Harness integration's workspace policies, MCP servers, and model rules |
 
 ## web
 

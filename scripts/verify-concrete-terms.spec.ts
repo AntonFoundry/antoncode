@@ -83,6 +83,13 @@ describe('concrete terminology policy', () => {
     )).toEqual([{ file: '.agents/notes/implemented/process/current.md', line: 1 }])
   })
 
+  it('excludes the vendored OpenCode bundle and scans its package documentation', () => {
+    const artifact = 'packages/vendor/opencode-console/index.js'
+    const readme = 'packages/vendor/opencode-console/README.md'
+    expect(findConcreteTermViolations(artifact, blockedTerm)).toEqual([])
+    expect(findConcreteTermViolations(readme, blockedTerm)).toEqual([{ file: readme, line: 1 }])
+  })
+
   it('preserves historical identifiers only in alpha and RC release schema snapshots', () => {
     for (const channel of ['alpha', 'rc']) {
       expect(findConcreteTermViolations(

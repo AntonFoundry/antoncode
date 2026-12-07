@@ -13,6 +13,7 @@ import type { CalibrationAxis } from './calibration-tasks.ts'
 
 /** The four discovery axes plus strict instruction following. */
 export const CALIBRATION_AXES = ['agentic', 'coding', 'reasoning', 'instruction'] as const
+/** Task category with a measured calibration score. */
 export type MeasuredAxis = CalibrationAxis
 
 /** One measured per-axis result with a Wilson 95% interval. */
@@ -60,7 +61,12 @@ export interface CalibrationStoreOptions {
   readonly filePath?: string
 }
 
-/** Stable record identity. */
+/**
+ * Identify a calibration record across runs.
+ * @param route - measured provider, model, and reasoning effort.
+ * @param taskSetVersion - version of the task fixtures.
+ * @returns stable key for the route and task-set version.
+ */
 export function calibrationKey(route: { provider: string; model: string; effort: string }, taskSetVersion: string): string {
   return JSON.stringify([route.provider, route.model, route.effort, taskSetVersion])
 }

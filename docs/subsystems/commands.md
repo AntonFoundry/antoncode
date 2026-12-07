@@ -86,6 +86,8 @@ type CommandResult =
     readonly text?: string
     /** Earlier authoritative domain event that owns a richer presentation. */
     readonly sourceEventSeq?: SessionSeq
+    /** Optional local client routing metadata; never written to the Session log. */
+    readonly meta?: CommandResultMeta
   }
   | { readonly kind: 'error'; readonly text: string }
 ```

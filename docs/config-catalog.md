@@ -763,6 +763,43 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-trajectory -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-command-btw -->
+<a id="deepseek-aidsh-command-btw"></a>
+
+## `@deepseek-ai/dsh-command-btw`
+
+- `inject`: `commands` · `subagents` · `llm`
+- `source`: [`packages/interaction/command-btw/src/index.ts:28`](../packages/interaction/command-btw/src/index.ts)
+
+```ts config-catalog
+/** Command configuration. Route order is the deployment's cost policy. */
+export interface Config {
+  /** Candidate routes in ascending deployment-defined cost order. */
+  readonly routes: BtwRoute[]
+  /** Policy when no configured route can admit the question. */
+  readonly fallback: 'inherit-parent' | 'error'
+  /** Subagent provider for a child with a fresh Session. */
+  readonly spawnProvider: string
+  /** Subagent provider that inherits completed parent turns. */
+  readonly forkProvider: string
+  /** Maximum managed sidecar nesting depth. */
+  readonly maxDepth: number
+  /** Display and catalog label for the sidecar child. */
+  readonly label: string
+}
+
+/** Routing candidate ordered from least to greatest configured cost. */
+export interface BtwRoute {
+  /** LLM provider that admits the candidate model. */
+  readonly provider: string
+  /** Model identifier on the configured provider. */
+  readonly model: string
+  /** Optional reasoning effort to request for this candidate. */
+  readonly reasoningEffort?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-btw -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
 
@@ -1728,14 +1765,13 @@ export interface TodoPlanGateConfig {
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
-- `refs`: `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/goal/goal/src/index.ts:168`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
 export interface Config {
   /** Total rounds used when a create request omits its own cap. */
-  defaultMaxGoalRounds?: Volatile<number>
+  defaultMaxGoalRounds?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal -->
@@ -2229,7 +2265,7 @@ export interface Config {
 
 - `inject`: `llm`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/llm/llm-codex/src/index.ts:129`](../packages/llm/llm-codex/src/index.ts)
+- `source`: [`packages/llm/llm-codex/src/index.ts:128`](../packages/llm/llm-codex/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -2351,7 +2387,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/llm/llm-models-dev/src/index.ts:131`](../packages/llm/llm-models-dev/src/index.ts)
+- `source`: [`packages/llm/llm-models-dev/src/index.ts:133`](../packages/llm/llm-models-dev/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -2395,6 +2431,8 @@ export interface ModelDevProviderProfile {
   displayName?: string
   /** Accept anonymous free-tier requests when no key resolves (gateway-dependent). */
   anonymous?: boolean
+  /** List every chat model including paid entries instead of only the free tier. */
+  listAll?: boolean
   /** Additional provider-specific HTTP headers; transport-owned headers win collisions. */
   headers?: Record<string, string>
 }
@@ -2642,6 +2680,18 @@ export interface Config {
    * two adapters cannot both publish the same selectable provider.
    */
   reservedProviders?: string[]
+  /**
+   * Set false when another plugin instance already declares the installed
+   * pi-ai catalog. This instance then publishes only its configured routes,
+   * avoiding a duplicate configurable-provider declaration. Default true.
+   */
+  declareCatalog?: boolean
+  /**
+   * Set false for a route-only instance whose routes another instance already
+   * declares in the configurable-provider directory. The adapter still serves
+   * every configured route. Default true.
+   */
+  publishDirectory?: boolean
   /**
    * Re-fetch cadence for the models.dev live catalog in milliseconds
    * (default eight hours, `DEFAULT_MODELS_DEV_REFRESH_MS`). The mounted
@@ -3063,7 +3113,7 @@ export interface FailoverConfig {
 
 - `inject`: `llm`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · [`VerbatimReasoningEffort`](../packages/llm/llm-openai/src/index.ts)
-- `source`: [`packages/llm/llm-vazhi/src/index.ts:114`](../packages/llm/llm-vazhi/src/index.ts)
+- `source`: [`packages/llm/llm-vazhi/src/index.ts:115`](../packages/llm/llm-vazhi/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5847,6 +5897,8 @@ export interface WorktreeRegistryConfig {
   branchPrefix: string
   /** Sibling-directory suffix for the worktree parent: `<repo><suffix>/<slug>`. */
   parentSuffix: string
+  /** Absolute managed root; omitted retains the sibling-directory layout. Existing records never move. */
+  storageRoot?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-worktree -->
@@ -5986,6 +6038,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@deepseek-ai/dsh-workspace` | `storageDomain` · `sessionPersistence` | [`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts) |
+| `@opencode-console/dsh-plugin` | `tools` · `llm` | [`packages/vendor/opencode-console/index.js`](../packages/vendor/opencode-console/index.js) |
 <!-- END GENERATED config-catalog:no-config -->
 
 ## Seam packages (not directly loadable)

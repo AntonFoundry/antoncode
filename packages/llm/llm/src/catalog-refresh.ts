@@ -366,7 +366,10 @@ export class CatalogRefresher {
     return created
   }
 
-  /** Routes currently following any upstream, for change notification. */
+  /**
+   * List routes that currently follow an upstream catalog.
+   * @returns route identifiers for change notification.
+   */
   registeredRoutes(): string[] {
     return [...this.routes.keys()]
   }

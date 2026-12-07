@@ -231,6 +231,7 @@ interface AgentEntry {
 
 /** A policy rejected one candidate route; authorization failures use other errors. */
 export class AgentRouteDeniedError extends Error {
+  /** Stable code for a policy rejection of one candidate route. */
   readonly code = 'AGENT_ROUTE_DENIED'
 
   /**

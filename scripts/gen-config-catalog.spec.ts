@@ -60,6 +60,25 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
+describe('vendored plugin config catalog', () => {
+  it('classifies the bundled entry and reports an unexpected config parameter', () => {
+    const { root, write } = fixture()
+    const dir = 'packages/vendor/opencode-console'
+    const pkg = '@opencode-console/dsh-plugin'
+    const entry = `${dir}/index.js`
+    write(`${dir}/package.json`, JSON.stringify({
+      name: pkg, private: true, exports: { '.': './index.js' },
+    }))
+    const source = 'const i = ["tools", "llm"]; function a(context) {} export { a as apply, i as inject };'
+    write(entry, source)
+    expect(collectConfigCatalog(root).find(item => item.pkg === pkg)).toEqual({
+      pkg, dir, entry, kind: 'no-config', inject: ['tools', 'llm'],
+    })
+    write(entry, source.replace('a(context)', 'a(context, config)'))
+    expect(() => collectConfigCatalog(root)).toThrow('must export an apply function with only a Context parameter')
+  })
+})
+
 describe('shared config schema catalog', () => {
   it('collects every branch through a renamed named import from a public source subpath', () => {
     const { root } = fixture()

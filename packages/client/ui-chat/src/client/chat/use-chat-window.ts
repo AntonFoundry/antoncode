@@ -37,7 +37,7 @@ const MARKER = '[data-chat-window-turn]'
 export function useChatWindow(
   columnRef: RefObject<HTMLDivElement> | undefined, turns: readonly ChatWindowTurn[],
   initialTurn: number | undefined, findOpen: boolean,
-) {
+): { enabled: boolean; keep: (turn: number) => boolean; height: (turn: ChatWindowTurn) => number } {
   const [range, setRange] = useState<WindowRange | null>(null)
   const heights = useRef(new Map<number, number>())
   const touched = useRef(new Set<number>())

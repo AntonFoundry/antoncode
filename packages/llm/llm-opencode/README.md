@@ -9,9 +9,7 @@ English
 
 ## Summary
 
-Set `transport: service` on the `llm-opencode` profile entry to reuse the running OpenCode service and its saved login. Anton reads the local service registration and Basic password; OpenCode owns the hosted OAuth credentials and refresh. This mode bypasses direct gateway credentials, direct catalog polling, and anonymous gateway fallback. No additional Harness login or Console key is needed.
-
-Set `transport: cli` to generate through the local `opencode run --format json --standalone --agent anton-harness-cli` command. This transport serves OpenCode's free models, including tool-capable turns, with no Zen key or login. Each turn sends the complete Harness transcript on stdin, with offered Harness tools described by the fenced text protocol from `zen-gate.ts`. Fenced calls return to the Harness as tool-call chunks and run only through Harness tools. `transport: auto`, the default, retains credential-based routing.
+Use the `llm-opencode` profile entry to run Harness turns through OpenCode. Set `transport: service` to reuse a running service and its saved login, or `transport: cli` to access free models through a local OpenCode executable. Both routes send the Harness transcript and process tool calls through Harness tools. The default `transport: auto` selects a route based on available credentials.
 
 ## Use this package
 

@@ -3,7 +3,11 @@
 /** Words that do not identify a subject. */
 const STOP_WORDS = new Set(['about', 'after', 'also', 'does', 'from', 'have', 'how', 'that', 'the', 'this', 'what', 'when', 'where', 'which', 'with', 'would', 'your'])
 
-/** Extract stable subject terms from one piece of text. */
+/**
+ * Extract stable subject terms from one piece of text.
+ * @param text - question or recent user message.
+ * @returns unique lowercase terms after removing common words.
+ */
 export function subjectTerms(text: string): ReadonlySet<string> {
   const terms = new Set<string>()
   for (const word of text.toLocaleLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/gu) ?? []) {
@@ -12,7 +16,12 @@ export function subjectTerms(text: string): ReadonlySet<string> {
   return terms
 }
 
-/** Return true when a question shares at least one substantive subject term. */
+/**
+ * Compare a question with recent user messages.
+ * @param question - side question to classify.
+ * @param context - user messages available for comparison.
+ * @returns whether the question and context share a subject term.
+ */
 export function hasSubjectOverlap(question: string, context: readonly string[]): boolean {
   const query = subjectTerms(question)
   if (query.size === 0) return false

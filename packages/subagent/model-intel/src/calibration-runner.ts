@@ -150,7 +150,11 @@ export async function writeProgress(progress: CalibrationProgress, overriddenPat
   })
 }
 
-/** Classify a thrown value into a stable infrastructure failure class. */
+/**
+ * Classify a thrown value into a stable infrastructure failure class.
+ * @param error - thrown value from a calibration run.
+ * @returns failure class derived from the error code and message.
+ */
 export function classifyFailure(error: unknown): FailureClass {
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
     ? error.code : ''
@@ -246,7 +250,11 @@ async function dispatchTask(
   return { response: { text, toolCalls }, inputTokens, outputTokens }
 }
 
-/** Median of finite numbers; zero for an empty list. */
+/**
+ * Calculate the midpoint of a list of finite numbers.
+ * @param values - measurements to summarize.
+ * @returns the median, or zero for an empty list.
+ */
 export function median(values: readonly number[]): number {
   if (values.length === 0) return 0
   const sorted = [...values].sort((a, b) => a - b)

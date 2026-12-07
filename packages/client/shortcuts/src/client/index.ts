@@ -80,6 +80,11 @@ export default class ShortcutsService extends Service implements Shortcuts {
     return () => { off(); this.syncDefinitions() }
   }
 
+  /**
+   * Resolve a command for the current input context.
+   * @param args - command identity and shortcut context.
+   * @returns whether the command is available and can be dispatched.
+   */
   resolveCommand(...args: Parameters<Shortcuts['resolveCommand']>): ReturnType<Shortcuts['resolveCommand']> {
     return this.registry.resolveCommand(...args)
   }

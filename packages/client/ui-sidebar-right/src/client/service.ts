@@ -489,7 +489,10 @@ export class SidebarRightController implements ISidebarRight {
     return Object.values(layout.tabs).find(tab => tab.id === activeTabId)
   }
 
-  /** @returns metadata for the open tabs contributed to the application's buffer picker. */
+  /**
+   * Collect open sidebar tabs that expose buffer metadata.
+   * @returns entries available to the application’s buffer picker.
+   */
   listBuffers(): { sessionId: SessionId; id: string; title: string; detail?: string }[] {
     return this.openTabs.getSnapshot().flatMap((tab) => {
       const type = this.tabs.entries().find(definition => definition.kind === tab.kind)

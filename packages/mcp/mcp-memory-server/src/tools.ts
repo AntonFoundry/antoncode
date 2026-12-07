@@ -36,7 +36,12 @@ export interface ToolDefinition {
   readonly handler: (args: Record<string, unknown>) => Promise<string>
 }
 
-/** Registerable, read-only tool definitions. */
+/**
+ * Define the read-only tools for a memory MCP server.
+ * @param engine - client for the validated memory engine.
+ * @param session - alias for session-scoped memory reads.
+ * @returns tool definitions and their request handlers.
+ */
 export function toolDefinitions(engine: EngineClient, session: string): readonly ToolDefinition[] {
   return [
     {
@@ -100,7 +105,11 @@ function defaultProject(): string {
   return process.env.C0NTEXT_PROJECT?.trim() || 'c0ntext'
 }
 
-/** Bound a serialized response with a visible truncation marker. */
+/**
+ * Bound a serialized response with a visible truncation marker.
+ * @param text - response before applying the output byte limit.
+ * @returns the response or its marked prefix if it exceeds the limit.
+ */
 export function bound(text: string): string {
   if (Buffer.byteLength(text, 'utf8') <= MAX_TOOL_OUTPUT_BYTES) return text
   const markerBytes = Buffer.byteLength(TRUNCATION_MARKER, 'utf8')

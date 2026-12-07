@@ -79,8 +79,9 @@ function normalizeLoopbackEndpoint(raw: string): string {
 }
 
 /**
- * Enforce least privilege using only the engine's own report.
- * @returns the validated whoami object.
+ * Enforce least privilege using the engine’s own report.
+ * @param whoami - identity and scopes reported by the engine.
+ * @param allowedProjects - optional upper bound on the key’s reported project list.
  * @throws ServerConfigError for any broader scope or project mismatch.
  */
 export function assertReadOnly(whoami: Whoami, allowedProjects: readonly string[] | undefined): void {

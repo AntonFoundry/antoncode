@@ -7,7 +7,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface ResourceProtocolMap { agentmail: AgentMailSnapshot }
 }
 
-/** @param sessionId - addressed Session. @returns canonical Mail resource address. */
+/**
+ * Address a Session mailbox for resource observation.
+ * @param sessionId - addressed Session.
+ * @returns canonical Mail resource address.
+ */
 export function agentMailResourceAddress(sessionId: string): string {
   return `dsh-resource://agentmail/session/${encodeURIComponent(sessionId)}`
 }

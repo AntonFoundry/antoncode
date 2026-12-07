@@ -127,6 +127,7 @@ export interface SubagentCatalogDismissReceipt {
   readonly dismissed: true
 }
 
+/** Receipt for an accepted stop request to a subagent. */
 export interface SubagentInterruptReceipt {
   readonly accepted: true
 }

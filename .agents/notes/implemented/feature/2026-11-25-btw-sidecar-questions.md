@@ -12,6 +12,12 @@ A user needs a side answer without adding a turn, settlement notice, or unrelate
 
 Routes are preflighted in administrator order. Unavailable routes are skipped, then the configured policy either inherits the parent route or returns an actionable error. The optional `contextRelation` service classifies a question when mounted; otherwise `/btw` uses recent user-message subject-term overlap and chooses spawn when no overlap exists.
 
+## Alternatives considered
+
+**Answer in the primary conversation.** The extra prompt and response would enter the parent Session’s model context.
+
+**Always start a fresh child.** Related questions would lose the completed context they need to answer.
+
 ## Consequences
 
 The child settles outside the parent model context and remains available through the existing continuable-subagent controls. Command metadata is local dispatch data and is not a Session event or model-visible input.

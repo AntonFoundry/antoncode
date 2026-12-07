@@ -1317,4 +1317,31 @@ Waterfall around every streaming model call (retry, replay, routing). Bound to t
 ```
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
+
+<a id="llm-pi-ai-events"></a>
+
+### `llm-pi-ai/*` events
+
+<a id="llm-pi-airequest-headers--waterfall"></a>
+
+#### `llm-pi-ai/request-headers` — waterfall
+
+Waterfall over one pi-ai request's deployment headers, emitted after the profile's headers merge with Harness attribution. Listeners that belong to a route (matched on a marker header such as `x-opencode-plugin`) mutate the `Headers`-shaped record in place and return `next()`.
+
+```ts cordis-catalog
+/**
+ * Waterfall over one pi-ai request's deployment headers, emitted after the
+ * profile's headers merge with Harness attribution. Listeners that belong
+ * to a route (matched on a marker header such as `x-opencode-plugin`)
+ * mutate the `Headers`-shaped record in place and return `next()`.
+ * @param request - request facts; `sessionId` is the Harness session the
+ *   turn belongs to, undefined for machine-purposed calls.
+ * @param headers - the headers this request will send.
+ * @param next - continues with the headers as they stand.
+ * @mode waterfall
+ */
+'llm-pi-ai/request-headers'(request: { sessionId: string | undefined }, headers: Record<string, string>, next: () => Record<string, string>): Record<string, string>
+```
+
+Source: [`packages/llm/llm-pi-ai/src/index.ts`](../../packages/llm/llm-pi-ai/src/index.ts)
 <!-- END GENERATED cordis-surface -->

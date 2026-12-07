@@ -48,7 +48,10 @@ export class GoalRoundsController {
     this.store = this.form.bind(() => ({ ...this.form.shell(), defaultMaxGoalRounds: this.form.field('defaultMaxGoalRounds') }))
   }
 
-  /** @returns the row's registered face. */
+  /**
+   * Expose the goal-round setting to the registered row.
+   * @returns the row’s store and form actions.
+   */
   inject(): GoalRoundsCardFace {
     return { hooks: { goalRounds: this.store }, ...this.form.actions() }
   }

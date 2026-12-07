@@ -54,7 +54,11 @@ const defaultFetch: FetchLike = async (url, init) => {
 /** Engine HTTP operations used by the MCP tools. */
 export interface EngineClient {
   whoami(): Promise<Whoami>
-  query(input: { readonly query: string; readonly zones?: readonly string[] | undefined; readonly time?: Record<string, unknown> | undefined }): Promise<Record<string, unknown>>
+  query(input: {
+    readonly query: string
+    readonly zones?: readonly string[] | undefined
+    readonly time?: Record<string, unknown> | undefined
+  }): Promise<Record<string, unknown>>
   digest(project: string, session: string): Promise<Record<string, unknown>>
   manifest(project: string, session: string): Promise<Record<string, unknown>>
   health(): Promise<Record<string, unknown>>
@@ -63,7 +67,8 @@ export interface EngineClient {
 /**
  * Build a client bound to one validated configuration.
  * @param config - validated read-only configuration.
- * @param transport - injectable fetch for tests.
+ * @param transport - engine HTTP transport, injectable for tests.
+ * @returns operations for reading the configured engine.
  */
 export function createEngineClient(config: Config, transport: FetchLike = defaultFetch): EngineClient {
   const request = async (path: string, init: {

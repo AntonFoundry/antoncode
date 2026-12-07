@@ -45,6 +45,7 @@ export interface NativeBrowserBridge {
   subscribe(id: string, listener: (event: NativeBrowserEvent) => void): () => void
 }
 
+/** Workspace-scoped guest reservations and navigation requests for the desktop browser. */
 export interface DesktopBrowserBridge {
   /** @param workspace - resolved storage account. @returns one approved guest reservation. */
   acquire(workspace: string): Promise<DesktopBrowserReservation>

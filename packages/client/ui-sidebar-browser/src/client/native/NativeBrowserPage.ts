@@ -137,7 +137,12 @@ class NativeFrame implements BrowserFrame {
   }
 }
 
-/** Assemble a native WKWebView page whose physical view is owned by Anton.app. */
+/**
+ * Assemble a native WKWebView page whose physical view is owned by Anton.app.
+ * @param options - callbacks and initial state for the page.
+ * @param bridge - native view lifecycle and navigation operations.
+ * @returns the frame and presentation for one native page.
+ */
 export function createNativePage(options: BrowserPageOptions, bridge: NativeBrowserBridge): BrowserPage {
   const id = randomUUID()
   const presentation = new NativePresentation(id, bridge)

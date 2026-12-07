@@ -20,7 +20,7 @@ The `calibrate_models` tool is a function plugin in `dsh-model-intel/calibration
 
 **A new calibration plugin package.** Rejected: the task data, store, and ranking all belong to model intelligence, and only `list_subagent_models` consumes the output. A separate package would add a service seam with one consumer.
 
-**Store records in the research sidecar.** Rejected: research and measurement have different validation, lifetime, and provenance; mixing them would force one expiry policy on both and overwrite advisory data on every run.
+**Store records in the research sidecar.** Rejected: research and measurement have different validation, expiry, and evidence sources; mixing them would force one expiry policy on both and overwrite advisory data on every run.
 
 **Launch through a package bin.** Rejected by the application-launch rule: the operation is an ordinary Cordis tool on the host composition, mounted by a profile patch, not a second executable.
 

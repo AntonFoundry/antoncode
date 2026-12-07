@@ -60,7 +60,7 @@ export interface CatalogEntry {
   pkg: string
   /** Repo-relative package dir, e.g. `packages/core/agent-loop`. */
   dir: string
-  /** Repo-relative entry file, `<dir>/src/index.ts`. */
+  /** Repo-relative source or vendored entry file. */
   entry: string
   kind: Kind
   /** Service keys the plugin `inject`s (empty when none declared). */
@@ -635,7 +635,7 @@ function findSchemaExpr(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null): 
 
 /** Read an `inject` service-key list: `export const inject = […]` in the entry
  * file, else `static inject = […]` on the plugin class. */
-function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, violations: string[]): string[] {
+function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, violations: string[], injectName = 'inject'): string[] {
   const fromArray = (expr: ts.Expression, where: string): string[] => {
     if (!ts.isArrayLiteralExpression(expr)) {
       violations.push(`${where}: inject is not a plain string-array literal; teach the generator the new declaration form.`)
@@ -646,7 +646,7 @@ function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, viola
   for (const stmt of ctx.sf.statements) {
     if (!ts.isVariableStatement(stmt)) continue
     for (const decl of stmt.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.name.text === 'inject' && decl.initializer) {
+      if (ts.isIdentifier(decl.name) && decl.name.text === injectName && decl.initializer) {
         return fromArray(decl.initializer, ctx.rel)
       }
     }
@@ -699,10 +699,10 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
   // workspace-package imports while individual packages are still being walked.
   const pkgDirByName = new Map<string, string>()
   const pkgExportsByName = new Map<string, unknown>()
-  const manifests: { dir: string; pkg: string }[] = []
+  const manifests: { dir: string; pkg: string; bundled: boolean }[] = []
   for (const manifestRel of globSync('packages/*/*/package.json', { cwd: scanRoot }).map(path => path.split(sep).join('/')).sort()) {
     const dir = manifestRel.slice(0, -'/package.json'.length)
-    const manifest = JSON.parse(readFileSync(resolve(scanRoot, manifestRel), 'utf8')) as { name?: string; os?: string[]; cpu?: string[]; exports?: unknown }
+    const manifest = JSON.parse(readFileSync(resolve(scanRoot, manifestRel), 'utf8')) as { name?: string; os?: string[]; cpu?: string[]; private?: boolean; exports?: unknown }
     const pkg = manifest.name
     if (!pkg) {
       violations.push(`${manifestRel} has no "name".`)
@@ -715,12 +715,15 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
     }
     pkgDirByName.set(pkg, dir)
     pkgExportsByName.set(pkg, manifest.exports)
-    manifests.push({ dir, pkg })
+    const bundled = dir === 'packages/vendor/opencode-console' && pkg === '@opencode-console/dsh-plugin'
+      && manifest.private === true && typeof manifest.exports === 'object' && manifest.exports !== null
+      && '.' in manifest.exports && manifest.exports['.'] === './index.js'
+    manifests.push({ dir, pkg, bundled })
   }
   const world: World = { scanRoot, cache, pkgDirByName, pkgExportsByName }
 
-  for (const { dir, pkg } of manifests) {
-    const entryRel = `${dir}/src/index.ts`
+  for (const { dir, pkg, bundled } of manifests) {
+    const entryRel = bundled ? `${dir}/index.js` : `${dir}/src/index.ts`
     let ctx: FileCtx
     try {
       ctx = loadFile(resolve(scanRoot, entryRel), entryRel, cache)
@@ -728,6 +731,28 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
       // A package without src/index.ts cannot be classified — that is the
       // violation itself; nothing else in this loop body can run without it.
       violations.push(`${pkg}: entry ${entryRel} is missing or unreadable.`)
+      continue
+    }
+
+    if (bundled) {
+      const exports = new Map<string, string>()
+      for (const statement of ctx.sf.statements) {
+        if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier !== undefined
+          || statement.exportClause === undefined || !ts.isNamedExports(statement.exportClause)) continue
+        for (const element of statement.exportClause.elements) {
+          exports.set(element.name.text, element.propertyName?.text ?? element.name.text)
+        }
+      }
+      const applyName = exports.get('apply')
+      const apply = ctx.sf.statements.find((statement): statement is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(statement) && statement.name?.text === applyName && applyName !== undefined)
+      if (apply?.parameters.length !== 1 || exports.has('default') || exports.has('Config') || !exports.has('inject')) {
+        violations.push(`${pkg}: ${entryRel} must export an apply function with only a Context parameter and a plain inject list.`)
+        continue
+      }
+      const inject = findInject(ctx, null, violations, exports.get('inject'))
+      if (inject.length === 0) violations.push(`${pkg}: ${entryRel} is missing its inject service list.`)
+      entries.push({ pkg, dir, entry: entryRel, kind: 'no-config', inject })
       continue
     }
 

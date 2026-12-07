@@ -13,7 +13,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 The footer places Settings and contributed actions together in the wide sidebar and stacks them in the collapsed rail.
 
-The dsh web client sidebar lets users recognize the active build, start a new session, add a Workspace, collapse navigation to a 56px rail, browse Workspaces and Sessions, see plugin memory panels, and open Settings. It preserves a bottom-pinned Settings entry and hides idle scrollbars without moving browser rows. New Session uses an explicitly selected Workspace, then the current Session's Workspace, then the most recently active Workspace; if none exists, it opens a blank New Session page. Deployments can replace the brand mark or name while retaining the navigation controls and rail geometry.
+The dsh web client sidebar shows the active build and gives users controls to start a Session, add a Workspace, browse Sessions, and open Settings. It collapses to a 56px rail and hides idle scrollbars without shifting rows. Plugins can contribute memory panels, and deployments can customize the brand mark or name.
 
 ## Table of Contents
 
