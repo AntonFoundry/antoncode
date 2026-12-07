@@ -132,6 +132,12 @@ When the main Harness stays down, Anton starts the recovery profile and launches
 
 The download is ad-hoc signed and has no Apple notarization. macOS may require approval in Privacy & Security on first launch. The bridge connects to the memory service at the configured endpoint (`ANTON_CONTEXT_ENDPOINT` or the control-page field).
 
+## macOS updates
+
+Anton checks the latest stable [AntonFoundry release](https://github.com/AntonFoundry/antoncode/releases/latest) shortly after startup and every hour while the app is running. It compares the release tag with its bundle version and installs a newer, verified release after the Harness becomes idle. **Check for Updates…** performs a manual check. **Install Updates Automatically** in the menu-bar menu controls background installation.
+
+Publish the Apple silicon image as `Anton-macos-arm64.dmg` and its detached signature as `Anton-macos-arm64.dmg.sig`. The stable tag must be `v` followed by the application's three-component version. Run `scripts/sign-anton-macos-update.sh path/to/Anton-macos-arm64.dmg` after creating the DMG. The signer uses `ANTON_UPDATE_SIGNING_KEY` or the maintainer key at `~/.anton/release-signing/macos-update-p256.pem`. Keep the key outside the checkout and release assets. Anton embeds only the public key and verifies the signature, SHA-256 digest, and app bundle before installing.
+
 ## Security boundary
 
 The bridge listens only on `127.0.0.1` unless LAN access is enabled. Its start/stop endpoints are under `/bridge/api` and reject cross-origin browser requests, and they stay loopback-only even with LAN access on. This is local development plumbing, not the final remote-control protocol: the browser extension and hosted `antoncode.dev` flow will add device pairing, scoped workspace capabilities, request signing, and user approvals.

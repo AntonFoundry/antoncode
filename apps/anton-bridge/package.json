@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/anton-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Local Anton bridge for DeepSeek Harness and c0ntext",
   "type": "module",

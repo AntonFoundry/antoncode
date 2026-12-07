@@ -65,6 +65,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var restartItem: NSMenuItem?
   private var recoveryItem: NSMenuItem?
   private var loginItem: NSMenuItem?
+  private var automaticUpdateItem: NSMenuItem?
   private var pollTimer: Timer?
   private var harnessState: HarnessState = .transitioning
   private var consecutivePollFailures = 0
@@ -80,6 +81,11 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // Polling 127.0.0.1 (not the antoncode.localhost alias) keeps ATS and the
   // system resolver out of the status path entirely.
   private let bridgeURL = URL(string: "http://127.0.0.1:3742")!
+  @MainActor
+  private lazy var updater = AntonUpdater(bridgeURL: bridgeURL) { [weak self] in
+    guard let self else { return false }
+    return !self.recoveryMode && !self.appTerminating
+  }
   /// The native window showing the bridge Web UI; created on first open.
   private lazy var windowController: AntonWindowController = {
     let controller = AntonWindowController(origin: bridgeURL)
@@ -113,6 +119,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     launchC0ntextEngine()
     launchBridge()
     beginStatusPolling()
+    updater.start()
   }
 
   /// AppKit asks here before the app actually tears down. Do the bounded
@@ -127,6 +134,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// (e.g. a forced quit). The teardown is idempotent, so a second call is a
   /// no-op.
   func applicationWillTerminate(_ notification: Notification) {
+    updater.shutDown()
     tearDownChildrenForTermination()
   }
 
@@ -1011,6 +1019,19 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refreshLaunchAtLoginItem()
   }
 
+  @MainActor
+  @objc private func toggleAutomaticUpdates() {
+    updater.toggleAutomaticallyInstalls()
+    automaticUpdateItem?.state = updater.automaticallyInstalls ? .on : .off
+  }
+
+  @MainActor
+  private func makeUpdateCheckItem() -> NSMenuItem {
+    let item = NSMenuItem(title: "Check for Updates…", action: #selector(AntonUpdater.checkNow), keyEquivalent: "")
+    item.target = updater
+    return item
+  }
+
   @objc private func quitAnton() {
     NSApp.terminate(nil)
   }
@@ -1022,6 +1043,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     alert.runModal()
   }
 
+  @MainActor
   private func installMenu() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.toolTip = "Anton: checking Harness status"
@@ -1055,6 +1077,13 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(login)
     loginItem = login
     menu.addItem(NSMenuItem.separator())
+    menu.addItem(makeUpdateCheckItem())
+    let automatic = NSMenuItem(title: "Install Updates Automatically", action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
+    automatic.target = self
+    automatic.state = updater.automaticallyInstalls ? .on : .off
+    automaticUpdateItem = automatic
+    menu.addItem(automatic)
+    menu.addItem(NSMenuItem.separator())
     let quit = NSMenuItem(title: "Quit Anton", action: #selector(quitAnton), keyEquivalent: "q")
     quit.target = self
     menu.addItem(quit)
@@ -1072,6 +1101,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// The application menu bar shown while the window is open. It supplies
   /// Cmd+Q, Cmd+W, editing shortcuts (copy, paste, select all, undo) for the
   /// web view, and reload. Quit uses the same path as the menu-bar item.
+  @MainActor
   private func installMainMenu() {
     let main = NSMenu()
 
@@ -1079,6 +1109,7 @@ final class AntonApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let browser = NSMenuItem(title: "Open in Browser", action: #selector(openInBrowser), keyEquivalent: "")
     browser.target = self
     appMenu.addItem(browser)
+    appMenu.addItem(makeUpdateCheckItem())
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(NSMenuItem(title: "Hide Anton", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
     let hideOthers = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

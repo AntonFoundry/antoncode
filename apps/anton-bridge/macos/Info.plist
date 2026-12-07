@@ -9,8 +9,10 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Anton</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.1</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>0.1.2</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>AntonUpdatePublicKey</key>
+  <string>MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExl+SgTJJtBtoCKgruCxOVH016leyj7bwst3XLibGzCszLfIMNBADHiNyhCgC4owau4dOzrk4Ua6f6pJqCNZupA==</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <!--

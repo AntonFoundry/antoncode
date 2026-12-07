@@ -238,6 +238,7 @@ rmSync(join(resources, 'c0ntext'), { recursive: true, force: true })
 cpSync(c0ntextAppPath, join(resources, 'c0ntext'), { recursive: true })
 
 cpSync(join(bridgeRoot, 'macos', 'Info.plist'), join(contents, 'Info.plist'))
+cpSync(join(bridgeRoot, 'macos', 'install-update.sh'), join(resources, 'install-update.sh'))
 appIcon(join(resources, 'Anton.icns'))
 // Desktop tools plugin (browser driver + notifications) the bridge copies into
 // the main profile. Built separately from the compiled bridge because the
@@ -258,6 +259,7 @@ run(['swiftc', '-parse-as-library',
   '-framework', 'WebKit',
   '-framework', 'ServiceManagement',
   join(bridgeRoot, 'macos', 'AntonApp.swift'),
+  join(bridgeRoot, 'macos', 'AntonReleaseUpdate.swift'),
   join(bridgeRoot, 'macos', 'AntonWindow.swift'),
   join(bridgeRoot, 'macos', 'NativeSidebarBrowser.swift'),
   join(bridgeRoot, 'macos', 'NativeConsentCode.swift'),
@@ -312,6 +314,7 @@ syncDirectory(harnessRoot, join(resources, 'deepseek-harness'), ['/.git', '/.git
   'LICENSE', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/***', 'native/***',
   'node_modules/***', 'packages/***', 'patches/***', 'python/***', 'vendor/***',
 ])
+cpSync(join(harnessRoot, 'THIRD_PARTY_NOTICES.md'), join(resources, 'deepseek-harness', 'THIRD_PARTY_NOTICES.md'))
 // Anton bundles the memory-service client plugin only. The service itself is
 // a separate product reached over its configured endpoint — no service
 // implementation, configuration, or infrastructure files enter the bundle.

@@ -13,9 +13,12 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 Anton is the macOS app for this harness: a menu-bar controller that supervises the harness, serves its web UI through a loopback bridge, and adds a browser driver and macOS notifications to the agent.
 
 - **[Download Anton](https://antonfoundry.github.io/antonweb/)** — website, requirements, and install steps
-- [Latest macOS release (.dmg)](https://github.com/AntonFoundry/antoncode/releases/latest)
+- [Download the latest Apple silicon DMG](https://github.com/AntonFoundry/antoncode/releases/latest/download/Anton-macos-arm64.dmg)
+- [Latest release notes](https://github.com/AntonFoundry/antoncode/releases/latest)
 
 Requires macOS 13 or newer on Apple silicon. If macOS blocks the first launch, open **System Settings → Privacy & Security** and select **Open Anyway** for Anton. The build is ad-hoc signed and has no Apple notarization. First launch installs the `anton` CLI into `~/.local/bin` and creates its app-owned Harness home at `~/.anton/dsh`.
+
+Anton 0.1.2 and later check for updates hourly while the app is running. Use **Anton → Check for Updates…** to check now or turn off **Install Updates Automatically** in the menu-bar menu.
 
 ## Developer preview
 
