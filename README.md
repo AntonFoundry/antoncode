@@ -20,49 +20,21 @@ Requires macOS 13 or newer on Apple silicon. If macOS blocks the first launch, o
 
 Anton 0.1.2 and later check for updates hourly while the app is running. Use **Anton → Check for Updates…** to check now or turn off **Install Updates Automatically** in the menu-bar menu.
 
-## Screenshots
+## Anton in use
 
-Anton ships an IDE-grade multi-pane Web UI supervised by the macOS menu-bar app or launched directly via `dsh web`.
+Anton brings a coding session, its workspace controls and model selection into one macOS app window.
 
-### Workspace, Context Drawer & Light Theme
+![Anton chat workspace with the composer, workspace selector, permission mode and model selector visible](docs/portfolio/screenshots/anton-home-chat.webp)
 
-![AntonCode workspace and chat interface](docs/portfolio/screenshots/anton-home-dark.png)
+The context pane includes a browser with its own tabs and address bar, so a reference page can stay beside the conversation.
 
-![AntonCode light theme workspace](docs/portfolio/screenshots/anton-home-light.png)
+![Anton’s embedded browser open to Google, with the context tabs and navigation controls visible](docs/portfolio/screenshots/anton-browser-detail.webp)
 
-![Context drawer with workspace files, terminal, and browser](docs/portfolio/screenshots/anton-context-panel.png)
+Manage configured model connections in **Settings → Models**. The image below is a targeted crop from the running Anton app, showing provider controls without the surrounding conversation.
 
-![Composer slash commands palette](docs/portfolio/screenshots/anton-slash-commands.png)
+![Anton Models settings from the running app, with provider toggles and configuration controls](docs/portfolio/screenshots/anton-models-detail.webp)
 
-### Model Providers & Custom Gateways
-
-![Built-in model providers and OAuth integrations](docs/portfolio/screenshots/anton-settings-models.png)
-
-![Custom model API and third-party provider configuration](docs/portfolio/screenshots/anton-custom-provider.png)
-
-### Plugins, Agent Modes & Subagent Delegation
-
-![Plugins hub with built-in and experimental capabilities](docs/portfolio/screenshots/anton-plugins-hub.png)
-
-![Built-in plugins inspector](docs/portfolio/screenshots/anton-settings-builtins.png)
-
-![Built-in agent modes and presets](docs/portfolio/screenshots/anton-settings-agents.png)
-
-![Subagent recursion depth and parallelism limits](docs/portfolio/screenshots/anton-settings-subagent.png)
-
-### Automation Tasks & Preferences
-
-![Automation tasks dashboard](docs/portfolio/screenshots/anton-automation-tasks.png)
-
-![General appearance, font, and permission settings](docs/portfolio/screenshots/anton-settings-general.png)
-
-## Anton for macOS screenshots
-
-![Anton on the new chat screen, with the Into the Unknown caption](docs/portfolio/screenshots/anton-new-chat.png)
-
-![Anton Plugins showing built-in tools and installed integrations](docs/portfolio/screenshots/anton-plugins.jpg)
-
-![Anton Settings showing appearance and workspace preferences](docs/portfolio/screenshots/anton-settings.jpg)
+Type `/` in the composer to attach files, set a goal, enter plan mode, select a model or change the session permission mode.
 
 ## Developer preview
 
